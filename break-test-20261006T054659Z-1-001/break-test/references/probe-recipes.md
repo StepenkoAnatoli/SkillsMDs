@@ -2,7 +2,7 @@
 
 <!-- Modified by Fetchproof on 2026-10-20: the kit's old name, Research-Kit, is Fetchproof here, as are the paths and variables that spelled it (ADR-0186). Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
 
-Shell recipes. Those before "Pinning the commit under test" were run, as written here, during the skill's first complete run (MoonAliza, Linux container, 2026-10-03), except the session layout's install line, changed on 2026-12-02. The three after it are generalized from the second run's scripts (Holdshort, 2026-12-01 and -02); each was run as written in a Linux container on 2026-12-02, as a smoke test, not against every edge case: the pinning recipe against a live pull request and with its API answers made to fail or differ; the shim and its check with tests started directly and through `make`, with a child started with `-S` or `-I`, with a failing test under `set -e`, and with ptrace refused; the recorder record-only and in a pid namespace, as root and as an unprivileged user, and with the namespace refused. Adapt names and runners to the project; keep the shape. `$S` is one absolute scratch directory outside the checkout that holds every throwaway clone, cache and log.
+Shell recipes. Those before "Pinning the commit under test" were run, as written here, during the skill's first complete run (MoonAliza, Linux container, 2026-10-03), except two parts changed on 2026-12-02 after a review: the session layout's install line, and the offline probe's control, which now stops the run when the network is reachable. The three after it are generalized from the second run's scripts (Holdshort, 2026-12-01 and -02); each was run as written in a Linux container on 2026-12-02, as a smoke test, not against every edge case: the pinning recipe against a live pull request and with its API answers made to fail or differ; the shim and its check with tests started directly and through `make`, a child or a re-executed process started with `-S` (named: not performed; not named: not claimed), a failing test under `set -e`, the neutral shim and a shim that kept an API; the recorder record-only and with its log unwritable; the namespace mode as root and as an unprivileged user, a second run, a test command that does not exist, the namespace refused, and the group check with and without the init's own session. Adapt names and runners to the project; keep the shape. `$S` is one absolute scratch directory outside the checkout that holds every throwaway clone, cache and log.
 
 ## Session layout
 
@@ -99,12 +99,13 @@ fcntl.ioctl(s, SIOCSIFFLAGS, struct.pack('16sh', b'lo', flags | IFF_UP))
 ```
 
 ```sh
-unshare -rn bash -c "python3 $S/lo-up.py && \
-  (curl -sS --max-time 5 https://registry.npmjs.org/ >/dev/null && echo 'network reachable: probe invalid' || echo 'offline') && \
-  node scripts/prepare-fetchproof.mjs && npx vitest run --reporter=json --outputFile=$OUT"
+unshare -rn bash -c "python3 $S/lo-up.py || exit 2
+  command -v curl >/dev/null || { echo 'NOT PERFORMED: no curl for the control'; exit 2; }
+  if curl -sS --max-time 5 https://registry.npmjs.org/ >/dev/null 2>&1; then echo 'NOT PERFORMED: the network is reachable'; exit 2; fi
+  echo offline; node scripts/prepare-fetchproof.mjs && npx vitest run --reporter=json --outputFile=$OUT"
 ```
 
-The `curl` line is the control that the probe is actually offline. `npm ci --offline --cache "$S/emptycache"` fails for every project (`EAI_AGAIN`) and is not informative; what matters is whether provisioning and tests work once dependencies are installed.
+The `curl` line is the control that the probe is actually offline: if it reaches the registry, nothing else runs. `npm ci --offline --cache "$S/emptycache"` fails for every project (`EAI_AGAIN`) and is not informative; what matters is whether provisioning and tests work once dependencies are installed.
 
 ## Another toolchain
 
@@ -154,25 +155,27 @@ anything is fetched, so an interrupted run leaves that status:
   PR=$(gh api repos/OWNER/REPO/pulls/N --jq '"\(.head.sha) \(.base.sha)"') || exit 2
   read -r HEAD_SHA BASE_SHA <<<"$PR" || exit 2
   { sha "$HEAD_SHA" && sha "$BASE_SHA"; } || exit 2
-  status() { printf 'head %s\nbase %s\nstatus %s\n' "$HEAD_SHA" "$BASE_SHA" "$1" > "$S/provenance.txt"; }
+  status() { printf 'head %s\nbase %s\nstatus %s\n' "$HEAD_SHA" "$BASE_SHA" "$1" > "$S/provenance.tmp" \
+    && mv -f "$S/provenance.tmp" "$S/provenance.txt"; }               # replaced whole, never left half-written
   status "UNVERIFIED: the run has not ended" || exit 2
   git clone -q https://github.com/OWNER/REPO "$S/clone" || exit 2
   cd "$S/clone" || exit 2
   [ "$(git rev-parse --show-toplevel)" = "$(pwd -P)" ] || exit 2    # git works in this clone and nowhere else
   git fetch -q origin "refs/pull/N/head" || exit 2                   # works for a pull request from a fork too
   FETCHED=$(git rev-parse FETCH_HEAD) || exit 2
-  [ "$FETCHED" = "$HEAD_SHA" ] || { status "VOID: the fetched head is $FETCHED"; exit 1; }
+  [ "$FETCHED" = "$HEAD_SHA" ] || { status "VOID: the fetched head is $FETCHED" || exit 2; exit 1; }
   git checkout -q --detach "$HEAD_SHA" || exit 2
   [ "$(git rev-parse HEAD)" = "$HEAD_SHA" ] || exit 2
   # ... the baseline and the probes; each retained fix is recorded with its own commit, apart from the head ...
   END=$(gh api repos/OWNER/REPO/pulls/N --jq .head.sha) && sha "$END" \
-    || { status "UNVERIFIED: the head could not be read again"; exit 3; }
-  [ "$END" = "$HEAD_SHA" ] || { status "VOID: the head moved to $END"; exit 1; }
+    || { status "UNVERIFIED: the head could not be read again" || exit 2; exit 3; }
+  [ "$END" = "$HEAD_SHA" ] || { status "VOID: the head moved to $END" || exit 2; exit 1; }
   status "VERIFIED: the head is still $END" || exit 2
 )
 ```
 
 The file keeps the head and base read at the start beside the status, and a VOID status names the commit seen instead.
+Exit 2 means the run could not set up or record its status; the file then still says UNVERIFIED.
 A result is for the recorded head, not for a later one, and not for the head's merge with a base that moved since.
 
 ## Platforms CI runs and you cannot: removing the session's APIs
@@ -181,80 +184,66 @@ Python imports `sitecustomize` at start-up from the module search path, so a dir
 `PYTHONPATH`, removes the named APIs from every Python the tests start that honours `PYTHONPATH`. One started with
 `-E`, `-I` or `-S`, or with a cleaned environment, does not load it; and it shadows any other `sitecustomize` later on
 the path (find one with `python3 -c "import sitecustomize; print(sitecustomize.__file__)"` before the probe). Each
-process that loads it writes one line:
+process that loads it writes one line, with the arguments it was started with:
 
 ```python
 # $S/no_waitid/sitecustomize.py: the process APIs Python on macOS lacks
-import json, os, signal
+import json, os, signal, sys
 REMOVE = ((os, "waitid"), (os, "pidfd_open"), (signal, "pidfd_send_signal"))
 for module, name in REMOVE:
     if hasattr(module, name):
         delattr(module, name)
 if os.environ.get("SHIM_LOG"):
     with open(os.environ["SHIM_LOG"], "a") as f:
-        f.write(json.dumps({"pid": os.getpid(), "ppid": os.getppid(), "shim": __file__,
+        f.write(json.dumps({"pid": os.getpid(), "argv": getattr(sys, "orig_argv", sys.argv), "shim": __file__,
                             "still_present": [n for m, n in REMOVE if hasattr(m, n)]}) + "\n")
 ```
 
-A process that skips the shim writes nothing, so its log cannot show what it missed. A record kept apart from it can:
-`strace -ff -e trace=execve` writes one file per process with each program it executed, whatever that program does with
-its environment, and with `--seccomp-bpf` the tests stop only at an exec. The check compares the two, whether the tests
-start Python directly or through a wrapper (`npm test`, `make`): every process that executed Python must be in the
-shim's log, with every removed API gone.
+A process that skips the shim writes nothing, so the log cannot show what it missed: the probe covers the processes the
+log lists and no others. Name, as patterns on their arguments, the processes the probe needs (the test runner, and each
+process that runs the code under study, however the tests start them: directly or through `npm test` or `make`); the
+check prints every process listed and fails if one of the named ones is missing or any listed one kept an API:
 
 ```bash
-export SHIM_LOG="$S/shim.log"; : > "$SHIM_LOG"; rm -rf "$S/exec"; mkdir "$S/exec"
+export SHIM_LOG="$S/shim.log"; : > "$SHIM_LOG"
 RESULT=0
-PYTHONPATH="$S/no_waitid${PYTHONPATH:+:$PYTHONPATH}" strace -ff -qq --seccomp-bpf -e trace=execve -e signal=none \
-  -o "$S/exec/p" python3 -m pytest tests/test_process_supervisor.py || RESULT=$?
-CHECK=0; python3 -I "$S/shim_check.py" "$S/exec" "$SHIM_LOG" "$S/no_waitid/sitecustomize.py" || CHECK=$?
-case $CHECK in
-  0) echo "performed: every Python process loaded the shim; tests exit $RESULT" ;;
-  2) echo "PARTIAL: the processes listed did not load the shim; the result covers the others (tests exit $RESULT)" ;;
-  *) echo "NOT PERFORMED: no Python process is recorded with the shim in effect (the tests' result says nothing)" ;;
-esac
+PYTHONPATH="$S/no_waitid${PYTHONPATH:+:$PYTHONPATH}" python3 -m pytest tests/test_process_supervisor.py || RESULT=$?
+CHECK=0; python3 -I "$S/shim_check.py" "$SHIM_LOG" "$S/no_waitid/sitecustomize.py" 'pytest' || CHECK=$?
+[ "$CHECK" = 0 ] && echo "the shim took effect in the processes listed (no others are known to); tests exit $RESULT" \
+  || echo "NOT PERFORMED: a named process is not listed, or one kept an API (the tests' result says nothing)"
 ```
 
 ```python
-# $S/shim_check.py EXEC_DIR SHIM_LOG SHIM: exit 0 if every process that executed Python loaded SHIM with the APIs
-# gone, 2 if some did not (each is printed), 1 if none did or a process loaded the shim and kept an API
+# $S/shim_check.py SHIM_LOG SHIM PATTERN...: exit 0 if every record comes from SHIM with its APIs gone and each
+# PATTERN (a regular expression on a process's arguments) matches a recorded process
 import json, os, re, sys
-exec_dir, log, shim = sys.argv[1:4]
-def python(path):                       # an interpreter, or a script whose #! line names one
-    if re.fullmatch(r"python[0-9.]*", os.path.basename(path)):
-        return True
-    try:
-        with open(path, "rb") as f:
-            first = f.readline()
-    except OSError:
-        return False
-    return first.startswith(b"#!") and b"python" in first
-ran = {}                                # pid: the exec that started Python in it
-for name in os.listdir(exec_dir):       # strace -ff -o DIR/p writes DIR/p.<pid>
-    for line in open(os.path.join(exec_dir, name), errors="replace"):
-        m = re.match(r'execve\("((?:[^"\\]|\\.)*)", .* = 0$', line.rstrip())
-        if m and python(m.group(1)):
-            ran[int(name.rsplit(".", 1)[1])] = line.strip()[:160]
-rows = {r["pid"]: r for r in map(json.loads, open(log))}
-loaded = {pid for pid, r in rows.items()
-          if os.path.realpath(r["shim"]) == os.path.realpath(shim) and not r["still_present"]}
-for pid in sorted(ran.keys() - loaded):
-    print("without the shim:", pid, ran[pid])
-sys.exit(1 if not ran.keys() & loaded or rows.keys() - loaded else 0 if ran.keys() <= loaded else 2)
+log, shim, patterns = sys.argv[1], sys.argv[2], sys.argv[3:]
+rows = [json.loads(line) for line in open(log)]
+bad = [r for r in rows if os.path.realpath(r["shim"]) != os.path.realpath(shim) or r["still_present"]]
+for r in rows:
+    note = "" if r not in bad else f"  NOT VALID: shim {r['shim']}, kept {r['still_present']}"
+    print("shim loaded:", r["pid"], " ".join(r["argv"])[:120] + note)
+missing = [p for p in patterns if not any(re.search(p, " ".join(r["argv"])) for r in rows)]
+print("named and not listed:", " ".join(missing) or "none")
+sys.exit(0 if rows and patterns and not bad and not missing else 1)
 ```
 
-A PARTIAL result answers only for code that ran in a process with the shim: a pass or a failure in code a listed
-process ran says nothing about the fallback. Without strace, or where ptrace is refused, no record apart from the shim exists:
-report the result as covering only the processes in the shim's log, and name the Python processes the tests start that
-the log may lack (those started with `-E`, `-I`, `-S` or a cleaned environment).
+Each line is one interpreter start: a process that replaces itself (`os.execv`) adds a line only if the new interpreter
+loads the shim. Anchor a pattern (`^`) where an earlier image's or a parent's arguments could contain the same text.
+Before the probe, read how the tests start Python (`subprocess` calls with `-E`, `-I`, `-S` or `env=`, a cleaned
+environment, another interpreter) and name each process that runs the code under study; one that cannot load the shim
+makes the probe not performed for that code. An exec trace (`strace -f -e trace=execve,execveat`) can list Python
+processes the log lacks, but tracing changes timing and how processes are observed, so it is a separate run whose list
+goes in the report, never the run whose result is read. A pass says nothing about code that ran in a process the log
+does not list.
 Choose the APIs from the code's own platform branches (`grep -rn "hasattr(os\|sys.platform\|except AttributeError"`),
-and remove one at a time where the branches allow it. The neutral control keeps the start-up change and the strace
-record and removes nothing: the same file with `REMOVE = ()`, in its own directory, first on the path the same way. A
+and remove one at a time where the branches allow it. The neutral control keeps the start-up change and removes
+nothing: the same file with `REMOVE = ()`, in its own directory, first on the path the same way, checked the same way. A
 failure with the API shim that passes with the neutral one is the removal's doing; it is a finding only when its
-traceback, a log line or coverage shows a path the platform without these APIs takes (a test or branch that runs only
-where the APIs exist fails for the probe's reason: a probe defect). A failure with both belongs to the start-up change,
-strace, or the project without the shim. This runs one platform's fallback path on another platform; it is not a run on
-that platform.
+traceback, a log line or coverage shows it in a listed process, on a path the platform without these APIs takes (a test
+or branch that runs only where the APIs exist fails for the probe's reason: a probe defect). A failure with both belongs
+to the start-up change or to the project without the shim. This runs one platform's fallback path on another platform;
+it is not a run on that platform.
 
 ## Signal targets in process-supervision code
 
@@ -264,9 +253,11 @@ performed; never fall back to forwarding outside a namespace:
 
 - **Forwarding, in a pid namespace of the run** (`SIGNAL_FORWARD=1`, under the init below): every signal is recorded
   and passed to the real function, so the code sees real return values and errors, and a signal can reach only
-  processes of the run. The tests do not run as PID 1, whose signal handling differs (a namespace's init ignores
-  signals it has no handler for, and orphans are given to it): the init does, starts them as its child, reaps orphans,
-  passes on SIGINT, SIGTERM and SIGHUP, and says how many processes were left when they ended. If the namespace cannot
+  processes of the run. The init gives the run a session and process group of its own inside the namespace: a signal to
+  process group 0 goes to the sender's own group, and the group the run inherits also holds processes outside the
+  namespace. The init is PID 1 itself, so the tests do not run with an init's signal handling (it ignores signals it has
+  no handler for, and orphans are given to it); they do run without a controlling terminal. The run counts only if the
+  namespace was made, the tests started and ended, the recorder loaded and no record was lost. If the namespace cannot
   be made (user namespaces disabled, no permission), the tests do not run, and the probe is not performed.
 - **Record-only, in a test harness whose every signalling call goes through the wrapped functions** (read the code
   first: a function reference taken before the wrapper was loaded, a child that does not load it, native code or
@@ -276,28 +267,43 @@ performed; never fall back to forwarding outside a namespace:
 
 Signal 0 sends nothing (it asks whether the process exists), so it always goes to the real function, and the code sees
 the true answer. Each record says whether the call was forwarded and its outcome: `returned` (the call succeeded, which
-does not mean the target ended), the error's name, or `not forwarded`.
+does not mean the target ended), the exception's name, or `not forwarded`. The recorder never changes what the real
+call returned or raised: a record it cannot write is reported on standard error and in a `.incomplete` file beside the
+log, and the run's record is then incomplete. Each process that loads it writes a `loaded` line; signals sent by a
+process without one are not in the record.
 
 ```python
 # loaded first in every Python of the run (a sitecustomize as above, or the test harness)
-import json, os, signal, time
+import json, os, signal, sys, time
 LOG, FORWARD = os.environ["SIGNAL_LOG"], os.environ.get("SIGNAL_FORWARD") == "1"
+def _log(row):                          # never raises: a lost record is reported, not passed to the caller
+    try:
+        with open(LOG, "a") as f:
+            f.write(json.dumps(row) + "\n")
+    except Exception as e:
+        try:
+            os.close(os.open(LOG + ".incomplete", os.O_WRONLY | os.O_CREAT, 0o644))
+            sys.stderr.write(f"signal recorder: a record was lost ({e!r})\n")
+        except Exception:
+            pass
 def _wrap(real, mechanism):
     def call(target, sig, *rest):
+        number = int(sig) if isinstance(sig, int) else None
         row = {"t": time.time(), "from": os.getpid(), "mechanism": mechanism, "target": target,
-               "signal": int(sig), "forwarded": FORWARD or int(sig) == 0, "outcome": "not forwarded"}
+               "signal": number, "forwarded": FORWARD or number == 0, "outcome": "not forwarded"}
         try:
             if row["forwarded"]:
-                result = real(target, sig, *rest)
+                try:
+                    result = real(target, sig, *rest)
+                except BaseException as e:
+                    row["outcome"] = type(e).__name__
+                    raise
                 row["outcome"] = "returned"
                 return result
-        except OSError as e:
-            row["outcome"] = type(e).__name__
-            raise
         finally:
-            with open(LOG, "a") as f:
-                f.write(json.dumps(row) + "\n")
+            _log(row)
     return call
+_log({"loaded": os.getpid(), "argv": getattr(sys, "orig_argv", sys.argv)})
 os.kill = _wrap(os.kill, "kill")
 if hasattr(os, "killpg"):
     os.killpg = _wrap(os.killpg, "killpg")
@@ -306,21 +312,26 @@ if hasattr(signal, "pidfd_send_signal"):
 ```
 
 ```python
-# $S/ns_init.py MARKER COMMAND...: PID 1 of the namespace; started with -I, so it does not load the recorder
+# $S/ns_init.py STAGES COMMAND...: PID 1 of the namespace, started with -I so that it loads no recorder; it gives the
+# run a session of its own, starts the tests as its child, reaps orphans and writes each stage to STAGES
 import os, signal, subprocess, sys
+def stage(text):
+    with open(sys.argv[1], "a") as f:
+        f.write(text + "\n")
+signal.signal(signal.SIGINT, signal.SIG_DFL)     # no KeyboardInterrupt: as PID 1 it ignores signals from the run
 if os.getpid() != 1 or os.readlink("/proc/self") != "1":
     sys.exit("not PID 1 of a new pid namespace with its own /proc")
-with open(sys.argv[1], "w") as f:
-    f.write("namespace made\n")
-child = subprocess.Popen(sys.argv[2:], close_fds=False)       # default signal dispositions, inherited descriptors
-def forward(signum, _):
-    try:
-        os.kill(child.pid, signum)
-    except ProcessLookupError:
-        pass
-for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-    signal.signal(s, forward)
-while True:                                                     # reap orphans until the tests end
+os.setsid()                                      # leave the caller's session and group, which reach outside
+if os.getsid(0) != 1 or os.getpgrp() != 1:
+    sys.exit("no session of its own inside the namespace")
+stage("namespace made, session and group 1")
+try:
+    child = subprocess.Popen(sys.argv[2:], close_fds=False)    # default dispositions, inherited descriptors
+except OSError as e:
+    stage(f"tests not started: {e!r}")
+    sys.exit(127)
+stage(f"tests started as pid {child.pid}")
+while True:                                      # reap orphans until the tests end
     pid, status = os.wait()
     if pid == child.pid:
         break
@@ -331,27 +342,48 @@ while True:
     except ChildProcessError:
         break
 left = [p for p in os.listdir("/proc") if p.isdigit() and p != "1"]
-print(f"left in the namespace when the tests ended: {len(left)}", file=sys.stderr)
 code = os.waitstatus_to_exitcode(status)
-sys.exit(code if code >= 0 else 128 - code)
+code = code if code >= 0 else 128 - code
+stage(f"tests ended with exit {code}; processes left in the namespace: {len(left)}")
+sys.exit(code)
 ```
 
 ```bash
-rm -f "$S/ns.made"; NSUSER=; [ "$(id -u)" = 0 ] || NSUSER=--map-current-user   # the same uid inside (util-linux 2.38+)
+RUN=baseline    # a new name for each invocation: the baseline, the repro, each control, the run after a fix
+rm -f "$S/$RUN.stages" "$S/$RUN.signals" "$S/$RUN.signals.incomplete"
+NSUSER=; [ "$(id -u)" = 0 ] || NSUSER=--map-current-user      # the same uid inside (util-linux 2.38 or later)
 RESULT=0
-SIGNAL_LOG="$S/signals.log" SIGNAL_FORWARD=1 PYTHONPATH="$S/recorder${PYTHONPATH:+:$PYTHONPATH}" \
-  unshare $NSUSER --pid --fork --mount-proc --kill-child python3 -I "$S/ns_init.py" "$S/ns.made" \
+SIGNAL_LOG="$S/$RUN.signals" SIGNAL_FORWARD=1 PYTHONPATH="$S/recorder${PYTHONPATH:+:$PYTHONPATH}" \
+  unshare $NSUSER --pid --fork --mount-proc --kill-child python3 -I "$S/ns_init.py" "$S/$RUN.stages" \
   python3 -m pytest tests/test_process_supervisor.py || RESULT=$?
-[ -s "$S/ns.made" ] && echo "performed in a pid namespace; tests exit $RESULT" \
-  || echo "NOT PERFORMED: no pid namespace, and the tests did not run"
+cat "$S/$RUN.stages" 2>/dev/null || true
+if grep -q '^tests ended' "$S/$RUN.stages" 2>/dev/null && grep -q '"loaded"' "$S/$RUN.signals" 2>/dev/null \
+    && [ ! -e "$S/$RUN.signals.incomplete" ]; then
+  echo "$RUN: performed in a pid namespace; tests exit $RESULT"
+else
+  echo "$RUN: NOT PERFORMED (no namespace, the tests did not start or end, no recorder, or a record was lost)"
+fi
 ```
 
-`--kill-child` ends the namespace when `unshare` is killed, and the kernel ends every process left in it when the init
-exits. Then compare each recorded target with what the code could know at that moment: a pid it has already reaped,
-or a process group id after the group may have emptied (its leader reaped and no member checked for), is a finding. A
+`unshare` ignores SIGTERM while it waits; stop a run with SIGKILL to `unshare`, and `--kill-child` then ends the init
+and, with it, every process in the namespace. Once on each machine, check from a script that a group signal sent from
+inside does not reach the shell outside (the shell and `unshare` share a process group there; an interactive shell
+gives `unshare` a group of its own, and the check would prove nothing):
+
+```bash
+rm -f "$S/selftest.stages"
+trap 'echo "REACHED THE SHELL OUTSIDE: do not use the namespace mode here"' WINCH
+unshare $NSUSER --pid --fork --mount-proc --kill-child python3 -I "$S/ns_init.py" "$S/selftest.stages" \
+  python3 -c 'import os, signal; os.kill(0, signal.SIGWINCH); os.killpg(0, signal.SIGWINCH)'
+trap - WINCH
+grep -q '^tests ended with exit 0' "$S/selftest.stages" 2>/dev/null || echo "the check did not run"
+```
+
+Then compare each recorded target with what the code could know at that moment: a pid it has already reaped, or a
+process group id after the group may have emptied (its leader reaped and no member checked for), is a finding. A
 group whose leader was reaped but which still has a member is not one: its id is not reused while a member remains.
 Say which interfaces were wrapped. Whether the cleanup really ends the processes it should is read from the forwarded
-records' outcomes, the tests' own checks and the count the init prints.
+records' outcomes, the tests' own checks and the count the init writes.
 
 ## What the first run taught
 
