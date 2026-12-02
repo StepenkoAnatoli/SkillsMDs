@@ -135,6 +135,49 @@ git -C /path/to/checkout diff --stat && git -C /path/to/checkout add scripts/x.m
 
 Never run `git checkout -- <file>`, `stash`, `reset` or `clean` with the checkout as the working directory during the run. In the first run, one such command aimed at a clone ran in the checkout and reverted an uncommitted fix; it was restored from the clone's verified copy, which is why the copy-then-diff step above exists.
 
+## Pinning the commit under test
+
+```bash
+HEAD_SHA=$(gh api repos/OWNER/REPO/pulls/N --jq .head.sha)      # read, never typed
+git clone -q https://github.com/OWNER/REPO "$S/clone" && cd "$S/clone"
+git fetch -q origin "pull/N/head" && git checkout -q --detach "$HEAD_SHA"
+# ... the run ...
+[ "$(gh api repos/OWNER/REPO/pulls/N --jq .head.sha)" = "$HEAD_SHA" ] || echo "VOID: the head moved during the run"
+```
+
+## Platforms CI runs and you cannot: removing the session's APIs
+
+Python reads `sitecustomize.py` from `PYTHONPATH` at start-up, so a directory holding this file removes the named APIs
+from every Python the tests start, child processes included (not one started with `-E`, which ignores `PYTHONPATH`):
+
+```python
+# $S/no_waitid/sitecustomize.py: the process APIs Python on macOS lacks
+import os, signal
+for module, name in ((os, "waitid"), (os, "pidfd_open"), (signal, "pidfd_send_signal")):
+    if hasattr(module, name):
+        delattr(module, name)
+```
+
+```bash
+PYTHONPATH="$S/no_waitid" python3 -m pytest tests/test_process_supervisor.py   # or the project's own runner
+```
+
+Choose the APIs from the code's own platform branches (`grep -rn "hasattr(os\|sys.platform\|except AttributeError"`).
+The control is the same run without `PYTHONPATH`: a failure only with it belongs to the fallback path.
+
+## Signal targets in process-supervision code
+
+```python
+# wrap before the code under test runs (a test harness, or sitecustomize as above)
+import os, json
+calls = []
+_kill, _killpg = os.kill, os.killpg
+os.kill = lambda pid, sig: (calls.append(["kill", pid, int(sig)]), _kill(pid, sig))[1]
+os.killpg = lambda pgid, sig: (calls.append(["killpg", pgid, int(sig)]), _killpg(pgid, sig))[1]
+# ... run the cleanup on a tree whose leader has exited and been reaped ...
+# a finding: any call naming the reaped leader's pid or group id (signal 0, a liveness probe, aside)
+```
+
 ## What the first run taught
 
 Each rule added to SKILL.md on 2026-10-03, and the observation behind it.
@@ -158,3 +201,16 @@ Each rule added to SKILL.md on 2026-10-03, and the observation behind it.
 | Principle 7 and the *External facts* section: a tool's behaviour is fetched through Fetchproof, not recalled | Two facts the probes could not settle (what npm 11 does with an uncovered install script; whether esbuild's skipped postinstall matters on Windows) had shaped a recommendation. Closed from the owner's pages in a nested kit project (`docs/research/2026-10-03-break-test-external-facts/`, gate PASS, keyless); see `references/fetchproof.md`. |
 | Fetchproof rule 2: read doctor's whole verdict | `doctor` at the repository root raised a critical the research did not need: a private-key block in `tests/fixtures/github-tls/leaf.key`. |
 | Fix step 6: follow the repository's commit convention | AGENTS.md prescribes a five-part body ("What changed / Why / ... / What you got wrong and fixed"); the fix commits use it. |
+
+## What the second run taught
+
+Each rule added to SKILL.md on 2026-12-02, and the observation behind it (Holdshort, the break tests before each merge
+from #165 to #175).
+
+| Rule | Observation (Holdshort, 2026-12-01 and -02) |
+|------|-------------------------------------|
+| Section 0 item 9: pin the commit under test, read it from its source, check it at the end | A run was queued with a hand-typed commit id that did not exist, and main moved three times under open pull requests that day: each move needed a new run before the merge. |
+| Section 2: queue runs; stop one by its process id; rerun one a restart interrupted | A `pkill` whose pattern matched a queued run stopped it too (2026-12-01); a container restart stopped a run mid-gate (2026-12-02). |
+| Probe 4: the oldest version any CI job uses | The package declared Python >=3.12 while a CI job ran the whole gate on 3.10 (finding F4); `uv python install 3.10` made the run possible in 1.6 s. |
+| Probe 7: signal targets in process-supervision code | A review found that a watchdog's cleanup sent SIGTERM to the process group id of a command it had already reaped, whose id could have been reused by another group; a recorder like the one in the recipes showed it as `[[<pid>, 15]]`. No probe had looked for it. |
+| Probe 8: remove the session's APIs to run another platform's fallback paths | macOS CI failed a test because Python on macOS has no `os.waitid`, so the code took a fallback that no Linux run had taken. Run on Linux with `os.waitid` deleted, the same test failed before the fix and passed after it. |
