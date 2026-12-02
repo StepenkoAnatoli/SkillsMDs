@@ -2,7 +2,7 @@
 
 <!-- Modified by Fetchproof on 2026-10-20: the kit's old name, Research-Kit, is Fetchproof here, as are the paths and variables that spelled it (ADR-0186). Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
 
-Shell recipes that were run, as written here, during the skill's first complete run (MoonAliza, Linux container, 2026-10-03). Adapt names and runners to the project; keep the shape. `$S` is one absolute scratch directory outside the checkout that holds every throwaway clone, cache and log.
+Shell recipes. Those before "Pinning the commit under test" were run, as written here, during the skill's first complete run (MoonAliza, Linux container, 2026-10-03). The three after it are generalized from the second run's scripts (Holdshort, 2026-12-01 and -02) and were not run verbatim. Adapt names and runners to the project; keep the shape. `$S` is one absolute scratch directory outside the checkout that holds every throwaway clone, cache and log.
 
 ## Session layout
 
@@ -137,18 +137,36 @@ Never run `git checkout -- <file>`, `stash`, `reset` or `clean` with the checkou
 
 ## Pinning the commit under test
 
+Run it in a fail-fast subshell, in a scratch directory made for this run, so that a failed clone never leaves the
+later commands running in the user's checkout:
+
 ```bash
-HEAD_SHA=$(gh api repos/OWNER/REPO/pulls/N --jq .head.sha)      # read, never typed
-git clone -q https://github.com/OWNER/REPO "$S/clone" && cd "$S/clone"
-git fetch -q origin "pull/N/head" && git checkout -q --detach "$HEAD_SHA"
-# ... the run ...
-[ "$(gh api repos/OWNER/REPO/pulls/N --jq .head.sha)" = "$HEAD_SHA" ] || echo "VOID: the head moved during the run"
+(
+  set -euo pipefail
+  S=$(mktemp -d "${TMPDIR:-/tmp}/break-test.XXXXXX")              # fresh: a leftover clone cannot be reused
+  HEAD_SHA=$(gh api repos/OWNER/REPO/pulls/N --jq .head.sha)       # read from the source, never typed
+  BASE_SHA=$(gh api repos/OWNER/REPO/pulls/N --jq .base.sha)
+  git clone -q https://github.com/OWNER/REPO "$S/clone"
+  cd "$S/clone"
+  git fetch -q origin "refs/pull/N/head"                           # works for a pull request from a fork too
+  git checkout -q --detach "$HEAD_SHA"
+  test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+  echo "baseline: head $HEAD_SHA, base $BASE_SHA" | tee "$S/provenance.txt"
+  # ... the baseline and the probes ...
+  END_SHA=$(gh api repos/OWNER/REPO/pulls/N --jq .head.sha) || { echo "UNVERIFIED: the head could not be read again"; exit 3; }
+  test "$END_SHA" = "$HEAD_SHA" || { echo "VOID: the head moved to $END_SHA"; exit 1; }
+)
 ```
+
+Record the commit each result was taken on: the baseline's head, and the commit after each retained fix. A result
+says nothing about a later head, or about the head's merge with a base that moved since.
 
 ## Platforms CI runs and you cannot: removing the session's APIs
 
-Python reads `sitecustomize.py` from `PYTHONPATH` at start-up, so a directory holding this file removes the named APIs
-from every Python the tests start, child processes included (not one started with `-E`, which ignores `PYTHONPATH`):
+Python imports `sitecustomize` at start-up from the module search path, so a directory holding this file, put first on
+`PYTHONPATH`, removes the named APIs from every Python the tests start that honours `PYTHONPATH`. One started with
+`-E`, `-I` or `-S`, or with a cleaned environment, does not load it; and it shadows any other `sitecustomize` later on
+the path (find one with `python3 -c "import sitecustomize; print(sitecustomize.__file__)"` before the probe).
 
 ```python
 # $S/no_waitid/sitecustomize.py: the process APIs Python on macOS lacks
@@ -159,24 +177,47 @@ for module, name in ((os, "waitid"), (os, "pidfd_open"), (signal, "pidfd_send_si
 ```
 
 ```bash
-PYTHONPATH="$S/no_waitid" python3 -m pytest tests/test_process_supervisor.py   # or the project's own runner
+SHIM="$S/no_waitid${PYTHONPATH:+:$PYTHONPATH}"                     # first on the path; the existing path kept
+# the probe counts only if the shim is seen loaded, in this Python and in a child it starts
+PYTHONPATH="$SHIM" python3 -c 'import os, subprocess, sys
+child = subprocess.run([sys.executable, "-c", "import os; print(hasattr(os, \"waitid\"))"], capture_output=True, text=True).stdout.strip()
+assert not hasattr(os, "waitid") and child == "False", "shim not loaded: record the probe as not performed"'
+PYTHONPATH="$SHIM" python3 -m pytest tests/test_process_supervisor.py   # or the project's own runner
 ```
 
-Choose the APIs from the code's own platform branches (`grep -rn "hasattr(os\|sys.platform\|except AttributeError"`).
-The control is the same run without `PYTHONPATH`: a failure only with it belongs to the fallback path.
+Choose the APIs from the code's own platform branches (`grep -rn "hasattr(os\|sys.platform\|except AttributeError"`),
+and remove one at a time where the branches allow it. The control is the same run with a **neutral** shim: an empty
+`sitecustomize.py` in its own directory, first on the path the same way. A failure with the API shim that passes with
+the neutral one is the removed APIs' doing; then show that the fallback branch was reached (a log line, coverage, or
+the traceback) before calling it a finding. A failure with both belongs to the start-up change or to the project
+without the shim. This runs one platform's fallback path on another platform; it is not a run on that platform.
 
 ## Signal targets in process-supervision code
 
+Record; do not deliver. The defect this looks for is a signal to an id whose owner is gone, and delivering it could
+reach an unrelated process of the user's: running in a git clone does not isolate processes.
+
 ```python
-# wrap before the code under test runs (a test harness, or sitecustomize as above)
-import os, json
-calls = []
-_kill, _killpg = os.kill, os.killpg
-os.kill = lambda pid, sig: (calls.append(["kill", pid, int(sig)]), _kill(pid, sig))[1]
-os.killpg = lambda pgid, sig: (calls.append(["killpg", pgid, int(sig)]), _killpg(pgid, sig))[1]
-# ... run the cleanup on a tree whose leader has exited and been reaped ...
-# a finding: any call naming the reaped leader's pid or group id (signal 0, a liveness probe, aside)
+# loaded before the code under test runs (its test harness, or a sitecustomize as above): record-only
+import json, os, signal, time
+LOG = os.environ["SIGNAL_LOG"]                                     # a file under $S, appended by every process
+def _record(mechanism, target, sig):
+    with open(LOG, "a") as f:
+        f.write(json.dumps({"t": time.time(), "from": os.getpid(), "mechanism": mechanism,
+                            "target": target, "signal": int(sig)}) + "\n")
+os.kill = lambda pid, sig: _record("kill", pid, sig)
+if hasattr(os, "killpg"):
+    os.killpg = lambda pgid, sig: _record("killpg", pgid, sig)
+if hasattr(signal, "pidfd_send_signal"):
+    signal.pidfd_send_signal = lambda fd, sig, *a: _record("pidfd", f"fd {fd}", sig)
 ```
+
+Then compare each recorded target with what the code could know at that moment: a pid it has already reaped, or a
+process group id after the group may have emptied (its leader reaped and no member checked for), is a finding. A
+group whose leader was reaped but which still has a member is not one: its id is not reused while a member remains.
+Say which interfaces were wrapped: native code, and signals sent by other programs the code runs, are not recorded.
+Whether the cleanup really ends the processes it should is a separate check, with delivery on, on a tree the test
+itself created and owns (or inside a pid namespace, `unshare --user --pid --fork --mount-proc`).
 
 ## What the first run taught
 
@@ -204,13 +245,13 @@ Each rule added to SKILL.md on 2026-10-03, and the observation behind it.
 
 ## What the second run taught
 
-Each rule added to SKILL.md on 2026-12-02, and the observation behind it (Holdshort, the break tests before each merge
-from #165 to #175).
+Each rule added to SKILL.md on 2026-12-02, and the observation behind it (Holdshort, the break tests run during the
+review of pull requests #165 to #175).
 
 | Rule | Observation (Holdshort, 2026-12-01 and -02) |
 |------|-------------------------------------|
 | Section 0 item 9: pin the commit under test, read it from its source, check it at the end | A run was queued with a hand-typed commit id that did not exist, and main moved three times under open pull requests that day: each move needed a new run before the merge. |
-| Section 2: queue runs; stop one by its process id; rerun one a restart interrupted | A `pkill` whose pattern matched a queued run stopped it too (2026-12-01); a container restart stopped a run mid-gate (2026-12-02). |
+| Section 2: queue runs; stop one through its process group and check nothing is left; rerun one a restart interrupted | A `pkill` whose pattern matched a queued run stopped it too (2026-12-01); a container restart stopped a run mid-gate (2026-12-02). |
 | Probe 4: the oldest version any CI job uses | The package declared Python >=3.12 while a CI job ran the whole gate on 3.10 (finding F4); `uv python install 3.10` made the run possible in 1.6 s. |
-| Probe 7: signal targets in process-supervision code | A review found that a watchdog's cleanup sent SIGTERM to the process group id of a command it had already reaped, whose id could have been reused by another group; a recorder like the one in the recipes showed it as `[[<pid>, 15]]`. No probe had looked for it. |
-| Probe 8: remove the session's APIs to run another platform's fallback paths | macOS CI failed a test because Python on macOS has no `os.waitid`, so the code took a fallback that no Linux run had taken. Run on Linux with `os.waitid` deleted, the same test failed before the fix and passed after it. |
+| Probe 7: signal targets in process-supervision code | A review found that a watchdog's cleanup sent SIGTERM to the process group id of a command it had already reaped, when only a descendant outside that group was left, so the group was empty and its id free for reuse; a recorder in the project's test showed it as `[[<pid>, 15]]`. No probe had looked for it. No harm to another process was seen or claimed. |
+| Probe 8: remove the session's APIs to run another platform's fallback paths | macOS CI failed a test because Python on macOS has no `os.waitid`, so the code took a fallback that no Linux run had taken. The test's scenario, run on Linux with `os.waitid` deleted, failed on the commit before the fix and passed on the fix. |
