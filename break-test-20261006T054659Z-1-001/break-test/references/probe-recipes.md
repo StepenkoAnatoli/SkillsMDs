@@ -2,7 +2,7 @@
 
 <!-- Modified by Fetchproof on 2026-10-20: the kit's old name, Research-Kit, is Fetchproof here, as are the paths and variables that spelled it (ADR-0186). Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
 
-Shell recipes. Those before "Pinning the commit under test" were run, as written here, during the skill's first complete run (MoonAliza, Linux container, 2026-10-03). The three after it are generalized from the second run's scripts (Holdshort, 2026-12-01 and -02) and were not run verbatim. Adapt names and runners to the project; keep the shape. `$S` is one absolute scratch directory outside the checkout that holds every throwaway clone, cache and log.
+Shell recipes. Those before "Pinning the commit under test" were run, as written here, during the skill's first complete run (MoonAliza, Linux container, 2026-10-03). The three after it are generalized from the second run's scripts (Holdshort, 2026-12-01 and -02); each was run once as written in a Linux container on 2026-12-02, as a smoke test (the pinning recipe against a live pull request, the shim and its check, the recorder in both modes), not against every edge case. Adapt names and runners to the project; keep the shape. `$S` is one absolute scratch directory outside the checkout that holds every throwaway clone, cache and log.
 
 ## Session layout
 
@@ -137,87 +137,121 @@ Never run `git checkout -- <file>`, `stash`, `reset` or `clean` with the checkou
 
 ## Pinning the commit under test
 
-Run it in a fail-fast subshell, in a scratch directory made for this run, so that a failed clone never leaves the
-later commands running in the user's checkout:
+Every step that matters is guarded with its own `|| exit`, because `set -e` is switched off inside a subshell that its
+caller tests (`if ( ... )`, `( ... ) || handler`). Git's location overrides are cleared and the clone's top level is
+checked, so a failed step or an inherited `GIT_DIR` never sends git to the user's checkout:
 
 ```bash
 (
   set -euo pipefail
-  S=$(mktemp -d "${TMPDIR:-/tmp}/break-test.XXXXXX")              # fresh: a leftover clone cannot be reused
-  HEAD_SHA=$(gh api repos/OWNER/REPO/pulls/N --jq .head.sha)       # read from the source, never typed
-  BASE_SHA=$(gh api repos/OWNER/REPO/pulls/N --jq .base.sha)
-  git clone -q https://github.com/OWNER/REPO "$S/clone"
-  cd "$S/clone"
-  git fetch -q origin "refs/pull/N/head"                           # works for a pull request from a fork too
-  git checkout -q --detach "$HEAD_SHA"
-  test "$(git rev-parse HEAD)" = "$HEAD_SHA"
-  echo "baseline: head $HEAD_SHA, base $BASE_SHA" | tee "$S/provenance.txt"
-  # ... the baseline and the probes ...
-  END_SHA=$(gh api repos/OWNER/REPO/pulls/N --jq .head.sha) || { echo "UNVERIFIED: the head could not be read again"; exit 3; }
-  test "$END_SHA" = "$HEAD_SHA" || { echo "VOID: the head moved to $END_SHA"; exit 1; }
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR
+  S=$(mktemp -d "${TMPDIR:-/tmp}/break-test.XXXXXX") || exit 2      # fresh: no leftover clone is reused
+  # head and base from one response, so they describe one state of the pull request; read, never typed
+  read -r HEAD_SHA BASE_SHA < <(gh api repos/OWNER/REPO/pulls/N --jq '"\(.head.sha) \(.base.sha)"') || exit 2
+  git clone -q https://github.com/OWNER/REPO "$S/clone" || exit 2
+  cd "$S/clone" || exit 2
+  [ "$(git rev-parse --show-toplevel)" = "$(pwd -P)" ] || exit 2    # git works in this clone and nowhere else
+  git fetch -q origin "refs/pull/N/head" || exit 2                   # works for a pull request from a fork too
+  [ "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA" ] || { echo "VOID: the head moved before the checkout"; exit 1; }
+  git checkout -q --detach "$HEAD_SHA" || exit 2
+  [ "$(git rev-parse HEAD)" = "$HEAD_SHA" ] || exit 2
+  echo "pull request head $HEAD_SHA, base $BASE_SHA" > "$S/provenance.txt" || exit 2
+  # ... the baseline and the probes; each retained fix is recorded with its own commit, apart from the head ...
+  END_SHA=$(gh api repos/OWNER/REPO/pulls/N --jq .head.sha) || { echo "UNVERIFIED" >> "$S/provenance.txt"; exit 3; }
+  [ "$END_SHA" = "$HEAD_SHA" ] || { echo "VOID: the head moved to $END_SHA" >> "$S/provenance.txt"; exit 1; }
+  echo "VERIFIED: the head is still $HEAD_SHA" >> "$S/provenance.txt"
 )
 ```
 
-Record the commit each result was taken on: the baseline's head, and the commit after each retained fix. A result
-says nothing about a later head, or about the head's merge with a base that moved since.
+A result is for the recorded head, not for a later one, and not for the head's merge with a base that moved since.
 
 ## Platforms CI runs and you cannot: removing the session's APIs
 
 Python imports `sitecustomize` at start-up from the module search path, so a directory holding this file, put first on
 `PYTHONPATH`, removes the named APIs from every Python the tests start that honours `PYTHONPATH`. One started with
 `-E`, `-I` or `-S`, or with a cleaned environment, does not load it; and it shadows any other `sitecustomize` later on
-the path (find one with `python3 -c "import sitecustomize; print(sitecustomize.__file__)"` before the probe).
+the path (find one with `python3 -c "import sitecustomize; print(sitecustomize.__file__)"` before the probe). Each
+process that loads it writes one line, so that the run itself shows where it took effect:
 
 ```python
 # $S/no_waitid/sitecustomize.py: the process APIs Python on macOS lacks
-import os, signal
-for module, name in ((os, "waitid"), (os, "pidfd_open"), (signal, "pidfd_send_signal")):
+import json, os, signal
+REMOVE = ((os, "waitid"), (os, "pidfd_open"), (signal, "pidfd_send_signal"))
+for module, name in REMOVE:
     if hasattr(module, name):
         delattr(module, name)
+if os.environ.get("SHIM_LOG"):
+    with open(os.environ["SHIM_LOG"], "a") as f:
+        f.write(json.dumps({"pid": os.getpid(), "ppid": os.getppid(), "shim": __file__,
+                            "still_present": [n for m, n in REMOVE if hasattr(m, n)]}) + "\n")
 ```
 
 ```bash
-SHIM="$S/no_waitid${PYTHONPATH:+:$PYTHONPATH}"                     # first on the path; the existing path kept
-# the probe counts only if the shim is seen loaded, in this Python and in a child it starts
-PYTHONPATH="$SHIM" python3 -c 'import os, subprocess, sys
-child = subprocess.run([sys.executable, "-c", "import os; print(hasattr(os, \"waitid\"))"], capture_output=True, text=True).stdout.strip()
-assert not hasattr(os, "waitid") and child == "False", "shim not loaded: record the probe as not performed"'
-PYTHONPATH="$SHIM" python3 -m pytest tests/test_process_supervisor.py   # or the project's own runner
+export SHIM_LOG="$S/shim.log"; : > "$SHIM_LOG"
+PYTHONPATH="$S/no_waitid${PYTHONPATH:+:$PYTHONPATH}" python3 -m pytest tests/test_process_supervisor.py; RESULT=$?
+# the result counts only if the process this shell started loaded this shim, and every process that did lacks every
+# removed API (a child loading it while its parent skipped it is not enough)
+python3 - "$SHIM_LOG" "$S/no_waitid/sitecustomize.py" "$$" <<'PY' && echo "probe performed, tests exit $RESULT" \
+  || echo "NOT PERFORMED: the shim did not load as intended (the tests' result says nothing)"
+import json, os, sys
+rows = [json.loads(line) for line in open(sys.argv[1])]
+same = lambda path: os.path.realpath(path) == os.path.realpath(sys.argv[2])
+started_here = any(r["ppid"] == int(sys.argv[3]) for r in rows)
+sys.exit(0 if started_here and all(same(r["shim"]) and not r["still_present"] for r in rows) else 1)
+PY
 ```
 
+A process that skipped the shim (`-E`, `-I`, `-S`) writes no line. The check requires the process the shell started
+to be listed; if the tests start through a wrapper (`npm test`, `make`), name the process to look for instead, and
+check that the others you expected are listed too.
 Choose the APIs from the code's own platform branches (`grep -rn "hasattr(os\|sys.platform\|except AttributeError"`),
-and remove one at a time where the branches allow it. The control is the same run with a **neutral** shim: an empty
-`sitecustomize.py` in its own directory, first on the path the same way. A failure with the API shim that passes with
-the neutral one is the removed APIs' doing; then show that the fallback branch was reached (a log line, coverage, or
-the traceback) before calling it a finding. A failure with both belongs to the start-up change or to the project
-without the shim. This runs one platform's fallback path on another platform; it is not a run on that platform.
+and remove one at a time where the branches allow it. The control keeps the start-up change and removes nothing: the
+same file with `REMOVE = ()`, in its own directory, first on the path the same way. A failure with the API shim that
+passes with the neutral one is the removed APIs' doing; then show that the fallback branch was reached (a log line,
+coverage, or the traceback) before calling it a finding. A failure with both belongs to the start-up change or to the
+project without the shim. This runs one platform's fallback path on another platform; it is not a run on that platform.
 
 ## Signal targets in process-supervision code
 
-Record; do not deliver. The defect this looks for is a signal to an id whose owner is gone, and delivering it could
-reach an unrelated process of the user's: running in a git clone does not isolate processes.
+The defect this looks for is a signal to an id whose owner is gone, and delivering it could reach an unrelated process
+of the user's: a git clone does not isolate processes. Use the recorder in one of two ways, or record the probe as not
+performed:
+
+- **In a pid namespace** (`unshare --user --pid --fork --mount-proc <the test command>`, with `SIGNAL_DELIVER=1`):
+  every signal is recorded and delivered, so the code behaves as it would, and a signal can reach only processes of
+  the run.
+- **Record-only, in a test harness whose every signalling call goes through the wrapped functions** (read the code
+  first: a function reference taken before the wrapper was loaded, a child that does not load it, native code or
+  another program can still deliver).
+
+Signal 0 delivers nothing (it asks whether the process exists), so it always reaches the real function, and the code
+sees the true answer.
 
 ```python
-# loaded before the code under test runs (its test harness, or a sitecustomize as above): record-only
+# loaded first in every Python of the run (a sitecustomize as above, or the test harness)
 import json, os, signal, time
-LOG = os.environ["SIGNAL_LOG"]                                     # a file under $S, appended by every process
-def _record(mechanism, target, sig):
-    with open(LOG, "a") as f:
-        f.write(json.dumps({"t": time.time(), "from": os.getpid(), "mechanism": mechanism,
-                            "target": target, "signal": int(sig)}) + "\n")
-os.kill = lambda pid, sig: _record("kill", pid, sig)
+LOG, DELIVER = os.environ["SIGNAL_LOG"], os.environ.get("SIGNAL_DELIVER") == "1"
+def _wrap(real, mechanism):
+    def call(target, sig, *rest):
+        delivered = DELIVER or int(sig) == 0
+        with open(LOG, "a") as f:
+            f.write(json.dumps({"t": time.time(), "from": os.getpid(), "mechanism": mechanism,
+                                "target": target, "signal": int(sig), "delivered": delivered}) + "\n")
+        if delivered:
+            return real(target, sig, *rest)
+    return call
+os.kill = _wrap(os.kill, "kill")
 if hasattr(os, "killpg"):
-    os.killpg = lambda pgid, sig: _record("killpg", pgid, sig)
+    os.killpg = _wrap(os.killpg, "killpg")
 if hasattr(signal, "pidfd_send_signal"):
-    signal.pidfd_send_signal = lambda fd, sig, *a: _record("pidfd", f"fd {fd}", sig)
+    signal.pidfd_send_signal = _wrap(signal.pidfd_send_signal, "pidfd")   # the target is a file descriptor
 ```
 
 Then compare each recorded target with what the code could know at that moment: a pid it has already reaped, or a
 process group id after the group may have emptied (its leader reaped and no member checked for), is a finding. A
 group whose leader was reaped but which still has a member is not one: its id is not reused while a member remains.
-Say which interfaces were wrapped: native code, and signals sent by other programs the code runs, are not recorded.
-Whether the cleanup really ends the processes it should is a separate check, with delivery on, on a tree the test
-itself created and owns (or inside a pid namespace, `unshare --user --pid --fork --mount-proc`).
+Say which interfaces were wrapped. Whether the cleanup really ends the processes it should is checked with delivery
+on, in the namespace.
 
 ## What the first run taught
 
