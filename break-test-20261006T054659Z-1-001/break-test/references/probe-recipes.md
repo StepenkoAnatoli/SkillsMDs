@@ -322,10 +322,13 @@ taken before the call, not at a delivery, since no nonzero signal is delivered:
   nothing about the group's other members.
 - `target_kind` names what the call means, because the target number alone does not say:
   - `pid`: `kill` with a positive target;
-  - `group`: `killpg` with a positive id, or `kill` with a negative target below -1. `group` is the id;
+  - `group`: `killpg` with an id above 1, or `kill` with a negative target below -1. `group` is the id;
   - `own-group`: `kill(0, ...)` or `killpg(0, ...)`, the sender's own group, resolved to `os.getpgrp()` at the call;
-  - `broadcast`: `kill(-1, ...)`, every process the sender may signal. It is not a group, and nothing is scanned for it;
-  - `invalid`: a negative id to `killpg`, which the kernel refuses.
+  - `broadcast`: `kill(-1, ...)`, or `killpg(1, ...)`, which libc turns into `kill(-1, ...)`: every process the sender
+    may signal. It is not a group, and nothing is scanned for it;
+  - `invalid`: a negative id to `killpg`. glibc refuses it with EINVAL before any signal is sent (observed with glibc
+    2.39: `os.killpg(-pid, 0)` raised `OSError` errno 22). On another libc, check this with signal 0 before relying
+    on it; a libc that passed it through would be signalling a single pid.
 
 Read first any `broadcast` call from the code under study, a nonzero signal to a pid that was `not-our-child`, or a
 nonzero signal to a group whose `group_members` was empty. The
@@ -381,11 +384,13 @@ def _target_kind(mechanism, target):  # what kill/killpg's target means, and the
         if target == -1:
             return "broadcast", None
         return "group", -target
-    if target > 0:                                                       # killpg
+    if target == 1:                                                      # killpg: libc calls kill(-target)
+        return "broadcast", None
+    if target > 1:
         return "group", target
     if target == 0:
         return "own-group", os.getpgrp()
-    return "invalid", None
+    return "invalid", None                                               # glibc: EINVAL, nothing sent
 def _group_members(pgid):              # processes this /proc shows in group pgid; None without /proc
     if not os.path.isdir("/proc/self"):
         return None
@@ -541,16 +546,23 @@ class Contract(unittest.TestCase):
                 fn(*args)
             except BaseException as e:
                 errors.append(e)
+        t = threading.Thread(target=run, args=(cache.evict, "k"), daemon=True)
+        r = threading.Thread(target=run, args=(pin, "k"), name="pin", daemon=True)
         with mock.patch.object(cache, "entry_unused", check), \
              mock.patch.object(cache, "_lock", SeenLock(), create=True), \
              mock.patch.object(cache.os, "remove", lambda path: events.append("removed")):
-            t = threading.Thread(target=run, args=(cache.evict, "k")); t.start()
-            self.assertTrue(checked.wait(5), "the eviction never reached its check")
-            r = threading.Thread(target=run, args=(pin, "k"), name="pin"); r.start()
-            # Release the action only once the pin has either finished or found the lock taken. Both are events the
-            # code's own path sets, so a pin thread that has not run yet cannot make the test pass.
-            self.assertTrue(settled.wait(5), "the pin neither finished nor blocked: the interleaving was not set up")
-            go.set(); t.join(5); r.join(5)
+            try:
+                t.start()
+                self.assertTrue(checked.wait(5), "the eviction never reached its check")
+                r.start()
+                # Release the action only once the pin has either finished or found the lock taken. Both are events
+                # the code's own path sets, so a pin thread that has not run yet cannot make the test pass.
+                self.assertTrue(settled.wait(5), "the pin neither finished nor blocked: the interleaving was not set up")
+            finally:                                  # also when a step above failed: nothing is left waiting
+                go.set()
+                for th in (t, r):
+                    if th.is_alive():
+                        th.join(5)                    # inside the patches, so the real remove is never reached
         self.assertFalse(t.is_alive() or r.is_alive(), "a thread did not finish")
         self.assertEqual(errors, [], "a thread raised")
         self.assertIn("removed", events, "the eviction under test never removed anything")
@@ -560,7 +572,9 @@ class Contract(unittest.TestCase):
 
 The seam is the lock: a test that cannot see the lock the code uses has no event for "blocked", and must say the
 interleaving was not established rather than pass. The test passes only when both threads finished without an
-exception, the removal it is about happened, and it came before the pin; a probe whose operation never ran cannot pass. The neutral control is the same test with the injection removed
+exception, the removal it is about happened, and it came before the pin; a probe whose operation never ran cannot pass.
+When a setup step fails, the `finally` releases the eviction and joins the threads inside the patches. The threads are
+daemons, so one stuck for good cannot keep the test process from exiting. The neutral control is the same test with the injection removed
 (a `FileNotFoundError` in place of the refusal, with `"missing"` expected; the pin left out, with the wait on `settled`
 dropped): it must pass, or the failure belongs to the harness. Record the patched symbol, what it raised or returned, the call
 order, and whether the real API was reached. An injected errno shows which branch the code takes for it, not what a
@@ -572,13 +586,15 @@ process. Inside a new PID namespace the run is pid 1, ids are allocated from 2 u
 harmless replacement on purpose, and the reuse checked before any action.
 
 The replacement is the observer. It blocks every catchable signal before it says it is ready, so any signal that
-reaches it stays pending rather than being handled at some later moment. After the code under test returns, the
-harness sends a marker (SIGWINCH) through the replacement's own pidfd and then asks the replacement for its pending set
-(`sigpending`). Every signal sent before that request is in the set, so nothing sent by the code under test can arrive
-after the observation is declared complete. The marker shows that the observation reached the replacement. SIGKILL
-cannot be blocked; a replacement it kills is reported as `killed`. The harness also shows the pidfd case: a pidfd
-opened before the reap stays bound to the original, and one opened by the old pid after the reuse binds to the
-replacement.
+reaches it stays pending rather than being handled at some later moment. Before the code under test runs, the harness
+checks the observation: it sends a marker (SIGWINCH) through the replacement's own pidfd, the replacement takes the
+marker off its pending set (`sigwait`) and reports a set that must then be empty. After the code under test returns,
+the replacement reports its pending set (`sigpending`) again, and that set is what the code sent. Signals are sent
+synchronously, and blocked ones stay pending until read, so nothing the code sent before returning can arrive after
+the report. Since the marker was taken off before the code ran, a marker signal the code sends itself is still seen:
+standard signals do not queue, so a marker left pending would have hidden one. SIGKILL cannot be blocked; a
+replacement it kills is reported as `killed`. The harness also shows the pidfd case: a pidfd opened before the reap
+stays bound to the original, and one opened by the old pid after the reuse binds to the replacement.
 
 ```python
 # $S/reuse.py MODE: run as pid 1 of a fresh PID namespace (below). MODE "reuse" hands a reaped group's id to a
@@ -594,10 +610,11 @@ def act_on_stale_id(old_id, handle):
     os.killpg(old_id, signal.SIGTERM)                  # this stand-in has the defect's shape: a reaped group's id
 
 CATCHABLE = set(signal.valid_signals()) - {signal.SIGKILL, signal.SIGSTOP}
+MARKER = signal.SIGWINCH
 
 def leader(observe):
-    """A group leader. With observe, it blocks every catchable signal before it is ready; on the word "G" it writes
-    its pending set."""
+    """A group leader. With observe, it blocks every catchable signal before it is ready. On "C" it takes the marker
+    off its pending set (sigwait) and writes what is still pending; on "G" it writes its pending set."""
     ready_r, ready_w = os.pipe()
     go_r, go_w = os.pipe()
     pid = os.fork()
@@ -606,7 +623,12 @@ def leader(observe):
         if observe:
             signal.pthread_sigmask(signal.SIG_BLOCK, CATCHABLE)
         os.write(ready_w, b"R")
-        if observe and os.read(go_r, 1) == b"G":
+        while observe:
+            word = os.read(go_r, 1)
+            if word == b"C":
+                signal.sigwait({MARKER})               # the marker, taken off: it reached a blocked observer
+            elif word != b"G":
+                break
             pending = ",".join(str(int(n)) for n in sorted(signal.sigpending()))
             os.write(ready_w, (pending + "\n").encode())
         while True:
@@ -620,12 +642,11 @@ def leader(observe):
         sys.exit(4)
     return pid, ready_r, go_w
 
-def observed(own_pidfd, r, w):
-    """The signals that reached the replacement, apart from the marker; or "killed"."""
+def ask(w, r, word):
+    """Sends a word to the observer and returns the pending set it reports, or "killed"."""
     try:
-        signal.pidfd_send_signal(own_pidfd, signal.SIGWINCH)
-        os.write(w, b"G")
-    except (ProcessLookupError, BrokenPipeError):
+        os.write(w, word)
+    except BrokenPipeError:
         return "killed"
     line = b""
     while not line.endswith(b"\n"):
@@ -635,11 +656,13 @@ def observed(own_pidfd, r, w):
         if not chunk:
             return "killed"
         line += chunk
-    got = [int(n) for n in line.decode().strip().split(",") if n]
-    if signal.SIGWINCH not in got:
-        sys.exit(4)                                    # the marker is missing: the observation did not work
-    got.remove(signal.SIGWINCH)
-    return got
+    return [int(n) for n in line.decode().strip().split(",") if n]
+
+def check_observer(own_pidfd, r, w):
+    """Before the code runs: the marker reaches the blocked observer, is taken off, and nothing else is pending."""
+    signal.pidfd_send_signal(own_pidfd, MARKER)
+    if ask(w, r, b"C") != []:
+        sys.exit(4)                                    # the observation does not work as described: the probe failed
 
 def bound_to(pidfd):
     try:
@@ -664,12 +687,13 @@ try:
     late = bound_to(os.pidfd_open(old)) if mode == "reuse" else "not opened"   # by the old pid, after the reuse
     print("pidfd opened before the reap is bound to:", bound_to(before),
           "| pidfd opened by the old pid after the reuse is bound to:", late)
+    check_observer(own, r, w)
     try:
         act_on_stale_id(old, before)
         acted = "returned"
     except OSError as e:
         acted = type(e).__name__
-    got = observed(own, r, w)
+    got = ask(w, r, b"G")                              # everything the code sent is pending now
     print("the code under test:", acted, "| reached the replacement:", got)
     sys.exit(0 if got == [] else 1)
 finally:
@@ -698,7 +722,7 @@ code's own acquisition sequence:
 - Never let the harness open a handle by the old id on the code's behalf: that tests a reconstruction, not the code.
 
 The code must also have finished sending when the call returns. Code that signals from another thread or process
-needs a completion event of its own before the marker is sent. Without user namespaces (`unshare` fails), the case is
+needs a completion event of its own before the harness asks for the pending set. Without user namespaces (`unshare` fails), the case is
 NOT PROBED with that reason. Exit 3 means the reuse was not established, and exit 4 means the probe failed; neither is
 a pass.
 
