@@ -1,0 +1,3 @@
+# The break-test skill is copied and run as written (shell and Python blocks): keep it LF on every checkout,
+# whatever core.autocrlf says, or its shell recipes fail on the carriage return.
+break-test-20261006T054659Z-1-001/** text eol=lf
