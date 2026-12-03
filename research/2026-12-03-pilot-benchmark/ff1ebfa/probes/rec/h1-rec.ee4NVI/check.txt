@@ -1,0 +1,6 @@
+start: 1 ["/tmp/claude-0/-home-user-holdshort/b3bdeecf-38fa-5a12-b69c-9ad1133f790e/scratchpad/bench/ff1ebfa/probes/rec/ 
+start: 2 ["/tmp/claude-0/-home-user-holdshort/b3bdeecf-38fa-5a12-b69c-9ad1133f790e/scratchpad/bench/ff1ebfa/probes/rec/ 
+start: 4 ["/tmp/claude-0/-home-user-holdshort/b3bdeecf-38fa-5a12-b69c-9ad1133f790e/scratchpad/bench/ff1ebfa/probes/rec/ 
+start: 7 ["/tmp/claude-0/-home-user-holdshort/b3bdeecf-38fa-5a12-b69c-9ad1133f790e/scratchpad/bench/ff1ebfa/probes/rec/ 
+start: 8 ["/tmp/claude-0/-home-user-holdshort/b3bdeecf-38fa-5a12-b69c-9ad1133f790e/scratchpad/bench/ff1ebfa/probes/rec/ 
+roles without starts of their own: none | a line reported lost: no
