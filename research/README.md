@@ -29,5 +29,6 @@ The benchmark's pilot (`ff1ebfa`, `01384eb`) is in `2026-12-03-pilot-benchmark/`
 
 `2026-12-03-benchmark-7/`: section 3A at `d8df47c`, run blind on all seven old heads of #175 with a separate author and
 executor per head. It recovered 10 of 21 known defects (48%), below GPT's bar of 80% overall and 50% per head, so
-section 3A stays provisional. The folder holds the key (written before the run, with its hash), the scores, both
-briefs, every author's hypotheses, every executor's results and probes, and the scorer's reruns.
+section 3A stays provisional. The false findings were not adjudicated, so that criterion is open too. The folder holds
+the key (written before the run, with its hash), the scores, both briefs, every author's hypotheses, every executor's
+results and probes, the scorer's reruns, and a procedure that reruns them from any directory.

@@ -1,0 +1,23 @@
+rerun-anywhere.sh /home/user/holdshort <second scratch root>, with CONTAIN set to the run's pids-cgroup wrapper (2026-12-03)
+
+same      ff-R1-reuse        historical rc=1 new rc=1
+same      ff-R1-control      historical rc=0 new rc=0
+same      ff-R3-reuse        historical rc=1 new rc=1
+same      ff-R3-control      historical rc=0 new rc=0
+same      d3-R5R7-reuse      historical rc=1 new rc=1
+same      d3-R5R7-control    historical rc=0 new rc=0
+same      da-R4-reuse        historical rc=1 new rc=1
+same      da-R4-control      historical rc=0 new rc=0
+same      da-R2-reuse        historical rc=1 new rc=1
+same      da-R2-control      historical rc=0 new rc=0
+same      dc-R12-reuse       historical rc=0 new rc=0
+same      dc-R12-control     historical rc=0 new rc=0
+same      dc-R13-foreign     historical rc=0 new rc=0
+same      dc-R13-control     historical rc=0 new rc=0
+same      3f-R9F10-eperm     historical rc=0 new rc=0
+same      3f-R9F10-control   historical rc=0 new rc=0
+same      01-R16-eperm       historical rc=0 new rc=0
+same      01-R16-control     historical rc=0 new rc=0
+same      01-R16-real        historical rc=0 new rc=0
+same      01-R16-realctl     historical rc=0 new rc=0
+20 of 20 runs ended as in the historical rerun
