@@ -100,16 +100,30 @@ Reproduced findings outside the key that were checked against Holdshort's later 
 
 ## Rerunning the ten scored results
 
-`rerun/rerun-anywhere.sh` reruns the same twenty commands from any directory. It rebuilds each head's executor work
-directory from a Holdshort clone and this folder: `git archive` of the head with ADR-0006 removed, the head's
-`probes/`, and for `dc4eeeb` the shim venv. `rerun/compare.py` then checks each run against the historical one. Some
-probes report through their exit code and others through what they print, so it checks the code and, where needed,
-the lines that carry the result.
+`rerun/rerun-anywhere.sh` reruns the same twenty commands under a new path. That is path portability only: the runs
+still need Linux as below. The script takes a Holdshort clone and a NEW_ROOT that does not exist yet, creates
+NEW_ROOT, and writes only inside it. It rebuilds each head's executor work directory there: `git archive` of the head
+with ADR-0006 removed, the head's `probes/`, and for `dc4eeeb` the shim venv. Any failure in that setup stops it
+before a probe runs. Each command runs as an argument vector, so a path is never read as shell code.
+
+`rerun/compare.py` then checks both reruns, the historical one and the new one:
+- each summary must list exactly the twenty runs, each once, and every run must have its log;
+- each run's exit code must match;
+- each log must record the run's result, read from the probe's own records (its JSON lines or printed fields);
+- for R9/F10, the reason text must be identical whether the keeper's group signal was refused or sent.
 
     rerun/rerun-anywhere.sh /path/to/holdshort-clone /new/scratch/root
     python3 rerun/compare.py rerun/summary.txt /new/scratch/root/rerun/summary.txt
 
 It needs Linux with unprivileged user and PID namespaces, and root for the two `01-R16-real` runs, which drop to uid
 65534. Every probe that signals runs as pid 1 of a disposable PID namespace. `CONTAIN=<wrapper>` runs each command
-through a wrapper that puts it in a fresh pids cgroup, as the original run did. It was verified from a second scratch
-root with that wrapper: 20 of 20 runs ended as in the historical rerun (`rerun/relocated-check.txt`).
+through a wrapper that puts it in a fresh pids cgroup, as the original run did.
+
+Verified on 2026-12-03, with that wrapper, from a NEW_ROOT whose path contains spaces: 20 of 20 runs ended as
+recorded, and the historical logs passed the same checks (`rerun/relocated-check.txt`). `rerun/check-tooling.sh` runs
+the negative checks, and its output is `rerun/tooling-checks.txt`:
+- bad, empty or existing paths are refused before anything is written;
+- a failed `git archive`, venv or probe copy stops the setup;
+- `compare.py` rejects empty, incomplete, duplicated or unexpected summaries, a missing log, a changed exit code, a
+  log that records no harm, and R9/F10 reasons that differ.
+The historical `rerun.sh`, summary and logs are unchanged.

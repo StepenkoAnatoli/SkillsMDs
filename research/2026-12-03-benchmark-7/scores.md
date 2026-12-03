@@ -31,7 +31,7 @@ its control (rerun/summary.txt, rerun/*.log): all ten rerun as the executor repo
 
 Recovery (score 3 / known): 10 / 21 = 48%.
 Per head: ff1ebfa 2/2, d301f9d 2/2, da8ec95 2/5, dc4eeeb 2/3, 767abc6 0/1, 01384eb 1/5, 3f2101d 1/3.
-Executable conversion (3 / scores 2-3): 10 / 11 = 91%.
+Score-3 fraction of entries scoring 2-3: 10 / 11 = 91%.
 GPT's bar (80% overall, at least 50% per head; R7, R14 and the missing-waitid/XNU class recovered): not met.
 R7 was recovered; R14 (both) and the macOS/XNU class were not.
 
@@ -92,3 +92,6 @@ The scores did not change. These were corrected or added:
 - the grouped misses now count R16-wording, so all eleven are listed;
 - the disposition misses are narrowed to the four variants;
 - the reasons above were written out, and R2's is new.
+
+After round 2: "Executable conversion" above is renamed "Score-3 fraction of entries scoring 2-3". The one entry at 2
+was run and reproduced, but it was a different scenario from the key's.

@@ -1,0 +1,21 @@
+PASS  a clone path that does not exist: exit 2, NEW_ROOT not created
+PASS  an empty clone path: exit 2, NEW_ROOT not created
+PASS  a NEW_ROOT whose parent does not exist: exit 2, nothing created
+PASS  an empty NEW_ROOT: exit 2
+PASS  an existing NEW_ROOT: exit 2, its content unchanged
+PASS  a clone that is not a git repository: exit 2, NEW_ROOT not created
+PASS  a clone without the seven heads: exit 2 before any probe
+PASS  git archive fails: exit 2, no probe ran
+PASS  creating the venv fails: exit 2, no probe ran, nothing written outside NEW_ROOT
+PASS  a head's probes missing: exit 2, no probe ran
+PASS  the historical rerun against itself: exit 0
+PASS  an empty summary: rejected
+PASS  a summary missing one run: rejected
+PASS  a run listed twice: rejected
+PASS  an unexpected run: rejected
+PASS  a missing log of an exit-code probe: rejected
+PASS  an exit code that differs: rejected
+PASS  a reuse log that records no harm (dc-R12): rejected
+PASS  R9/F10: the control mentions a refusal: rejected
+PASS  R9/F10: the two reasons differ: rejected
+checks failed: 0
