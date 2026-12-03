@@ -195,7 +195,10 @@ A `PYTHONPATH` directory misses every `-E`, `-I` and cleaned-environment start. 
 shadowed when the interpreter's standard library has one of its own, as some distributions and containers do (check
 with `python3 -c "import sitecustomize; print(sitecustomize.__file__)"`); the `.pth` file is not. The shim finds its log
 through `SHIM_LOG`, or through a `LOGPATH` file in the venv when a test cleared the environment. If neither exists, the
-start reports an error at the `.pth` line and writes no log line, so the check below fails. Each process that loads
+start prints `Error processing line 1 of .../_bt_shim.pth` and a traceback on its standard error, goes on without the
+shim's log line, and the check below fails. Read the run's standard error before reporting a role as missing: that
+error means the process started and the shim failed in it; no error and no line means no such process started, or it
+did not start through the venv's interpreter. Each process that loads
 the shim writes one line, with the arguments it was started with (`sys.orig_argv`):
 
 ```python
@@ -306,11 +309,25 @@ line has the call's outcome: `returned` (signal 0 answered), the exception's nam
 cannot write in full is reported, separately, in a `.incomplete` file beside the log and on standard error. No report
 does not prove the record complete (a test runner can hide standard error), so a conclusion covers the calls recorded.
 Each interpreter start writes a start line once its wrappers are in place, and roles name the starts that must have
-one. For `kill` and `killpg` each line also records `child_state`: whether the target was, at that moment, the
-sender's own child, asked of the kernel without reaping it (`waitid` with `WNOWAIT`): `child-running`, `child-exited`
-(a zombie, its id still held), or `not-our-child` (never ours, or already reaped). A nonzero signal to a target that
-was `not-our-child` is the line to read first. It also records the four innermost callers (`file:line`), so lines from
-the code under study can be told from the tests' own. A child forked without exec inherits the wrappers and records its calls under its own pid, without a start line
+one. Each line also records what the kernel showed immediately before the intercepted call. These observations are
+taken before the call, not at a delivery, since no nonzero signal is delivered:
+- For a positive pid passed to `kill`, `child_state` comes from `waitid` with `WEXITED | WNOHANG | WNOWAIT`, which
+  reaps nothing. It is one of:
+  - `child-exited`: an exit is waiting to be reaped, so the id is still held;
+  - `child-no-exit-seen`: the target is the sender's child and has no exit to report (running or stopped);
+  - `not-our-child`: never the sender's child, or already reaped.
+- For a process group (`killpg`, or `kill` with a negative target), `group_members` lists the processes this `/proc`
+  shows in that group, each as `[pid, parent pid, state]`; it is `null` where there is no `/proc`. Next to it,
+  `leader_child_state` is the `waitid` answer for the process whose pid equals the group id. It concerns that one
+  process as the sender's child and says nothing about the group's other members.
+
+Read first a nonzero signal to a pid that was `not-our-child`, or to a group whose `group_members` was empty. The
+recorder answered as if such a call had succeeded, so check the code did not take that as evidence. Also read a group
+whose members are none of the sender's own processes: the id named another group at that moment. A `/proc` scan is a
+snapshot of the sender's pid namespace and can miss a process that is starting or ending.
+
+It also records the four innermost callers (`file:line`), so lines from the code under study can be told from the
+tests' own. A child forked without exec inherits the wrappers and records its calls under its own pid, without a start line
 of its own: it is covered when its parent's start is listed.
 
 ```python
@@ -338,16 +355,30 @@ def _log(row):                         # never raises and holds no lock: a lost 
         os.write(2, f"signal recorder: a line was lost ({problem})\n".encode())
     except Exception:
         pass
-def _child_state(target):              # asks the kernel without reaping; None where waitid is missing
-    if _waitid is None or target <= 0:
+def _child_state(pid):                 # one pid, as the sender's child, without reaping; None where waitid is missing
+    if _waitid is None or pid <= 0:
         return None
     try:
-        info = _waitid(os.P_PID, target, os.WEXITED | os.WNOHANG | os.WNOWAIT)
-        return "child-exited" if info else "child-running"
+        info = _waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+        return "child-exited" if info else "child-no-exit-seen"
     except ChildProcessError:
         return "not-our-child"
     except Exception as e:
         return type(e).__name__
+def _group_members(pgid):              # processes this /proc shows in group pgid; None without /proc
+    if not os.path.isdir("/proc/self"):
+        return None
+    rows = []
+    for name in os.listdir("/proc"):
+        if name.isdigit():
+            try:
+                with open(f"/proc/{name}/stat", "rb") as f:
+                    fields = f.read().rsplit(b")", 1)[1].split()     # state, ppid, pgrp, ...
+            except OSError:
+                continue                                              # ended during the scan
+            if int(fields[2]) == pgid:
+                rows.append([int(name), int(fields[1]), fields[0].decode()])
+    return rows
 def _wrap(real, mechanism):
     def call(target, sig, *rest, **kw):
         row = {"t": time.time(), "mechanism": mechanism, "target": None, "signal": None, "outcome": "not sent"}
@@ -358,7 +389,11 @@ def _wrap(real, mechanism):
         try:
             target, sig = operator.index(target), operator.index(sig)   # once: only these integers are passed on
             row.update(target=target, signal=sig)
-            if mechanism != "pidfd":                                     # a pidfd target is a descriptor
+            if mechanism == "killpg" or (mechanism == "kill" and target < 0):   # a group
+                group = target if mechanism == "killpg" else -target
+                row["group_members"] = _group_members(group)
+                row["leader_child_state"] = _child_state(group)
+            elif mechanism == "kill" and target > 0:                    # one pid; 0 is the sender's own group
                 row["child_state"] = _child_state(target)
             if sig == 0:                                                 # asks whether the target exists
                 result = real(target, 0, *rest, **kw)
@@ -397,8 +432,9 @@ else
 fi
 ```
 
-Then compare each recorded target with what the code could know at that moment: a pid it has already reaped, or a
-process group id after the group may have emptied (its leader reaped and no member checked for), is a finding. A
+Then compare each recorded target with what the code could know at that moment. A pid it has already reaped is a
+finding. So is a process group id used after the group may have emptied, that is, with its leader reaped and no
+member checked for. A
 group whose leader was reaped but which still has a member is not one: its id is not reused while a member remains.
 These checks are for pid and process group targets. A pidfd target is a descriptor bound to the process it was opened
 for: a signal through it cannot reach a process that later takes the same id, so its records are not read for id reuse.
@@ -417,8 +453,10 @@ mkdir "$S/review" && git -C "$S/clone" archive "$HEAD" | tar -x -C "$S/review"
 git -C "$S/clone" diff "$BASE" "$HEAD" > "$S/review.diff"
 ```
 
-Brief the reviewer with the paths of these two, the section 3A text, and the gate's commands; nothing from the pull
-request's conversation or earlier reviews. Ask for one record per hypothesis, in `$S/hypotheses.md`:
+`git archive` honours `export-ignore` attributes, so check that the snapshot holds every changed file and its callers
+(`git -C "$S/clone" check-attr export-ignore -- <files>`, or compare `git ls-tree -r --name-only "$HEAD"` with the
+snapshot) before the handoff. Brief the reviewer with the paths of these two, the section 3A text, and the gate's
+commands; nothing from the pull request's conversation or earlier reviews. Ask for one record per hypothesis, in `$S/hypotheses.md`:
 
 ```text
 H3  tools/cache.py:88  claim: "an entry is removed only while nobody holds it"
@@ -433,7 +471,7 @@ H3  tools/cache.py:88  claim: "an entry is removed only while nobody holds it"
 ```
 
 The record is an illustration of the shape, not a claim about any project. Results go beside each record only once its
-probe has run.
+probe has run. The reviewer also lists, one line each, the claims it examined and cleared without a hypothesis.
 
 **An injected error or state, where the code looks it up.** Patch the name the code under test reads: for `import os`
 and `os.remove(...)` that is the attribute of the `os` module; for `from os import remove` it is `cache.remove`.
@@ -445,68 +483,160 @@ from unittest import mock
 import cache                                          # the module under test
 
 class Contract(unittest.TestCase):
-    def test_interrupted_read_is_not_read_as_missing(self):   # failure 5: an error code given one meaning
-        interrupted = InterruptedError(errno.EINTR, "injected interruption")
-        with mock.patch.object(cache, "_read", side_effect=interrupted):
-            self.assertNotEqual(cache.lookup("k"), "missing")
+    def test_refused_read_is_raised_not_reported_missing(self):   # failure 5: an error code given one meaning
+        # The contract under test: only a missing entry is "missing"; a refusal is raised to the caller.
+        refused = PermissionError(errno.EACCES, "injected refusal")
+        with mock.patch.object(cache, "_read", side_effect=refused):
+            with self.assertRaises(PermissionError):
+                cache.lookup("k")
 
-    def test_no_removal_after_the_entry_is_pinned(self):    # failure 2: the interleaving is forced, not waited for
-        checked, go, events = threading.Event(), threading.Event(), []
+    def test_no_removal_after_the_entry_is_pinned(self):    # failure 2: the interleaving is established, not hoped for
+        checked, go, settled = threading.Event(), threading.Event(), threading.Event()
+        events = []
         real_check, real_pin = cache.entry_unused, cache.pin
+        real_lock = getattr(cache, "_lock", None)    # the lock the code may hold across check and act, if any
+        class SeenLock:                               # tells the test when the pin finds that lock taken
+            def __enter__(self):
+                if real_lock is not None and not real_lock.acquire(blocking=False):
+                    if threading.current_thread().name == "pin":
+                        events.append("pin blocked"); settled.set()
+                    real_lock.acquire()
+                return self
+            def __exit__(self, *exc):
+                if real_lock is not None:
+                    real_lock.release()
         def check(*a):                                # the real check, then a pause before the action
             ok = real_check(*a); checked.set()
             if not go.wait(5):
                 raise TimeoutError("the test never released the action")
             return ok
         def pin(key):
-            real_pin(key); events.append("pinned")
+            real_pin(key); events.append("pinned"); settled.set()
         with mock.patch.object(cache, "entry_unused", check), \
+             mock.patch.object(cache, "_lock", SeenLock(), create=True), \
              mock.patch.object(cache.os, "remove", lambda path: events.append("removed")):
             t = threading.Thread(target=cache.evict, args=("k",)); t.start()
-            self.assertTrue(checked.wait(5))
-            r = threading.Thread(target=pin, args=("k",)); r.start()   # the state the check relied on changes
-            r.join(1)       # done at once, unless the code makes it wait for the action (a lock): a bound, not a sync
+            self.assertTrue(checked.wait(5), "the eviction never reached its check")
+            r = threading.Thread(target=pin, args=("k",), name="pin"); r.start()
+            # Release the action only once the pin has either finished or found the lock taken. Both are events the
+            # code's own path sets, so a pin thread that has not run yet cannot make the test pass.
+            self.assertTrue(settled.wait(5), "the pin neither finished nor blocked: the interleaving was not set up")
             go.set(); t.join(5); r.join(5)
         self.assertNotEqual(events[:2], ["pinned", "removed"], "removed after the entry was pinned")
 ```
 
-The neutral control is the same test with the injection removed (the real function, or the state left unchanged): it
-must pass, or the failure belongs to the harness. Record the patched symbol, what it raised or returned, the call
+The seam is the lock: a test that cannot see the lock the code uses has no event for "blocked", and must say the
+interleaving was not established rather than pass. The neutral control is the same test with the injection removed
+(a `FileNotFoundError` in place of the refusal, with `"missing"` expected; the pin left out, with the wait on `settled`
+dropped): it must pass, or the failure belongs to the harness. Record the patched symbol, what it raised or returned, the call
 order, and whether the real API was reached. An injected errno shows which branch the code takes for it, not what a
 kernel returns: that is an external fact.
 
 **Real id reuse, in a disposable PID namespace.** Never on the host: a reused id there belongs to someone else's
 process. Inside a new PID namespace the run is pid 1, ids are allocated from 2 upward, and writing
-`/proc/sys/kernel/ns_last_pid` makes the next fork take a chosen id, so a reaped group's id can be handed to a harmless
-replacement on purpose and the reuse checked before any action:
+`/proc/sys/kernel/ns_last_pid` makes the next fork take a chosen id. A reaped group's id can then be handed to a
+harmless replacement on purpose, and the reuse checked before any action. The replacement is the observer: it reports
+each SIGTERM on a pipe. The marker that ends the observation is a SIGWINCH sent through the replacement's own pidfd.
+Pending standard signals are taken lowest number first, so a SIGTERM (15) that reached it before the marker (28) is
+reported before the marker is. The harness also shows the pidfd case: a pidfd opened before the reap stays bound to
+the original, and one opened by the old pid after the reuse binds to the replacement.
 
 ```python
-# $S/reuse.py: run as pid 1 of a fresh PID namespace (below). A group leader is made, reaped, and its id handed to a
-# harmless replacement; the reuse is checked before the code under test acts on the old id.
-import os, signal, sys, time
-def group_leader():
+# $S/reuse.py MODE: run as pid 1 of a fresh PID namespace (below). MODE "reuse" hands a reaped group's id to a
+# harmless replacement; "control" gives the replacement another id. The code under test then acts on the old id.
+# Exit 0: nothing reached the replacement. 1: something did. 3: the case was not set up. 4: the probe failed.
+import os, select, signal, sys
+
+def act_on_stale_id(pgid):           # replace with a call into the code under test, holding the old id as it would
+    os.killpg(pgid, signal.SIGTERM)   # this stand-in has the defect's shape: a signal by a reaped group's id
+
+def leader(report):
+    """A group leader; with report, it writes each SIGTERM and SIGWINCH it receives to a pipe."""
+    r, w = os.pipe()
     pid = os.fork()
     if pid == 0:
-        os.setpgid(0, 0); time.sleep(30); os._exit(0)
-    os.setpgid(pid, pid)                               # set from both sides: no race with the child's own call
-    return pid
-old = group_leader(); os.kill(old, signal.SIGKILL); os.waitpid(old, 0)          # the original group: gone, reaped
-with open("/proc/sys/kernel/ns_last_pid", "w") as f:
-    f.write(str(old - 1))                              # the next fork takes `old`
-new = group_leader()
-print("original", old, "replacement", new, "reused:", new == old, "pgid:", os.getpgid(new))
-# here: run the code under test against `old`, then check whether `new` received a signal
-os.kill(new, signal.SIGKILL); os.waitpid(new, 0)
-sys.exit(0 if new == old else 3)                       # 3: the reuse was not established, so the case did not run
+        os.close(r); os.setpgid(0, 0)
+        if report:
+            for s in (signal.SIGTERM, signal.SIGWINCH):
+                signal.signal(s, lambda n, _: os.write(w, bytes([n])))
+        os.write(w, b"R")
+        while True:
+            signal.pause()
+    os.close(w)
+    try:
+        os.setpgid(pid, pid)                           # set from both sides: no race with the child's own call
+    except OSError:
+        pass
+    if os.read(r, 1) != b"R":                          # its handlers are in place
+        sys.exit(4)
+    return pid, r
+
+def observed(own_pidfd, r):
+    """What reached the replacement before the marker: a list of signal numbers, or "killed"."""
+    try:
+        signal.pidfd_send_signal(own_pidfd, signal.SIGWINCH)
+    except ProcessLookupError:
+        return "killed"
+    got = b""
+    while not got.endswith(bytes([signal.SIGWINCH])):
+        if not select.select([r], [], [], 5)[0]:
+            sys.exit(4)                                # no marker in 5 s: the probe failed, not a result
+        chunk = os.read(r, 16)
+        if not chunk:
+            return "killed"
+        got += chunk
+    return list(got[:-1])
+
+def bound_to(pidfd):
+    try:
+        signal.pidfd_send_signal(pidfd, 0)
+        return "a live process"
+    except ProcessLookupError:
+        return "a process that is gone"
+
+mode = sys.argv[1]
+old, _ = leader(report=False)
+before = os.pidfd_open(old)                            # a stable handle taken while `old` is still ours
+os.kill(old, signal.SIGKILL); os.waitpid(old, 0)       # the original group: gone, reaped
+if mode == "reuse":
+    with open("/proc/sys/kernel/ns_last_pid", "w") as f:
+        f.write(str(old - 1))                          # the next fork takes `old`
+new, r = leader(report=True)
+try:
+    own = os.pidfd_open(new)
+    print("original", old, "replacement", new, "reused:", new == old)
+    if (new == old) != (mode == "reuse"):
+        sys.exit(3)
+    late = bound_to(os.pidfd_open(old)) if mode == "reuse" else "not opened"   # by the old pid, after the reuse
+    print("pidfd opened before the reap is bound to:", bound_to(before),
+          "| pidfd opened by the old pid after the reuse is bound to:", late)
+    try:
+        act_on_stale_id(old)
+        acted = "returned"
+    except OSError as e:
+        acted = type(e).__name__
+    got = observed(own, r)
+    print("the code under test:", acted, "| reached the replacement:", got)
+    sys.exit(0 if got == [] else 1)
+finally:
+    try:
+        os.kill(new, signal.SIGKILL); os.waitpid(new, 0)
+    except (ProcessLookupError, ChildProcessError):
+        pass
 ```
 
 ```sh
-unshare --user --map-root-user --pid --fork --mount-proc python3 -I "$S/reuse.py"; echo "rc=$?"
+for mode in reuse control; do
+  unshare --user --map-root-user --pid --fork --mount-proc python3 -I "$S/reuse.py" "$mode"; echo "$mode rc=$?"
+done
 ```
 
-Without user namespaces (`unshare` fails), the case is NOT PROBED with that reason. Exit 3 means the reuse was not
-established; that is not a pass either. The control is the same run with the replacement given a different id (skip
-the `ns_last_pid` write): a signal to the old id must then reach nothing.
+With the stand-in, `reuse` exits 1 (SIGTERM reached the replacement) and `control` exits 0 (the stale id named no
+group). The pidfd opened before the reap is bound to a process that is gone; the one opened by the old pid after the
+reuse is bound to a live process, the replacement. To test real code, replace `act_on_stale_id` with the call into it,
+giving it the old id the way it would hold it, and keep the rest. Without user namespaces (`unshare` fails), the case
+is NOT PROBED with that reason. Exit 3 means the reuse was not established, and exit 4 means the probe failed; neither
+is a pass.
 
 ## What the first run taught
 
@@ -556,5 +686,6 @@ ADR-0006).
 | Principle 9 and section 3A: contract probes from a fresh reader | The break test of the final head held under the oldest CI Python, no network, CRLF, a bare environment, random order and 35 repeats (its report, `research/2026-12-03-pr175-break-test-pack/report.md` in the skills repository). Its probes change the environment. The defects the six review rounds found were in the code's reasoning, and the procedure had no step that looks there, apart from the signal record added after one of them. Among them were a process group id signalled after its leader was reaped, a pidfd opened by pid after the pid could have been reused, `signal.getsignal` taken as the kernel's disposition, and `EPERM` taken as "unsupported". |
 | The six reasoning failures | Every reproduced defect of the six rounds fits one of the six: a reusable id taken as identity, check then act, a snapshot taken as proof over time, a library's view taken as the system's, platform semantics, and "attempted" reported as "verified". |
 | The venv `.pth` shim in place of `PYTHONPATH` | Holdshort starts its keeper with `sys.executable -E -s`, which a `PYTHONPATH` shim cannot reach. A venv `sitecustomize` did reach it in #175's run; on 2026-12-03 an interpreter whose standard library had its own `sitecustomize` shadowed that, and the `.pth` file reached `-I`, `-E -s` and cleaned-environment starts there. |
-| The recorder's `LOGPATH` fallback and `child_state` | A #175 test starts a process with an environment of its own. The recorder read its log path only from `SIGNAL_LOG`, so that process would have gone unrecorded (found, and fixed with a path file, before that run). `child_state` showed directly whether each target was still the sender's unreaped child when signalled. |
+| The recorder's `LOGPATH` fallback and `child_state` | A #175 test starts a process with an environment of its own. The recorder read its log path only from `SIGNAL_LOG`, so that process would have gone unrecorded (found, and fixed with a path file, before that run). `child_state` showed whether each pid target was the sender's unreaped child immediately before the call. GPT's review of this revision found that the first version also read a group id as a pid, so groups now get their own fields. |
 | Snapshots from `git archive` for a blind reviewer | A clone carries later commits whose messages cite the reviews' findings. |
+| Failure 1's stable-handle trace; observers for claims that something did not happen | The pilot of section 3A (`research/2026-12-03-pilot-benchmark/` in the skills repository) missed two findings in which a pidfd was opened by pid after the pid could have been reused. GPT's review of the pilot asked the method to say when a handle is acquired, and to test negative guarantees with an observer. The trace was added after the pilot, so a later benchmark run is not blind to it for those two findings. |

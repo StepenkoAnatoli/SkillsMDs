@@ -26,3 +26,21 @@ easiest) and `01384eb` (round 5, among the hardest).
   - GPT's thresholds (80% overall, at least 50% per head) are for the seven-head run; `01384eb` alone is below 50%.
 
 Each folder holds the agent's `hypotheses.md`, `results.md` and its probe scripts with their saved output.
+
+## What this pilot does not establish, and what comes next
+
+GPT's review of PR #2 (round 1): the pilot shows the method can find defects, including ones outside the key. It does
+not show the method reliably recovers the known ones. On the harder head it recovered 40%. Section 3A is therefore
+marked provisional in `SKILL.md`. Still required before it is called validated:
+
+1. **The seven-head benchmark** (`ff1ebfa`, `d301f9d`, `da8ec95`, `dc4eeeb`, `767abc6`, `01384eb`, `3f2101d`). Each
+   head gets a separate hypothesis author and executor, each a fresh agent, with snapshots built as here. Both the
+   misses and the false findings are published.
+2. **The scoring rules, fixed before that run.**
+   - A score of 3 needs a counterexample and control that the scorer has rerun, not only the agent's report.
+   - An ambiguous match counts as 3 only when the reproduced violation is the key entry's invariant with the same
+     practical consequence; otherwise it is 2. The scorer writes down the reason for each ambiguous match.
+3. **A note on blindness.** Failure 1's stable-handle trace was added after this pilot missed R9 and R15. A later run
+   is not blind to that wording for those two findings, and its report says so.
+
+In this pilot the four score-3 results were rerun by the scorer from the agents' saved probes. See `rerun.md`.
