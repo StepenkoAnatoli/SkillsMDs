@@ -326,9 +326,12 @@ taken before the call, not at a delivery, since no nonzero signal is delivered:
   - `own-group`: `kill(0, ...)` or `killpg(0, ...)`, the sender's own group, resolved to `os.getpgrp()` at the call;
   - `broadcast`: `kill(-1, ...)`, or `killpg(1, ...)`, which libc turns into `kill(-1, ...)`: every process the sender
     may signal. It is not a group, and nothing is scanned for it;
-  - `invalid`: a negative id to `killpg`. glibc refuses it with EINVAL before any signal is sent (observed with glibc
-    2.39: `os.killpg(-pid, 0)` raised `OSError` errno 22). On another libc, check this with signal 0 before relying
-    on it; a libc that passed it through would be signalling a single pid.
+  - for a negative id to `killpg`, what this libc does with one, found when the recorder loads (`NEGATIVE_KILLPG`, also
+    in each start line): the real `killpg(-own pid, 0)` is called once before any wrapper is in place, and signal 0
+    delivers nothing. EINVAL gives `invalid`, since the libc refuses it before sending (glibc 2.39 did:
+    `os.killpg(-pid, 0)` raised errno 22). A return gives `pid`, since the libc passes the id through to `kill`, which
+    then names a single process; `group` is not set, and `child_state` is recorded for that pid. Any other answer
+    gives `unresolved`, which is read as possibly a pid.
 
 Read first any `broadcast` call from the code under study, a nonzero signal to a pid that was `not-our-child`, or a
 nonzero signal to a group whose `group_members` was empty. The
@@ -342,13 +345,20 @@ of its own: it is covered when its parent's start is listed.
 
 ```python
 # $S/recorder.py: installed into a venv as _bt_shim.py (shim_venv); records, never sends a nonzero signal
-import json, operator, os, signal, sys, time
+import errno, json, operator, os, signal, sys, time
 LOG = os.environ.get("SIGNAL_LOG") or open(os.path.join(sys.prefix, "LOGPATH")).read().strip()
 try:
     _fd = os.open(LOG, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)    # opened once, one write per line
 except OSError:
     _fd = None                         # every line is then reported lost; the wrappers are installed all the same
 _waitid = getattr(os, "waitid", None)  # taken before any shim removes it
+def _negative_killpg():                # what this libc does with killpg(-id): found once, before any wrapper
+    try:
+        os.killpg(-os.getpid(), 0)     # signal 0 delivers nothing; a pass-through libc makes it kill(own pid, 0)
+        return "pid"
+    except OSError as e:
+        return "invalid" if e.errno == errno.EINVAL else "unresolved"
+NEGATIVE_KILLPG = _negative_killpg()
 def _log(row):                         # never raises and holds no lock: a lost line is reported, not passed on
     line = (json.dumps({"pid": os.getpid(), **row}) + "\n").encode()
     try:
@@ -390,7 +400,7 @@ def _target_kind(mechanism, target):  # what kill/killpg's target means, and the
         return "group", target
     if target == 0:
         return "own-group", os.getpgrp()
-    return "invalid", None                                               # glibc: EINVAL, nothing sent
+    return NEGATIVE_KILLPG, None                                         # invalid, pid or unresolved (this libc)
 def _group_members(pgid):              # processes this /proc shows in group pgid; None without /proc
     if not os.path.isdir("/proc/self"):
         return None
@@ -418,8 +428,8 @@ def _wrap(real, mechanism):
             if mechanism != "pidfd":                                     # a pidfd target is a descriptor
                 kind, group = _target_kind(mechanism, target)
                 row["target_kind"] = kind
-                if kind == "pid":
-                    row["child_state"] = _child_state(target)
+                if kind in ("pid", "unresolved"):                          # one process, or possibly one
+                    row["child_state"] = _child_state(abs(target))
                 elif group is not None:                                  # group or own-group
                     row.update(group=group, group_members=_group_members(group),
                                leader_child_state=_child_state(group))
@@ -438,7 +448,8 @@ if hasattr(os, "killpg"):
     os.killpg = _wrap(os.killpg, "killpg")
 if hasattr(signal, "pidfd_send_signal"):
     signal.pidfd_send_signal = _wrap(signal.pidfd_send_signal, "pidfd")
-_log({"argv": getattr(sys, "orig_argv", None), "file": __file__, "still_present": []})
+_log({"argv": getattr(sys, "orig_argv", None), "file": __file__, "still_present": [],
+      "negative_killpg": NEGATIVE_KILLPG})
 ```
 
 To record and remove APIs in one run, append the platform shim's `REMOVE` loop to a copy of this file, after the
@@ -506,9 +517,62 @@ and `os.remove(...)` that is the attribute of the `os` module; for `from os impo
 Patching another binding leaves the code calling the real function.
 
 ```python
-import errno, threading, unittest
+import errno, multiprocessing, os, threading, unittest
 from unittest import mock
 import cache                                          # the module under test
+
+def pin_during_eviction(conn):
+    """Runs in a child process. The eviction is paused after its check, a pin is made, then the eviction is released.
+    The child sends what happened and ends itself inside the patches, so no thread of it ever runs unpatched."""
+    checked, go, settled = threading.Event(), threading.Event(), threading.Event()
+    events, errors, setup = [], [], None
+    real_check, real_pin = cache.entry_unused, cache.pin
+    real_lock = getattr(cache, "_lock", None)    # the lock the code may hold across check and act, if any
+    class SeenLock:                               # tells the test when the pin finds that lock taken
+        def __enter__(self):
+            if real_lock is not None and not real_lock.acquire(blocking=False):
+                if threading.current_thread().name == "pin":
+                    events.append("pin blocked"); settled.set()
+                real_lock.acquire()
+            return self
+        def __exit__(self, *exc):
+            if real_lock is not None:
+                real_lock.release()
+    def check(*a):                                # the real check, then a pause before the action
+        ok = real_check(*a); checked.set()
+        if not go.wait(5):
+            raise TimeoutError("the test never released the action")
+        return ok
+    def pin(key):
+        real_pin(key); events.append("pinned"); settled.set()
+    def run(fn, *args):                           # a thread's exception is kept for the test, not only printed
+        try:
+            fn(*args)
+        except BaseException as e:
+            errors.append(repr(e))
+    t = threading.Thread(target=run, args=(cache.evict, "k"))
+    r = threading.Thread(target=run, args=(pin, "k"), name="pin")
+    with mock.patch.object(cache, "entry_unused", check), \
+         mock.patch.object(cache, "_lock", SeenLock(), create=True), \
+         mock.patch.object(cache.os, "remove", lambda path: events.append("removed")):
+        try:
+            t.start()
+            if not checked.wait(5):
+                setup = "the eviction never reached its check"
+            else:
+                r.start()
+                # Release the action only once the pin has either finished or found the lock taken. Both are events
+                # the code's own path sets, so a pin thread that has not run yet cannot make the test pass.
+                if not settled.wait(5):
+                    setup = "the pin neither finished nor blocked: the interleaving was not set up"
+        finally:
+            go.set()
+            for th in (t, r):
+                if th.is_alive():
+                    th.join(5)
+            conn.send({"events": events, "errors": errors, "setup": setup,
+                       "alive": [th.name for th in (t, r) if th.is_alive()]})
+            os._exit(0)                           # still inside the patches: a thread left running ends with us
 
 class Contract(unittest.TestCase):
     def test_refused_read_is_raised_not_reported_missing(self):   # failure 5: an error code given one meaning
@@ -519,52 +583,19 @@ class Contract(unittest.TestCase):
                 cache.lookup("k")
 
     def test_no_removal_after_the_entry_is_pinned(self):    # failure 2: the interleaving is established, not hoped for
-        checked, go, settled = threading.Event(), threading.Event(), threading.Event()
-        events = []
-        real_check, real_pin = cache.entry_unused, cache.pin
-        real_lock = getattr(cache, "_lock", None)    # the lock the code may hold across check and act, if any
-        class SeenLock:                               # tells the test when the pin finds that lock taken
-            def __enter__(self):
-                if real_lock is not None and not real_lock.acquire(blocking=False):
-                    if threading.current_thread().name == "pin":
-                        events.append("pin blocked"); settled.set()
-                    real_lock.acquire()
-                return self
-            def __exit__(self, *exc):
-                if real_lock is not None:
-                    real_lock.release()
-        def check(*a):                                # the real check, then a pause before the action
-            ok = real_check(*a); checked.set()
-            if not go.wait(5):
-                raise TimeoutError("the test never released the action")
-            return ok
-        def pin(key):
-            real_pin(key); events.append("pinned"); settled.set()
-        errors = []
-        def run(fn, *args):                           # a thread's exception is kept for the test, not only printed
-            try:
-                fn(*args)
-            except BaseException as e:
-                errors.append(e)
-        t = threading.Thread(target=run, args=(cache.evict, "k"), daemon=True)
-        r = threading.Thread(target=run, args=(pin, "k"), name="pin", daemon=True)
-        with mock.patch.object(cache, "entry_unused", check), \
-             mock.patch.object(cache, "_lock", SeenLock(), create=True), \
-             mock.patch.object(cache.os, "remove", lambda path: events.append("removed")):
-            try:
-                t.start()
-                self.assertTrue(checked.wait(5), "the eviction never reached its check")
-                r.start()
-                # Release the action only once the pin has either finished or found the lock taken. Both are events
-                # the code's own path sets, so a pin thread that has not run yet cannot make the test pass.
-                self.assertTrue(settled.wait(5), "the pin neither finished nor blocked: the interleaving was not set up")
-            finally:                                  # also when a step above failed: nothing is left waiting
-                go.set()
-                for th in (t, r):
-                    if th.is_alive():
-                        th.join(5)                    # inside the patches, so the real remove is never reached
-        self.assertFalse(t.is_alive() or r.is_alive(), "a thread did not finish")
-        self.assertEqual(errors, [], "a thread raised")
+        ctx = multiprocessing.get_context("fork")  # the child starts from this process, which has no other thread
+        recv, send = ctx.Pipe(duplex=False)
+        child = ctx.Process(target=pin_during_eviction, args=(send,))
+        child.start()
+        try:
+            self.assertTrue(recv.poll(30), "the scenario did not report")
+            got = recv.recv()
+        finally:
+            child.kill(); child.join()            # whatever still runs in it ends now, never unpatched
+        self.assertIsNone(got["setup"], got["setup"])
+        self.assertEqual(got["alive"], [], "a thread did not finish")
+        self.assertEqual(got["errors"], [], "a thread raised")
+        events = got["events"]
         self.assertIn("removed", events, "the eviction under test never removed anything")
         self.assertIn("pinned", events, "the pin never happened")
         self.assertLess(events.index("removed"), events.index("pinned"), "removed after the entry was pinned")
@@ -573,8 +604,11 @@ class Contract(unittest.TestCase):
 The seam is the lock: a test that cannot see the lock the code uses has no event for "blocked", and must say the
 interleaving was not established rather than pass. The test passes only when both threads finished without an
 exception, the removal it is about happened, and it came before the pin; a probe whose operation never ran cannot pass.
-When a setup step fails, the `finally` releases the eviction and joins the threads inside the patches. The threads are
-daemons, so one stuck for good cannot keep the test process from exiting. The neutral control is the same test with the injection removed
+The scenario runs in a forked child process, which sends its result and ends with `os._exit` while still inside the
+patches. A thread that outlives its bounded join therefore never runs against the restored functions: it ends with the
+child. The parent kills the child in a `finally`, also when it never reports. When a setup step fails, the child
+reports which one, after releasing the eviction and joining. The fork is made while the test process has no other
+thread, so the child starts from a consistent state. The neutral control is the same test with the injection removed
 (a `FileNotFoundError` in place of the refusal, with `"missing"` expected; the pin left out, with the wait on `settled`
 dropped): it must pass, or the failure belongs to the harness. Record the patched symbol, what it raised or returned, the call
 order, and whether the real API was reached. An injected errno shows which branch the code takes for it, not what a
@@ -660,8 +694,17 @@ def ask(w, r, word):
 
 def check_observer(own_pidfd, r, w):
     """Before the code runs: the marker reaches the blocked observer, is taken off, and nothing else is pending."""
-    signal.pidfd_send_signal(own_pidfd, MARKER)
-    if ask(w, r, b"C") != []:
+    try:
+        signal.pidfd_send_signal(own_pidfd, MARKER)
+    except ProcessLookupError:
+        print("the observer died before the code under test ran")
+        sys.exit(4)                                    # a probe failure: nothing has been tested
+    found = ask(w, r, b"C")
+    if found == "killed":
+        print("the observer died before the code under test ran")
+        sys.exit(4)
+    if found != []:
+        print("the observer had signals pending before the code under test ran:", found)
         sys.exit(4)                                    # the observation does not work as described: the probe failed
 
 def bound_to(pidfd):
