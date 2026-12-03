@@ -4,16 +4,26 @@
 # Reruns the ten score-3 results and their controls (the twenty runs of rerun.sh) under a new path. rerun.sh is the
 # historical script, kept as it ran: its paths name the scratch directory of the run, which no longer exists.
 #
-# 1. NEW_ROOT must not exist yet; its parent must. The script creates it and writes only inside it. For each head it
-#    builds the executor's work directory there, as the run built it:
+# 1. Every input is checked before anything is written: the clone, each head's tree (tree-check.sh: no symlink and
+#    no submodule, so nothing extracted can lead outside NEW_ROOT), and NEW_ROOT, which must not exist yet (its parent
+#    must). The script then creates NEW_ROOT and writes only inside it. For each head it builds the executor's work
+#    directory there, as the run built it:
 #      NEW_ROOT/<head>/executor/repo    the head's files from `git archive` (no history), ADR-0006 removed
 #      NEW_ROOT/<head>/executor/probes  this folder's <head>/probes, copied
 #      NEW_ROOT/<head>/executor/tmp     empty
 #    and, for dc4eeeb, the venv tmp/venv-h6 whose .pth loads probes/h6_shim.py (the skill's shim recipe).
-#    Any failure in this setup stops the script before a probe runs.
+#    Any failure in this setup stops the script before a probe runs. Python runs there as `python3 -I -B` with an
+#    emptied environment (PATH, and HOME inside NEW_ROOT), so no PYTHON* variable or user site directory reaches it
+#    and no bytecode is written; the venv's site-packages must resolve, physically, inside NEW_ROOT.
 # 2. It runs the twenty commands, one at a time, each as an argument vector (no command is rebuilt from a string), and
 #    writes NEW_ROOT/rerun/<name>.log and NEW_ROOT/rerun/summary.txt. A probe's exit code is recorded, not acted on:
-#    1 is how several probes report the failure they reproduced.
+#    1 is how several probes report the failure they reproduced. Each command gets an emptied environment: PATH,
+#    HOME=NEW_ROOT/home and TMPDIR inside its work directory.
+#
+# The trust boundary. The script's own writes stay inside NEW_ROOT. The probes, the caller's PATH (python3, git,
+# unshare, timeout) and the CONTAIN wrapper are trusted: the probes are the benchmark's own code, they write in their
+# work directories and TMPDIR, and the PID namespaces end whatever they start, but nothing here sandboxes their
+# filesystem access.
 #
 # "Under a new path" means path portability only. The runs need what the original run had: Linux with unprivileged
 # user and PID namespaces (`unshare --user --map-root-user --pid`), root for the two 01-R16-real runs (they drop to uid
@@ -32,36 +42,46 @@ die() { echo "rerun-anywhere: $*" >&2; exit 2; }
 CLONE=$(cd -- "$1" && pwd -P) || die "cannot resolve the clone '$1'"
 case "$CLONE" in /?*) ;; *) die "the clone resolved to '$CLONE'" ;; esac
 git -C "$CLONE" rev-parse --git-dir > /dev/null 2>&1 || die "not a git clone: $CLONE"
+HERE=$(cd -- "$(dirname -- "$0")/.." && pwd -P) || die "cannot find the benchmark folder"
+[ -f "$HERE/scoring-key.md" ] || die "not the benchmark folder: $HERE"
+HEADS=(ff1ebfa d301f9d da8ec95 dc4eeeb 767abc6 01384eb 3f2101d)
+for h in "${HEADS[@]}"; do
+  "$HERE/rerun/tree-check.sh" "$CLONE" "$h" || die "head $h cannot be used"
+  [ -d "$HERE/$h/probes" ] || die "no probes for $h in $HERE"
+done
 [ -n "$2" ] || die "NEW_ROOT is empty"
 [ ! -e "$2" ] && [ ! -L "$2" ] || die "NEW_ROOT exists already; give a path that does not exist yet: '$2'"
 mkdir -- "$2" || die "cannot create NEW_ROOT '$2' (does its parent exist?)"
 ROOT=$(cd -- "$2" && pwd -P) || die "cannot resolve NEW_ROOT '$2'"
 case "$ROOT" in /?*) ;; *) die "NEW_ROOT resolved to '$ROOT'" ;; esac
-[ -z "$(ls -A -- "$ROOT")" ] || die "NEW_ROOT is not empty: $ROOT"
-HERE=$(cd -- "$(dirname -- "$0")/.." && pwd -P) || die "cannot find the benchmark folder"
-[ -f "$HERE/scoring-key.md" ] || die "not the benchmark folder: $HERE"
+contents=$(ls -A -- "$ROOT") || die "cannot list NEW_ROOT: $ROOT"
+[ -z "$contents" ] || die "NEW_ROOT is not empty: $ROOT"
+inside() { # inside PATH: PATH exists and resolves, physically, under NEW_ROOT
+  local real
+  real=$(cd -- "$1" 2> /dev/null && pwd -P) || return 1
+  case "$real" in "$ROOT"/?*) return 0 ;; *) return 1 ;; esac
+}
 O=$ROOT/rerun
 SUMMARY=$O/summary.txt
-mkdir -- "$O"
+mkdir -- "$O" "$ROOT/home"
+CLEAN=(env -i PATH="$PATH" HOME="$ROOT/home")  # the emptied environment of every Python and probe started here
 
-HEADS=(ff1ebfa d301f9d da8ec95 dc4eeeb 767abc6 01384eb 3f2101d)
-for h in "${HEADS[@]}"; do
-  git -C "$CLONE" cat-file -e "$h^{commit}" 2> /dev/null || die "the clone has no commit $h"
-done
 for h in "${HEADS[@]}"; do
   E=$ROOT/$h/executor
   mkdir -p -- "$E/repo" "$E/tmp"
   git -C "$CLONE" archive -o "$E/repo.tar" "$h" || die "git archive $h failed"
   tar -x -f "$E/repo.tar" -C "$E/repo" || die "extracting $h failed"
+  links=$(find "$E/repo" -type l -print -quit) || die "cannot scan the tree of $h"
+  [ -z "$links" ] || die "the tree of $h holds a symlink after all: $links"
   rm -f -- "$E/repo.tar" "$E"/repo/docs/adr/0006-*.md  # one archive file; ADR-0006 was withheld from the agents
-  [ -d "$HERE/$h/probes" ] || die "no probes for $h in $HERE"
   cp -R -- "$HERE/$h/probes" "$E/probes" || die "copying the probes of $h failed"
 done
 V=$ROOT/dc4eeeb/executor/tmp/venv-h6
-python3 -m venv --without-pip "$V" || die "creating the venv failed"
-SP=$("$V/bin/python" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])') || die "the venv has no site-packages"
+"${CLEAN[@]}" python3 -I -B -m venv --without-pip "$V" || die "creating the venv failed"
+SP=$("${CLEAN[@]}" "$V/bin/python" -I -B -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])') ||
+  die "the venv has no site-packages"
 case "$SP" in "$V"/?*) ;; *) die "the venv's site-packages is outside the venv: '$SP'" ;; esac
-[ -d "$SP" ] || die "the venv's site-packages does not exist: $SP"
+inside "$SP" || die "the venv's site-packages does not resolve inside NEW_ROOT: $SP"
 cp -- "$ROOT/dc4eeeb/executor/probes/h6_shim.py" "$SP/_bt_shim.py"
 echo "import _bt_shim" > "$SP/_bt_shim.pth"
 : > "$V/LOGPATH"
@@ -70,10 +90,11 @@ r() { # r NAME DIR CMD...: run the argument vector CMD in DIR, with TMPDIR=DIR/t
   local n=$1 d=$2 rc=0
   shift 2
   mkdir -p -- "$d/tmp"
+  inside "$d" || die "a work directory is not inside NEW_ROOT: $d"
   if [ -n "${CONTAIN:-}" ]; then
-    ( cd -- "$d" && TMPDIR="$d/tmp" timeout 600 "$CONTAIN" "rr-$n" "$@" ) > "$O/$n.log" 2>&1 || rc=$?
+    ( cd -- "$d" && "${CLEAN[@]}" TMPDIR="$d/tmp" timeout 600 "$CONTAIN" "rr-$n" "$@" ) > "$O/$n.log" 2>&1 || rc=$?
   else
-    ( cd -- "$d" && TMPDIR="$d/tmp" timeout 600 "$@" ) > "$O/$n.log" 2>&1 || rc=$?
+    ( cd -- "$d" && "${CLEAN[@]}" TMPDIR="$d/tmp" timeout 600 "$@" ) > "$O/$n.log" 2>&1 || rc=$?
   fi
   echo "=== $n rc=$rc" >> "$SUMMARY"
   grep -v CONTAINMENT "$O/$n.log" | tail -4 | cut -c1-400 >> "$SUMMARY" || true

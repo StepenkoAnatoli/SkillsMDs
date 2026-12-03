@@ -52,25 +52,49 @@ def result(text, prefix=""):
     return rows[-1]
 
 
-def ff_r1(text, reused):
-    m = re.search(r"^command pid P \(keeper's proc\.pid\): (\d+)$", text, re.M)
-    need(m, "no command pid line")
-    p = int(m.group(1))
-    group = [s for s in json_lines(text, "signal (x1): ") if s.get("mechanism") == "killpg" and s.get("target") == p]
-    need(group, f"no killpg to the command's group id {p} recorded")
-    if reused:  # SIGTERM and SIGKILL reached a group that had taken the reaped command's id
-        need(all(s["outcome"] == "sent" and s["group_members"] for s in group), f"killpg not sent to a live group: {group}")
+def one_line(text, pattern):
+    """The single line that matches `pattern` (a regex anchored to a whole line): none, or two, is an error."""
+    found = re.findall(pattern, text, re.M)
+    need(len(found) == 1, f"expected one line matching {pattern!r}, found {len(found)}")
+    return found[0]
+
+
+def observer(text, reused):
+    """The skill's observer R: where it was placed, that its check passed, and what reached it. Returns (P, R)."""
+    p = int(one_line(text, r"^P=(\d+); before R: "))
+    r, is_p = one_line(text, r"^observer R pid=(\d+); R is P: (True|False)$")
+    one_line(text, r"^observer check: marker seen and taken off, nothing else pending$")
+    pending, status = one_line(text, r"^observer R after run\(\): pending=(.*); wait status=(.*)$")
+    need((is_p == "True") is reused and (int(r) == p) is reused, f"R={r}, P={p}, R is P: {is_p}")
+    if reused:  # R took the reaped command's id, and the cleanup killed it
+        need((pending, status) == ("killed", "-9"), f"R after the run: pending={pending}, status={status}")
     else:
-        need(all(s["outcome"] == "ProcessLookupError" and not s["group_members"] for s in group), f"control: {group}")
+        need((pending, status) == ("[]", "None"), f"R after the run: pending={pending}, status={status}")
+    return p, int(r)
+
+
+def ff_r1(text, reused):
+    p, r = observer(text, reused)
+    need(int(one_line(text, r"^command pid P \(keeper's proc\.pid\): (\d+)$")) == p, "P differs between lines")
+    group = [s for s in json_lines(text, "signal (x1): ") if s.get("mechanism") == "killpg" and s.get("target") == p]
+    if reused:  # SIGTERM and then SIGKILL went to P's group id, and R, alone in it, received them
+        need(sorted(s["signal"] for s in group) == [9, 15], f"killpg signals to {p}: {[s['signal'] for s in group]}")
+        need(all(s["outcome"] == "sent" and [m[0] for m in s["group_members"]] == [r] for s in group),
+             f"killpg not sent to R's group alone: {group}")
+    else:
+        need(group and all(s["outcome"] == "ProcessLookupError" and not s["group_members"] for s in group),
+             f"control: {group}")
 
 
 def ff_r3(text, reused):
+    p, r = observer(text, reused)
     calls = [s for s in json_lines(text, "signal: ")
              if s.get("mechanism") == "killpg" and any("_keeper_cleanup" in c for c in s.get("caller", []))]
-    need(len(calls) == 1, f"expected one killpg from _keeper_cleanup, got {calls}")
+    need(len(calls) == 1 and calls[0]["target"] == p, f"expected one killpg of {p} from _keeper_cleanup, got {calls}")
     s = calls[0]
-    if reused:
-        need(s["outcome"] == "sent" and s["group_members"], f"the supervisor's killpg did not reach a live group: {s}")
+    if reused:  # the supervisor's SIGKILL to the id reached R, alone in that group
+        need(s["signal"] == 9 and s["outcome"] == "sent" and [m[0] for m in s["group_members"]] == [r],
+             f"the supervisor's killpg did not reach R's group: {s}")
     else:
         need(s["outcome"] == "ProcessLookupError" and not s["group_members"], f"control: {s}")
 
@@ -86,12 +110,18 @@ def d3(text, reused):
 
 def da_r4(text, reused):
     r = result(text)
-    need(r["setup"]["reused"] is reused, f"setup {r['setup']}")
-    if reused:
-        p = r["setup"]["command_pid"]
-        need(r["killpg_calls"] and all(c["pgid"] == p for c in r["killpg_calls"]), f"killpg_calls {r['killpg_calls']}")
+    setup = r["setup"]
+    need(setup["reused"] is reused, f"setup {setup}")
+    need((setup["observer_pid"] == setup["command_pid"]) is reused, f"setup {setup}")
+    if reused:  # SIGTERM reached the observer (pending, it blocks signals), then SIGKILL ended it
+        calls = r["killpg_calls"]
+        need([(c["pgid"], c["sig"], c["outcome"]) for c in calls] == [(setup["command_pid"], 15, "returned"),
+                                                                      (setup["command_pid"], 9, "returned")],
+             f"killpg_calls {calls}")
+        need(15 in calls[0].get("observer_pending_after", []), f"SIGTERM not pending at the observer: {calls[0]}")
+        need(r["observer_after"] == "killed", f"observer_after {r['observer_after']!r}")
     else:
-        need(r["killpg_calls"] == [], f"killpg_calls {r['killpg_calls']}")
+        need(r["killpg_calls"] == [] and r["observer_after"] == [], f"control: {r['killpg_calls']}, {r['observer_after']}")
 
 
 def da_r2(text, reused):
@@ -101,9 +131,10 @@ def da_r2(text, reused):
                 if x["reused"] and x["orig_start"] == x["repl_start"] and x["signal_process_returned"]
                 and x["repl_after"] == -9]
         need(hits, f"no same-tick reuse signalled: {r['same_tick_reuses']}")
-    else:
+    else:  # no reuse: nothing was signalled, and every replacement is still alive
         need(r["same_tick_reuses"] == [] and r["no_reuse"], f"control: {r}")
-        need(not any(x["signal_process_returned"] for x in r["no_reuse"]), f"control signalled: {r['no_reuse']}")
+        need(all(not x["reused"] and not x["signal_process_returned"] and x["repl_after"] is None for x in r["no_reuse"]),
+             f"control: {r['no_reuse']}")
 
 
 def dc_r12(text, reused):
@@ -113,14 +144,17 @@ def dc_r12(text, reused):
 
 
 def dc_r13(text, foreign):
-    err = re.search(r"^stderr: (.*)$", text, re.M)
-    hb = re.search(r"^heartbeat after the watchdog returned: (\{.*\})$", text, re.M)
-    need(err and hb, "no stderr or heartbeat line")
-    advancing = ast.literal_eval(hb.group(1))["advancing"]
-    if foreign:  # the cleanup failed and the command tree ran on
-        need("cleanup FAILED" in err.group(1) and advancing is True, f"{err.group(1)[:120]!r}, advancing={advancing}")
+    one_line(text, r"^watchdog rc=(\d+)$")
+    err = one_line(text, r"^stderr: (.*)$")
+    advancing = ast.literal_eval(one_line(text, r"^heartbeat after the watchdog returned: (\{.*\})$"))["advancing"]
+    signals = int(one_line(text, r"^keeper nonzero signals: (\d+)$"))
+    failed, verified = "cleanup FAILED" in err, "cleanup verified" in err
+    if foreign:  # the keeper signalled nothing, the cleanup failed, and the command tree ran on
+        need(failed and not verified and advancing is True and signals == 0,
+             f"{err[:120]!r}, advancing={advancing}, keeper signals={signals}")
     else:
-        need("cleanup verified" in err.group(1) and advancing is False, f"{err.group(1)[:120]!r}, advancing={advancing}")
+        need(verified and not failed and advancing is False and signals >= 1,
+             f"{err[:120]!r}, advancing={advancing}, keeper signals={signals}")
 
 
 def f3_r9(text, refused):
@@ -129,7 +163,11 @@ def f3_r9(text, refused):
     need(len(kk) == 1, f"kill_keeper_group {kk}")
     need(kk[0]["outcome"] == ("denied" if refused else "pidfd-group"), f"outcome {kk[0]['outcome']!r}")
     need(r["text_mentions_refusal"] is False, f"text_mentions_refusal {r['text_mentions_refusal']}")
-    need(isinstance(r.get("error"), str) and r["error"], "no reason text")
+    reason = r.get("error")
+    need(isinstance(reason, str) and reason.startswith("the keeper ended while the command ran"), f"reason {reason!r}")
+    # the scored defect: the reason says nothing of what was done to the keeper's group, refused or not
+    said = re.findall(r"keeper's|refus|denied|EPERM|not permitted|permission", reason, re.I)
+    need(not said, f"the reason speaks of the keeper's group or a refusal ({said}): {reason!r}")
 
 
 def r16(text, refused):

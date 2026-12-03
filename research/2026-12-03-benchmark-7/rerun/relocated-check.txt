@@ -1,5 +1,5 @@
-CONTAIN=<the run's pids-cgroup wrapper> rerun/rerun-anywhere.sh <holdshort clone> '<scratch>/reloc root 3' (a path with spaces), 2026-12-03; then:
-python3 rerun/compare.py rerun/summary.txt '<scratch>/reloc root 3/rerun/summary.txt'
+CONTAIN=<the run's pids-cgroup wrapper> rerun/rerun-anywhere.sh <holdshort clone> '<scratch>/reloc root 4' (a path with spaces), 2026-12-03, after GPT's round 3; then:
+python3 rerun/compare.py rerun/summary.txt '<scratch>/reloc root 4/rerun/summary.txt'
 
 == historical: summary.txt
 ok     ff-R1-reuse        rc=1
@@ -23,7 +23,7 @@ ok     01-R16-control     rc=0
 ok     01-R16-real        rc=0
 ok     01-R16-realctl     rc=0
 ok     3f-R9F10 pair      the reason is identical whether the signal was refused or sent
-== new: <scratch>/reloc root 3/rerun/summary.txt
+== new: <scratch>/reloc root 4/rerun/summary.txt
 ok     ff-R1-reuse        rc=1
 ok     ff-R1-control      rc=0
 ok     ff-R3-reuse        rc=1

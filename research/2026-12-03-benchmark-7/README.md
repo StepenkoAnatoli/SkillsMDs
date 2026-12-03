@@ -101,16 +101,34 @@ Reproduced findings outside the key that were checked against Holdshort's later 
 ## Rerunning the ten scored results
 
 `rerun/rerun-anywhere.sh` reruns the same twenty commands under a new path. That is path portability only: the runs
-still need Linux as below. The script takes a Holdshort clone and a NEW_ROOT that does not exist yet, creates
-NEW_ROOT, and writes only inside it. It rebuilds each head's executor work directory there: `git archive` of the head
-with ADR-0006 removed, the head's `probes/`, and for `dc4eeeb` the shim venv. Any failure in that setup stops it
-before a probe runs. Each command runs as an argument vector, so a path is never read as shell code.
+still need Linux as below.
+- **Inputs first.** Before it writes anything, it checks the Holdshort clone, each head's tree and NEW_ROOT:
+  - `rerun/tree-check.sh` refuses a head that holds a symlink or a submodule, so nothing extracted can lead outside;
+  - NEW_ROOT must not exist yet, and its parent must.
+- **Then the setup.** It creates NEW_ROOT and rebuilds each head's executor work directory there: `git archive` of the
+  head with ADR-0006 removed, the head's `probes/`, and for `dc4eeeb` the shim venv.
+  - Python runs as `python3 -I -B` with an emptied environment, so no `PYTHON*` variable or user site reaches it and no
+    bytecode is written.
+  - The venv's site-packages must resolve, physically, inside NEW_ROOT.
+  - Any failure stops the setup before a probe runs.
+- **The runs.** Each command runs as an argument vector, so a path is never read as shell code. Each gets an emptied
+  environment: PATH, HOME inside NEW_ROOT, and TMPDIR inside its work directory.
+
+**The trust boundary.** The script's own writes stay inside NEW_ROOT. The probes, the caller's PATH (`python3`, `git`,
+`unshare`, `timeout`) and the `CONTAIN` wrapper are trusted. The probes are the benchmark's own code and write in their
+work directories and TMPDIR, and the PID namespaces end whatever they start. Nothing here sandboxes their filesystem
+access.
 
 `rerun/compare.py` then checks both reruns, the historical one and the new one:
 - each summary must list exactly the twenty runs, each once, and every run must have its log;
 - each run's exit code must match;
-- each log must record the run's result, read from the probe's own records (its JSON lines or printed fields);
-- for R9/F10, the reason text must be identical whether the keeper's group signal was refused or sent.
+- each log must record the run's result, read from the probe's own records (its JSON lines or printed fields), one
+  record each where one is expected. That includes the observer:
+  - for R1, R3 and R4, that it took the reaped id and was killed (in the controls, that it did not and was not);
+  - for R2's control, that no replacement was signalled and each is alive;
+  - for R13, one verdict, the heartbeat and the keeper's signal count;
+- for R9/F10, both reasons must say nothing of the keeper's group or a refusal, and be identical whether the keeper's
+  group signal was refused or sent.
 
     rerun/rerun-anywhere.sh /path/to/holdshort-clone /new/scratch/root
     python3 rerun/compare.py rerun/summary.txt /new/scratch/root/rerun/summary.txt
@@ -119,11 +137,15 @@ It needs Linux with unprivileged user and PID namespaces, and root for the two `
 65534. Every probe that signals runs as pid 1 of a disposable PID namespace. `CONTAIN=<wrapper>` runs each command
 through a wrapper that puts it in a fresh pids cgroup, as the original run did.
 
-Verified on 2026-12-03, with that wrapper, from a NEW_ROOT whose path contains spaces: 20 of 20 runs ended as
-recorded, and the historical logs passed the same checks (`rerun/relocated-check.txt`). `rerun/check-tooling.sh` runs
-the negative checks, and its output is `rerun/tooling-checks.txt`:
-- bad, empty or existing paths are refused before anything is written;
-- a failed `git archive`, venv or probe copy stops the setup;
-- `compare.py` rejects empty, incomplete, duplicated or unexpected summaries, a missing log, a changed exit code, a
-  log that records no harm, and R9/F10 reasons that differ.
+Verified on 2026-12-03 with that wrapper, from a NEW_ROOT whose path contains spaces: 20 of 20 runs ended as recorded,
+and the historical logs passed the same checks (`rerun/relocated-check.txt`). `rerun/check-tooling.sh` runs the
+negative checks, and its output is `rerun/tooling-checks.txt`. Its stub `timeout` records any probe launch and runs
+nothing.
+- Bad, empty, existing or symlinked paths are refused before anything is written, with no launch.
+- A head with a symlink is refused, and a failed `git archive`, venv or probe copy stops the setup, with no launch.
+- A full setup under `PYTHONPYCACHEPREFIX`, `PYTHONPATH` and `PYTHONUSERBASE` pointing outside writes nothing outside.
+  The stub sees all twenty launches.
+- `compare.py` rejects empty, incomplete, duplicated or unexpected summaries, a missing log, a changed exit code, and
+  logs altered to contradict their result. Those alterations cover R1, R3, R4, R2's control, R12, R13 and R9/F10.
+
 The historical `rerun.sh`, summary and logs are unchanged.
