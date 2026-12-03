@@ -1,0 +1,1 @@
+RESULT {"case": "storm", "cleanup": "", "elapsed": 0.372, "exit_cleanup": "", "exit_cleanup_detail": "", "flag": "off", "grace": 0.5, "live_after_return": 34, "live_sample": [6, 7, 8, 9, 10, 11, 12, 13, 14, 15], "probe": "storm", "returncode": 0, "run_seconds": 0.388, "timed_out": false}

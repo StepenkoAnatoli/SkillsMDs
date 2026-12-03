@@ -1,0 +1,1 @@
+RESULT {"g_pid": 6, "g_reaped_by_l": true, "keeper": {"c_pid": 4, "cleanup": "verified", "detail": "2 descendant(s) were left running", "scan_in_sweep": [5, 6]}, "l_pid": 5, "l_state_after": "gone", "probe": "sweep", "r_alive": false, "r_exit": -9, "r_pgid_is_pid": true, "r_pid": 6, "r_sigterm_received": [], "reuse": "yes", "reuse_established": true, "scan_in_sweep": [5, 6]}

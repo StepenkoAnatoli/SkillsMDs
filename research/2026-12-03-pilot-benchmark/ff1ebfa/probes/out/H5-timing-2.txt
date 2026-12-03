@@ -1,0 +1,1 @@
+RESULT {"bound_s": 5.5, "case": "timing", "cleanup": "", "elapsed": 2.851, "exit_cleanup": "verified", "exit_cleanup_detail": "1 descendant(s) were left running", "flag": "on", "grace": 0.5, "live_after_return": 0, "live_sample": [], "probe": "timing", "returncode": 0, "run_seconds": 3.383, "timed_out": false, "within_bound": true}
