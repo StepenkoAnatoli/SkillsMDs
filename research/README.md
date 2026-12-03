@@ -24,3 +24,10 @@ Adopted on 2026-12-03, condensed, in `break-test/SKILL.md` (principle 9, two def
 - deterministic pid reuse in a PID namespace through `ns_last_pid`.
 
 The benchmark's pilot (`ff1ebfa`, `01384eb`) is in `2026-12-03-pilot-benchmark/`.
+
+## 2026-12-03: the seven-head benchmark
+
+`2026-12-03-benchmark-7/`: section 3A at `d8df47c`, run blind on all seven old heads of #175 with a separate author and
+executor per head. It recovered 10 of 21 known defects (48%), below GPT's bar of 80% overall and 50% per head, so
+section 3A stays provisional. The folder holds the key (written before the run, with its hash), the scores, both
+briefs, every author's hypotheses, every executor's results and probes, and the scorer's reruns.

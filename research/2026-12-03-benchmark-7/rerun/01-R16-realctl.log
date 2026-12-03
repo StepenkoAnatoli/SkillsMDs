@@ -1,0 +1,2 @@
+{"uid": 0, "outcome": "sent", "calls": [[9, 4, "ok"]], "mode": "keep", "command_pid": 2, "command_alive_after": false, "text": "SIGKILL was sent to the command's process group 2 through the command's pidfd; that every "}
+CONTAINMENT: empty, removed

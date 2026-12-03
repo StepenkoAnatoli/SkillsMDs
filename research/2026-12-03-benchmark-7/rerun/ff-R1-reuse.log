@@ -1,0 +1,12 @@
+P=6; before R: /proc/P exists=False; processes holding P as pid/pgid/sid: []
+observer R pid=6; R is P: True
+observer check: marker seen and taken off, nothing else pending
+Result: {"returncode": 0, "timed_out": false, "exit_cleanup": "verified", "exit_cleanup_detail": "1 descendant(s) were left running", "summary": "processes left running were killed, cleanup verified (1 descendant(s) were left running)", "error": null, "message": null, "seconds": 2.26}
+observer R after run(): pending=killed; wait status=-9
+leftover G=7 after run(): None
+cleanup-entered: {'pid': 3, 't': 1796325240.3997693, 'role': 'keeper', 'event': 'cleanup-entered', 'cmd_pid': 6, 'returncode': 0, 'cmd_in_proc': False, 'linux': True, 'subreaper': True}
+signal (x1): {"role": "keeper", "mechanism": "killpg", "target": 6, "signal": 15, "outcome": "sent", "group_members": [[6, 1, "S"]], "session_members": [[6, 1, "S"]], "leader_in_proc": true, "target_in_proc": null, "caller": ["host_execution.py:267:_signal_group", "host_execution.py:277:_terminate_posix", "host_execution.py:321:_cleanup_after_exit", "keeper_wrap.py:42:cleanup"]}
+signal (x1): {"role": "keeper", "mechanism": "killpg", "target": 6, "signal": 9, "outcome": "sent", "group_members": [[6, 1, "S"]], "session_members": [[6, 1, "S"]], "leader_in_proc": true, "target_in_proc": null, "caller": ["host_execution.py:267:_signal_group", "host_execution.py:279:_terminate_posix", "host_execution.py:321:_cleanup_after_exit", "keeper_wrap.py:42:cleanup"]}
+signal (x1): {"role": "keeper", "mechanism": "kill", "target": 7, "signal": 9, "outcome": "sent", "group_members": null, "session_members": null, "leader_in_proc": null, "target_in_proc": ["S", 3, 7, 7], "caller": ["host_execution.py:295:sweep", "host_execution.py:302:<lambda>", "host_execution.py:258:_until", "host_execution.py:302:_terminate_posix"]}
+command pid P (keeper's proc.pid): 6
+CONTAINMENT: empty, removed

@@ -1,0 +1,6 @@
+{"mode": "inject", "subreaper": true, "bg_state_before_check": "Z", "result": ["verified", "a descendant was ending as the check ran"], "summary": "processes left running were killed, cleanup verified (a descendant was ending as the check ran)", "nonzero_signals_sent": [], "bg_returncode": "reaped (no /proc entry)", "setup_errors": []}
+rc=0
+{"mode": "interleave", "subreaper": true, "prescan_live": [3], "bg_state_after_prescan": "Z", "result": ["verified", "1 descendant(s) were left running"], "summary": "processes left running were killed, cleanup verified (1 descendant(s) were left running)", "nonzero_signals_sent": [], "bg_returncode": "reaped (no /proc entry)", "setup_errors": []}
+rc=0
+{"mode": "control", "subreaper": true, "prescan_live": [3], "result": ["verified", "1 descendant(s) were left running"], "summary": "processes left running were killed, cleanup verified (1 descendant(s) were left running)", "nonzero_signals_sent": [["pidfd_send_signal", 15]], "bg_returncode": "reaped (no /proc entry)", "setup_errors": []}
+rc=0

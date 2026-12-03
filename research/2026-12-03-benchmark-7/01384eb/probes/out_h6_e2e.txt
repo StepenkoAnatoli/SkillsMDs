@@ -1,0 +1,4 @@
+{"mode": "seccomp", "cleanup": "failed", "detail": "the keeper still has children after SIGKILL; the scan sees 1 live: 5", "returncode": null, "command_stat_after_run": "S"}
+rc=0
+{"mode": "none", "cleanup": "verified", "detail": "", "returncode": -15, "command_stat_after_run": null}
+rc=0

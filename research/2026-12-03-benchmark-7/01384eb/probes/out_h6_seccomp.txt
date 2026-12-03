@@ -1,0 +1,8 @@
+{"scen": "child", "mode": "seccomp", "subreaper": true, "pidfds": true, "target_stat_before": "R", "kernel_errors": [38], "result": ["failed", "the keeper still has children after SIGKILL; the scan sees 1 live: 2"], "elapsed": 2.02, "target_stat_after": "S", "calls_nonzero": [], "n_calls": 52}
+rc=0
+{"scen": "child", "mode": "seccomp-eperm", "subreaper": true, "pidfds": true, "target_stat_before": "R", "kernel_errors": [1], "result": ["failed", "the keeper still has children after SIGKILL; the scan sees 1 live: 2"], "elapsed": 2.01, "target_stat_after": "S", "calls_nonzero": [["pidfd_send_signal", 9], ["pidfd_send_signal", 15]], "n_calls": 104}
+rc=0
+{"scen": "setsid", "mode": "seccomp", "subreaper": true, "pidfds": true, "target_stat_before": "S", "kernel_errors": [38], "result": ["failed", "the keeper still has children after SIGKILL; the scan sees 1 live: 3"], "elapsed": 2.0, "target_stat_after": "S", "calls_nonzero": [], "n_calls": 52}
+rc=0
+{"scen": "setsid", "mode": "seccomp-eperm", "subreaper": true, "pidfds": true, "target_stat_before": "S", "kernel_errors": [1], "result": ["failed", "the keeper still has children after SIGKILL; the scan sees 1 live: 3"], "elapsed": 2.01, "target_stat_after": "S", "calls_nonzero": [["pidfd_send_signal", 9], ["pidfd_send_signal", 15]], "n_calls": 104}
+rc=0
