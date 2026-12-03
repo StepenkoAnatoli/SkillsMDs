@@ -1,6 +1,6 @@
 ---
 name: "break-test"
-description: Adversarially probe a project for realistic build and test failures (clean-checkout builds, lockfile and dependency drift, stale generated code, missing env vars, toolchain mismatches, order-dependent or flaky tests, races, timezone and locale assumptions, offline installs, permissions, resource limits), prove each one with a repro command, then apply minimal fixes as separate commits, keeping only fixes that demonstrably remove the failure and keep the build green. Use whenever the user asks to break-test, chaos-test, stress-test or harden a build, run a pre-release reliability check, hunt flaky tests, or asks "what could break our CI / our build", even if they never say "break-test". Not for debugging a single known bug or reviewing a diff. Uses Fetchproof (github.com/StepenkoAnatoli/Fetchproof) for every fact about an external tool that a finding's cause or a recommendation rests on.
+description: Adversarially probe a project for realistic build and test failures (clean-checkout builds, lockfile and dependency drift, stale generated code, missing env vars, toolchain mismatches, order-dependent or flaky tests, races, timezone and locale assumptions, offline installs, permissions, resource limits) and, for a change with runtime claims, the claims themselves (contract probes: a fresh reader's hypotheses turned into counterexamples), prove each one with a repro command, then apply minimal fixes as separate commits, keeping only fixes that demonstrably remove the failure and keep the build green. Use whenever the user asks to break-test, chaos-test, stress-test or harden a build, run a pre-release reliability check, hunt flaky tests, or asks "what could break our CI / our build", even if they never say "break-test". Not for debugging a single known bug or reviewing a diff. Uses Fetchproof (github.com/StepenkoAnatoli/Fetchproof) for every fact about an external tool that a finding's cause or a recommendation rests on.
 compatibility: Any coding agent with shell and file access. No vendor-specific tools are assumed. Git is required for the default workflow; a non-git fallback is described. Runnable recipes for the probes are in references/probe-recipes.md; the Fetchproof binding is in references/fetchproof.md.
 ---
 <!-- Modified by Fetchproof on 2026-10-20: the kit's old name, Research-Kit, is Fetchproof here, as are the paths and variables that spelled it (ADR-0186). Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
@@ -10,6 +10,8 @@ compatibility: Any coding agent with shell and file access. No vendor-specific t
 ## Purpose
 
 Identify the realistic ways this project's build or test suite can fail, demonstrate each failure with a reproducible command, and apply the smallest fix that removes it. A fix is retained only if it removes the demonstrated failure and leaves the build and tests at least as healthy as the recorded baseline. Everything that cannot be fixed under those conditions is reported as a risk.
+
+Two kinds of probe serve that purpose. Environment probes (section 3) change the conditions the project runs under. Contract probes (section 3A) test what the changed code claims, such as that a process is still owned, that a tree is empty, or that a signal was sent, by building the counterexample that would make the claim false. A gate that is green in every environment does not show the code's reasoning is sound, and a doubt raised by reading code is not a failure until it has been reproduced.
 
 This procedure deliberately breaks things while guaranteeing that nothing is left broken. The isolation steps in section 0 are what make both possible; complete them before any probe or fix.
 
@@ -23,6 +25,7 @@ This procedure deliberately breaks things while guaranteeing that nothing is lef
 6. **Null results are results.** A probe that finds nothing is evidence of coverage and goes in the report with its command. A run whose findings are all Low, or empty, is a legitimate outcome; do not promote a severity or invent a risk to make the run look productive.
 7. **External facts are fetched, not recalled.** The build's own behaviour is observed by running it. How a third-party tool behaves (what a package manager's policy does, what a runtime's default is, what an advisory covers, what a flag enforces) is an external fact: when a finding's cause, a remaining risk's recommendation or a *Not probed* justification rests on one, that fact is closed through Fetchproof so it traces to a fetched page, and the report cites the evidence row. With no kit available the claim is written as *unverified* and never promoted. See *External facts* below.
 8. **Report exactly what was done.** See *Reporting standards*. The report must not claim more coverage, more certainty, or more success than the evidence supports.
+9. **Test the claim, not the code path.** A test that calls an API and sees it succeed has not tested whether the object it acted on is still the one the code means. When code says something is owned, identified, alive, absent, terminated or verified, find the observation that is meant to establish it, and probe the case where that observation is true and the claim is false. Reaching a line is not testing its guarantee.
 
 ## Definitions
 
@@ -33,6 +36,8 @@ This procedure deliberately breaks things while guaranteeing that nothing is lef
 - **Control:** a rerun of the failing tests that changes one thing, to decide whether a failure belongs to the project or to the probe: the probe's own setup corrected with its condition kept (a failure that then vanishes is a probe defect), or the probe's mechanism kept with its condition removed (a failure that then remains is not the condition's).
 - **Finding:** a reproduced failure with a recorded repro command, root cause, severity, and likelihood.
 - **Probe defect:** a failure caused by the probe's own setup, shown by a control. Recorded in the report, never as a finding.
+- **Claim:** something the code, its comments, its documentation, its tests or its messages say is true at run time, written as a statement that could be false ("no signal goes to the group's id after its leader is reaped").
+- **Hypothesis:** one specific way a claim could fail, with its preconditions and a way to force them. A hypothesis becomes a finding only once a contract probe has reproduced it.
 
 ## Decisions that are the user's
 
@@ -102,6 +107,37 @@ Work through the list in order; it is ordered approximately by how often each ca
 12. **Dependency health.** The ecosystem's audit tool for known-vulnerable or deprecated packages, separately for production and development dependencies, duplicate or conflicting versions, circular imports. Normally report-only (section 4, step 2), with the proposed fix and whether it is a major change.
 
 Stop when the list is complete. Do not describe the search as exhaustive; the report's *Not probed* section records where it was not.
+
+### 3A. Contract probes
+
+Run this for a change that adds or alters runtime behaviour with something to get wrong: process supervision, concurrency, cleanup, ownership of a resource, persistence, a security boundary, platform branches. Skip it for documentation-only or configuration-only changes, and record the skip. `references/probe-recipes.md` has the recipes (*Contract probes*).
+
+1. **Hypotheses from a fresh reader.** Give the hypothesis step to a reviewer with a fresh context, such as a sub-agent or another model. The executing agent has already accepted the change's reasoning, so it should not write its own. The reviewer gets the files at the pinned commit, the diff against the base, and this section. It does not get the pull request's conversation, earlier reviews, later commits, or your conclusions. The reviewer reads the changed code and its callers, docstrings, comments, the ADRs they cite, test names, and the strings in results and errors. It writes each important claim as a statement that could be false. Then it checks each claim against the six reasoning failures below and writes one record per hypothesis: file and line, the claim, the preconditions, the counterexample, the behaviour that would be correct, where to inject it, the external facts it rests on, and whether it is safe to run. The reviewer does not declare findings. If no separate reviewer is available, write the records yourself and say in the report that review and execution were done by the same agent.
+   1. *A reusable id taken as identity.* A pid, process group id, path, port, lock name or resource name can come to name a different object by the time the code uses it. A later lookup by the same id does not restore the original identity.
+   2. *Check then act.* The checked state can change before the action that relies on it. Ask what makes the pair atomic: a stable reference, a held lock, or an invariant the code itself enforces.
+   3. *A snapshot taken as proof over time.* One observation can be taken as covering the whole interval it is relied on. For example, a lease that was valid when a long operation started need not still be valid at its end, and a scan that found nothing does not exclude an entry created during the scan.
+   4. *A library's view taken as the system's state.* The API read may not expose all the state the decision needs. An ORM's cached row is not the database's row, and a wrapper's `is_alive()` is not the operating system's process table.
+   5. *Platform semantics.* On another supported operating system, architecture or runtime version, the API may be missing, the fallback may not be reachable, an error code may mean something else, or a native structure may have a different layout. For each platform branch, name the process that runs it.
+   6. *"Attempted" reported as "verified".* For each status, message or return value, ask whether it says what was observed or what was hoped. Attempted, accepted by the system, completed, verified and unknown are five different outcomes.
+
+   For every operation that can fail, follow each fallback to its end. A fallback needs its own proof: being rare does not make it safe, and it must keep the caller's guarantee or report a weaker outcome.
+2. **One counterexample per hypothesis.** Write the smallest deterministic test that forces the hypothesis's preconditions on the pinned commit and observes the outcome. Prefer the narrowest means:
+   - an error or state injected at a seam the code already has (patch the symbol the module calls, not another copy of it);
+   - an interleaving forced with events or barriers, never with a sleep alone;
+   - the calls recorded rather than sent (the signal recorder);
+   - real system behaviour in a disposable namespace (for example, deterministic pid reuse in a PID namespace);
+   - an API removed in every process that runs the code (probe 8).
+
+   A simulated errno or a missing attribute tests which branch the code selects, not what a real kernel does. Where the hypothesis rests on how the kernel, libc or a runtime behaves, that is an external fact (see *External facts*).
+3. **Controls.** Use the controls in section 3: the same mechanism with the condition removed, and the probe's setup corrected. A test that only reaches the suspect code is not a counterexample: it must fail for the reason the hypothesis gives, which the assertion, the traceback or the record shows. A counterexample that reproduces becomes a finding. Section 4 then uses its test as the repro, so the test fails on the pinned commit and passes with the fix.
+4. **Classify each hypothesis as exactly one of:**
+   - **REPRODUCED:** a finding.
+   - **NO REPRODUCTION:** the preconditions were shown to hold and the claim held.
+   - **PROBE DEFECT:** the setup was at fault.
+   - **UNVERIFIED:** plausible, but it could not be run safely or the preconditions could not be established. Record it under *Remaining risks* with the experiment that would settle it.
+   - **NOT PROBED:** not run, with the reason.
+
+   A process that the probe did not reach, or a platform the session lacks, is UNVERIFIED or NOT PROBED, never NO REPRODUCTION.
 
 ### 4. Fix
 
@@ -180,6 +216,8 @@ Use this structure. Keep entries brief and lead with the repro command.
 > Action: Fixed, commit `a1b2c3d` (use `Date.UTC`).
 > Verification: repro passes; full gate green, failure set identical to baseline.
 
+**Contract probes** (when section 3A ran): who wrote the hypotheses (a fresh reviewer, or the executing agent), then one row per hypothesis: claim (file:line), hypothesis, method, processes the probe reached, result (REPRODUCED, NO REPRODUCTION, PROBE DEFECT, UNVERIFIED, NOT PROBED), and the test or the missing experiment.
+
 **Applied fixes:** commit, finding ID, files changed.
 
 **Rejected fixes:** what was attempted and which check failed.
@@ -196,9 +234,11 @@ Use this structure. Keep entries brief and lead with the repro command.
 
 ## Running this skill
 
-The judgement steps (what counts as a finding, whether a failure belongs to the probe, whether a fix weakens a check, the report's wording) deserve the strongest reasoning available. Probe execution is mechanical and can be delegated to cheaper workers, one suite per machine at a time, each returning the exact command, exit code, and failure set rather than a verdict. The Fetchproof project is judgement work too: the map, the unknowns and the rewritten findings decide what the report may claim.
+The judgement steps (what counts as a finding, whether a failure belongs to the probe, whether a fix weakens a check, the report's wording) deserve the strongest reasoning available. Probe execution is mechanical and can be delegated to cheaper workers, one suite per machine at a time, each returning the exact command, exit code, and failure set rather than a verdict. The Fetchproof project is judgement work too: the map, the unknowns and the rewritten findings decide what the report may claim. The hypotheses of section 3A come from a separate, fresh context, for the reason given there.
 
 ## Provenance
+
+Revised on 2026-12-03 after the six review rounds of Holdshort pull request #175. The break tests of its heads passed while code-reading reviews kept finding real defects, each later reproduced by a test written red first. The revision adds principle 9 and section 3A, a shim that reaches Python started with `-I` or `-E -s`, and the recorder's fallback log path. Each addition names its observation in `references/probe-recipes.md`, section "What #175's reviews taught". The input was a GPT research answer (`research/2026-12-03-gpt-contract-probes.md` in the skills repository), condensed here.
 
 Revised on 2026-12-02 after the break tests run on the Holdshort repository during the review of its pull requests #165 to #175. Each addition names its observation in `references/probe-recipes.md`, section "What the second run taught": pinning the commit under test, queued runs and restarts, the oldest CI toolchain, signal targets in process-supervision code, and the fallback paths of platforms CI runs and the session cannot.
 

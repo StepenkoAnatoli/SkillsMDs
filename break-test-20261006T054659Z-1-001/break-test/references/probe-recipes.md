@@ -185,23 +185,40 @@ A result is for the recorded head, not for a later one, and not for the head's m
 
 ## Platforms CI runs and you cannot: removing the session's APIs
 
-Python imports `sitecustomize` at start-up from the module search path, so a directory holding this file, put first on
-`PYTHONPATH`, removes the named APIs from every Python the tests start that honours `PYTHONPATH`. One started with
-`-E`, `-I` or `-S`, or with a cleaned environment, does not load it; and it shadows any other `sitecustomize` later on
-the path (find one with `python3 -c "import sitecustomize; print(sitecustomize.__file__)"` before the probe). Each
-process that loads it writes one line, with the arguments it was started with (`sys.orig_argv`):
+Python runs the `import` lines of every `.pth` file in a site-packages directory at start-up, so the shim goes into a
+virtual environment made for the probe: a module in its site-packages and a `.pth` file that imports it. Run the tests
+with the venv's interpreter. A test that starts Python by `sys.executable` then starts the venv's interpreter too, and
+the shim loads there even under `-I`, `-E` or `-s` or with a cleaned environment: those skip environment variables and
+the user's site directory, not the venv's own site-packages. It does not load under `-S`, nor in a process started
+through another interpreter path (`python3` from `PATH`, a hard-coded path); a role for such a process shows it missing.
+A `PYTHONPATH` directory misses every `-E`, `-I` and cleaned-environment start. A `sitecustomize.py` in the venv is
+shadowed when the interpreter's standard library has one of its own, as some distributions and containers do (check
+with `python3 -c "import sitecustomize; print(sitecustomize.__file__)"`); the `.pth` file is not. The shim finds its log
+through `SHIM_LOG`, or through a `LOGPATH` file in the venv when a test cleared the environment. If neither exists, the
+start reports an error at the `.pth` line and writes no log line, so the check below fails. Each process that loads
+the shim writes one line, with the arguments it was started with (`sys.orig_argv`):
 
 ```python
-# $S/no_waitid/sitecustomize.py: the process APIs Python on macOS lacks
+# $S/no_waitid.py: the process APIs Python on macOS lacks (installed into the venv as _bt_shim.py)
 import json, os, signal, sys
 REMOVE = ((os, "waitid"), (os, "pidfd_open"), (signal, "pidfd_send_signal"))
 for module, name in REMOVE:
     if hasattr(module, name):
         delattr(module, name)
-if os.environ.get("SHIM_LOG"):
-    with open(os.environ["SHIM_LOG"], "a") as f:
-        f.write(json.dumps({"pid": os.getpid(), "argv": getattr(sys, "orig_argv", None), "file": __file__,
-                            "still_present": [n for m, n in REMOVE if hasattr(m, n)]}) + "\n")
+with open(os.environ.get("SHIM_LOG") or open(os.path.join(sys.prefix, "LOGPATH")).read().strip(), "a") as f:
+    f.write(json.dumps({"pid": os.getpid(), "argv": getattr(sys, "orig_argv", None), "file": __file__,
+                        "still_present": [n for m, n in REMOVE if hasattr(m, n)]}) + "\n")
+```
+
+```sh
+# shim_venv NAME FILE: a venv of the gate's interpreter whose every start loads FILE. --system-site-packages keeps
+# what the tests import (pytest, the project's dependencies) visible; the venv itself is under $S.
+shim_venv() {
+  python3 -m venv --without-pip --system-site-packages "$S/venv-$1" || return 1
+  SP=$("$S/venv-$1/bin/python" -c 'import sysconfig; print(sysconfig.get_path("purelib"))') || return 1
+  cp "$2" "$SP/_bt_shim.py" && echo 'import _bt_shim' > "$SP/_bt_shim.pth" && echo "$SP/_bt_shim.py"
+}
+SHIM=$(shim_venv no_waitid "$S/no_waitid.py")
 ```
 
 A process that skips the shim writes nothing, so the log cannot show what it missed: the probe covers the processes the
@@ -209,18 +226,18 @@ log lists and no others. Name the processes the probe needs as roles (the test r
 code under study, however the tests start them: directly or through `npm test` or `make`). A role names arguments by
 position in `sys.orig_argv` (Python 3.10 or later; on an older Python the line has no arguments and the check fails),
 each a regular expression the whole argument must match, and how many starts it needs; a start counts for a role only
-if it fits no other role, so one process cannot stand for two. `python3 -m pytest` is `["python3", "-m", "pytest",
+if it fits no other role, so one process cannot stand for two. `python -m pytest` is `["python", "-m", "pytest",
 ...]`; a console script such as `pytest` is `["/path/to/python3", "/path/to/pytest", ...]`, so its role names position
 1 as `.*/pytest`. The check prints every start listed and fails
 if a role lacks starts of its own, or any start kept an API or came from another file:
 
 ```bash
-ROLES='{"runner": {"argv": {"1": "-m", "2": "pytest"}}, "worker": {"argv": {"1": ".*/worker[.]py"}, "count": 1}}'
+ROLES='{"runner": {"argv": {"1": "-m", "2": "pytest"}}, "worker": {"argv": {"2": ".*/worker[.]py"}, "count": 1}}'
 if D=$(mktemp -d "$S/shim.XXXXXX"); then                       # a fresh directory: no earlier evidence in it
+  echo "$D/shim.log" > "$S/venv-no_waitid/LOGPATH"             # for a start whose environment was cleared
   RESULT=0
-  SHIM_LOG="$D/shim.log" PYTHONPATH="$S/no_waitid${PYTHONPATH:+:$PYTHONPATH}" \
-    python3 -m pytest tests/test_process_supervisor.py || RESULT=$?
-  CHECK=0; python3 -I "$S/startup_check.py" "$D/shim.log" "$S/no_waitid/sitecustomize.py" "$ROLES" || CHECK=$?
+  SHIM_LOG="$D/shim.log" "$S/venv-no_waitid/bin/python" -m pytest tests/test_process_supervisor.py || RESULT=$?
+  CHECK=0; python3 -I "$S/startup_check.py" "$D/shim.log" "$SHIM" "$ROLES" || CHECK=$?
   [ "$CHECK" = 0 ] && echo "the shim took effect in the starts listed (no others are known to); tests exit $RESULT" \
     || echo "NOT PERFORMED: a role has no start of its own, or a start kept an API (the tests' result says nothing)"
 else
@@ -229,7 +246,7 @@ fi
 ```
 
 ```python
-# $S/startup_check.py LOG FILE ROLES: checks the start lines that FILE, a sitecustomize, wrote to LOG. ROLES is JSON,
+# $S/startup_check.py LOG FILE ROLES: checks the start lines that FILE, the shim, wrote to LOG. ROLES is JSON,
 # {"name": {"argv": {"index": "regex"}, "count": n}}: a start fits a role when each regex fullmatches the argument at
 # its index, and counts for it only if it fits no other role. Exit 0 if every start came from FILE with its arguments
 # and no API left, no line was reported lost, and each role has `count` (default 1) starts of its own
@@ -254,14 +271,15 @@ sys.exit(0 if starts and roles and not bad and not short and not lost else 1)
 ```
 Each line is one interpreter start: a process that replaces itself (`os.execv`) adds a line only if the new interpreter
 loads the shim, and its line carries the new arguments. Before the probe, read how the tests start Python (`subprocess`
-calls with `-E`, `-I`, `-S` or `env=`, a cleaned environment, another interpreter) and give each process that runs the
-code under study a role; one that cannot load the shim makes the probe not performed for that code. An exec trace
+calls with `-S`, an interpreter other than `sys.executable`, `env=` or a cleaned environment) and give each process
+that runs the code under study a role; one that cannot load the shim makes the probe not performed for that code. An exec trace
 (`strace -f -e trace=execve,execveat`) can list Python processes the log lacks, but tracing changes timing and how
 processes are observed, so it is a separate run whose list goes in the report, never the run whose result is read. A
 pass says nothing about code that ran in a process the log does not list.
 Choose the APIs from the code's own platform branches (`grep -rn "hasattr(os\|sys.platform\|except AttributeError"`),
 and remove one at a time where the branches allow it. The neutral control keeps the start-up change and removes
-nothing: the same file with `REMOVE = ()`, in its own directory, first on the path the same way, checked the same way. A
+nothing: the same file with `REMOVE = ()`, in a venv of its own (`shim_venv neutral "$S/neutral.py"`), run and checked
+the same way. A
 failure with the API shim that passes with the neutral one is the removal's doing; it is a finding only when its
 traceback, a log line or coverage shows it in a listed process, on a path the platform without these APIs takes (a test
 or branch that runs only where the APIs exist fails for the probe's reason: a probe defect). A failure with both belongs
@@ -271,8 +289,9 @@ it is not a run on that platform.
 ## Signal targets in process-supervision code
 
 The defect this looks for is a signal to an id whose owner is gone; sending it could reach an unrelated process of the
-user's (a git clone does not isolate processes). So the recipe records the targets and sends nothing. It is loaded in a
-test harness whose every signalling call goes through the wrapped functions, or the probe is not performed: read the
+user's (a git clone does not isolate processes). So the recipe records the targets and sends nothing. It is installed
+like the shim above (`shim_venv recorder "$S/recorder.py"`, which reaches `-I` and `-E -s` starts), in a test harness
+whose every signalling call goes through the wrapped functions, or the probe is not performed: read the
 code first, because a function reference taken before the wrapper was loaded, a child that does not load it, native
 code or another program can still send. A nonzero signal is not sent and the call returns as if it had succeeded, even
 for a pid that no longer exists: the record shows what was targeted and when, and nothing about how the code behaves
@@ -287,17 +306,22 @@ line has the call's outcome: `returned` (signal 0 answered), the exception's nam
 cannot write in full is reported, separately, in a `.incomplete` file beside the log and on standard error. No report
 does not prove the record complete (a test runner can hide standard error), so a conclusion covers the calls recorded.
 Each interpreter start writes a start line once its wrappers are in place, and roles name the starts that must have
-one. A child forked without exec inherits the wrappers and records its calls under its own pid, without a start line
+one. For `kill` and `killpg` each line also records `child_state`: whether the target was, at that moment, the
+sender's own child, asked of the kernel without reaping it (`waitid` with `WNOWAIT`): `child-running`, `child-exited`
+(a zombie, its id still held), or `not-our-child` (never ours, or already reaped). A nonzero signal to a target that
+was `not-our-child` is the line to read first. It also records the four innermost callers (`file:line`), so lines from
+the code under study can be told from the tests' own. A child forked without exec inherits the wrappers and records its calls under its own pid, without a start line
 of its own: it is covered when its parent's start is listed.
 
 ```python
-# $S/recorder/sitecustomize.py: loaded first in every Python of the run (or by the test harness); records, never sends
+# $S/recorder.py: installed into a venv as _bt_shim.py (shim_venv); records, never sends a nonzero signal
 import json, operator, os, signal, sys, time
-LOG = os.environ["SIGNAL_LOG"]
+LOG = os.environ.get("SIGNAL_LOG") or open(os.path.join(sys.prefix, "LOGPATH")).read().strip()
 try:
     _fd = os.open(LOG, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)    # opened once, one write per line
 except OSError:
     _fd = None                         # every line is then reported lost; the wrappers are installed all the same
+_waitid = getattr(os, "waitid", None)  # taken before any shim removes it
 def _log(row):                         # never raises and holds no lock: a lost line is reported, not passed on
     line = (json.dumps({"pid": os.getpid(), **row}) + "\n").encode()
     try:
@@ -314,12 +338,28 @@ def _log(row):                         # never raises and holds no lock: a lost 
         os.write(2, f"signal recorder: a line was lost ({problem})\n".encode())
     except Exception:
         pass
+def _child_state(target):              # asks the kernel without reaping; None where waitid is missing
+    if _waitid is None or target <= 0:
+        return None
+    try:
+        info = _waitid(os.P_PID, target, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+        return "child-exited" if info else "child-running"
+    except ChildProcessError:
+        return "not-our-child"
+    except Exception as e:
+        return type(e).__name__
 def _wrap(real, mechanism):
     def call(target, sig, *rest, **kw):
         row = {"t": time.time(), "mechanism": mechanism, "target": None, "signal": None, "outcome": "not sent"}
+        f, where = sys._getframe(1), []
+        while f is not None and len(where) < 4:
+            where.append(f"{os.path.basename(f.f_code.co_filename)}:{f.f_lineno}"); f = f.f_back
+        row["caller"] = where
         try:
             target, sig = operator.index(target), operator.index(sig)   # once: only these integers are passed on
             row.update(target=target, signal=sig)
+            if mechanism != "pidfd":                                     # a pidfd target is a descriptor
+                row["child_state"] = _child_state(target)
             if sig == 0:                                                 # asks whether the target exists
                 result = real(target, 0, *rest, **kw)
                 row["outcome"] = "returned"
@@ -334,18 +374,22 @@ os.kill = _wrap(os.kill, "kill")
 if hasattr(os, "killpg"):
     os.killpg = _wrap(os.killpg, "killpg")
 if hasattr(signal, "pidfd_send_signal"):
-    signal.pidfd_send_signal = _wrap(signal.pidfd_send_signal, "pidfd")   # the target is a file descriptor
+    signal.pidfd_send_signal = _wrap(signal.pidfd_send_signal, "pidfd")
 _log({"argv": getattr(sys, "orig_argv", None), "file": __file__, "still_present": []})
 ```
+
+To record and remove APIs in one run, append the platform shim's `REMOVE` loop to a copy of this file, after the
+wrappers, and change its start line to list what is still present.
 
 ```bash
 RUN=baseline    # a new name for each invocation: the baseline, the repro, each control, the run after a fix
 ROLES='{"runner": {"argv": {"1": "-m", "2": "pytest"}}}'        # every interpreter start that must record
+REC=$(shim_venv recorder "$S/recorder.py")                     # once per session
 if D=$(mktemp -d "$S/$RUN.XXXXXX"); then                       # a fresh directory: no earlier evidence in it
+  echo "$D/signals" > "$S/venv-recorder/LOGPATH"                # for a start whose environment was cleared
   RESULT=0
-  SIGNAL_LOG="$D/signals" PYTHONPATH="$S/recorder${PYTHONPATH:+:$PYTHONPATH}" \
-    python3 -m pytest tests/test_process_supervisor.py || RESULT=$?
-  CHECK=0; python3 -I "$S/startup_check.py" "$D/signals" "$S/recorder/sitecustomize.py" "$ROLES" || CHECK=$?
+  SIGNAL_LOG="$D/signals" "$S/venv-recorder/bin/python" -m pytest tests/test_process_supervisor.py || RESULT=$?
+  CHECK=0; python3 -I "$S/startup_check.py" "$D/signals" "$REC" "$ROLES" || CHECK=$?
   [ "$CHECK" = 0 ] && echo "$RUN: recorded in $D/signals for the starts listed; tests exit $RESULT" \
     || echo "$RUN: NOT PERFORMED (a role without the recorder, or a line reported lost)"
 else
@@ -359,6 +403,110 @@ group whose leader was reaped but which still has a member is not one: its id is
 These checks are for pid and process group targets. A pidfd target is a descriptor bound to the process it was opened
 for: a signal through it cannot reach a process that later takes the same id, so its records are not read for id reuse.
 Say which interfaces were wrapped and which starts were listed.
+
+## Contract probes
+
+Section 3A of SKILL.md. Each recipe here was run as written in a Linux container on 2026-12-03 (Python 3.13, a
+throwaway project), as a smoke test.
+
+**The reviewer's hand-off.** Snapshot the commit under test from its files alone: `git archive` writes the tree without
+the history, so later commit messages (which can name the very defects the review should find) do not come along.
+
+```sh
+mkdir "$S/review" && git -C "$S/clone" archive "$HEAD" | tar -x -C "$S/review"
+git -C "$S/clone" diff "$BASE" "$HEAD" > "$S/review.diff"
+```
+
+Brief the reviewer with the paths of these two, the section 3A text, and the gate's commands; nothing from the pull
+request's conversation or earlier reviews. Ask for one record per hypothesis, in `$S/hypotheses.md`:
+
+```text
+H3  tools/cache.py:88  claim: "an entry is removed only while nobody holds it"
+    failure: check then act. entry_unused() at :84 and os.remove at :88 are separate; another thread can pin the
+    entry between them.
+    preconditions: the entry unused at :84, pinned before :88
+    counterexample: force the pin between the two lines; observe whether the file is removed while pinned
+    correct: no removal of a pinned entry
+    seam: patch cache.entry_unused to pause after its answer; record cache.os.remove
+    external facts: none
+    safe to run: yes, in the scratch directory
+```
+
+The record is an illustration of the shape, not a claim about any project. Results go beside each record only once its
+probe has run.
+
+**An injected error or state, where the code looks it up.** Patch the name the code under test reads: for `import os`
+and `os.remove(...)` that is the attribute of the `os` module; for `from os import remove` it is `cache.remove`.
+Patching another binding leaves the code calling the real function.
+
+```python
+import errno, threading, unittest
+from unittest import mock
+import cache                                          # the module under test
+
+class Contract(unittest.TestCase):
+    def test_interrupted_read_is_not_read_as_missing(self):   # failure 5: an error code given one meaning
+        interrupted = InterruptedError(errno.EINTR, "injected interruption")
+        with mock.patch.object(cache, "_read", side_effect=interrupted):
+            self.assertNotEqual(cache.lookup("k"), "missing")
+
+    def test_no_removal_after_the_entry_is_pinned(self):    # failure 2: the interleaving is forced, not waited for
+        checked, go, events = threading.Event(), threading.Event(), []
+        real_check, real_pin = cache.entry_unused, cache.pin
+        def check(*a):                                # the real check, then a pause before the action
+            ok = real_check(*a); checked.set()
+            if not go.wait(5):
+                raise TimeoutError("the test never released the action")
+            return ok
+        def pin(key):
+            real_pin(key); events.append("pinned")
+        with mock.patch.object(cache, "entry_unused", check), \
+             mock.patch.object(cache.os, "remove", lambda path: events.append("removed")):
+            t = threading.Thread(target=cache.evict, args=("k",)); t.start()
+            self.assertTrue(checked.wait(5))
+            r = threading.Thread(target=pin, args=("k",)); r.start()   # the state the check relied on changes
+            r.join(1)       # done at once, unless the code makes it wait for the action (a lock): a bound, not a sync
+            go.set(); t.join(5); r.join(5)
+        self.assertNotEqual(events[:2], ["pinned", "removed"], "removed after the entry was pinned")
+```
+
+The neutral control is the same test with the injection removed (the real function, or the state left unchanged): it
+must pass, or the failure belongs to the harness. Record the patched symbol, what it raised or returned, the call
+order, and whether the real API was reached. An injected errno shows which branch the code takes for it, not what a
+kernel returns: that is an external fact.
+
+**Real id reuse, in a disposable PID namespace.** Never on the host: a reused id there belongs to someone else's
+process. Inside a new PID namespace the run is pid 1, ids are allocated from 2 upward, and writing
+`/proc/sys/kernel/ns_last_pid` makes the next fork take a chosen id, so a reaped group's id can be handed to a harmless
+replacement on purpose and the reuse checked before any action:
+
+```python
+# $S/reuse.py: run as pid 1 of a fresh PID namespace (below). A group leader is made, reaped, and its id handed to a
+# harmless replacement; the reuse is checked before the code under test acts on the old id.
+import os, signal, sys, time
+def group_leader():
+    pid = os.fork()
+    if pid == 0:
+        os.setpgid(0, 0); time.sleep(30); os._exit(0)
+    os.setpgid(pid, pid)                               # set from both sides: no race with the child's own call
+    return pid
+old = group_leader(); os.kill(old, signal.SIGKILL); os.waitpid(old, 0)          # the original group: gone, reaped
+with open("/proc/sys/kernel/ns_last_pid", "w") as f:
+    f.write(str(old - 1))                              # the next fork takes `old`
+new = group_leader()
+print("original", old, "replacement", new, "reused:", new == old, "pgid:", os.getpgid(new))
+# here: run the code under test against `old`, then check whether `new` received a signal
+os.kill(new, signal.SIGKILL); os.waitpid(new, 0)
+sys.exit(0 if new == old else 3)                       # 3: the reuse was not established, so the case did not run
+```
+
+```sh
+unshare --user --map-root-user --pid --fork --mount-proc python3 -I "$S/reuse.py"; echo "rc=$?"
+```
+
+Without user namespaces (`unshare` fails), the case is NOT PROBED with that reason. Exit 3 means the reuse was not
+established; that is not a pass either. The control is the same run with the replacement given a different id (skip
+the `ns_last_pid` write): a signal to the old id must then reach nothing.
 
 ## What the first run taught
 
@@ -396,3 +544,17 @@ review of pull requests #165 to #175).
 | Probe 4: the oldest version any CI job uses | The package declared Python >=3.12 while a CI job ran the whole gate on 3.10 (finding F4); `uv python install 3.10` made the run possible in 1.6 s. |
 | Probe 7: signal targets in process-supervision code | A review found that a watchdog's cleanup sent SIGTERM to the process group id of a command it had already reaped, when only a descendant outside that group was left, so the group was empty and its id free for reuse; a recorder in the project's test showed it as `[[<pid>, 15]]`. No probe had looked for it. No harm to another process was seen or claimed. |
 | Probe 8: remove the session's APIs to run another platform's fallback paths | macOS CI failed a test because Python on macOS has no `os.waitid`, so the code took a fallback that no Linux run had taken. The test's scenario, run on Linux with `os.waitid` deleted, failed on the commit before the fix and passed on the fix. |
+
+## What #175's reviews taught
+
+Each rule added to SKILL.md on 2026-12-03, and the observation behind it (Holdshort pull request #175, base `25d5308`,
+merged at `2055b3b`: six review rounds, each finding later reproduced by a test written red first and recorded in its
+ADR-0006).
+
+| Rule | Observation (Holdshort #175, 2026-12-02 and -03) |
+|------|-------------------------------------|
+| Principle 9 and section 3A: contract probes from a fresh reader | The break test of the final head held under the oldest CI Python, no network, CRLF, a bare environment, random order and 35 repeats (its report, `research/2026-12-03-pr175-break-test-pack/report.md` in the skills repository). Its probes change the environment. The defects the six review rounds found were in the code's reasoning, and the procedure had no step that looks there, apart from the signal record added after one of them. Among them were a process group id signalled after its leader was reaped, a pidfd opened by pid after the pid could have been reused, `signal.getsignal` taken as the kernel's disposition, and `EPERM` taken as "unsupported". |
+| The six reasoning failures | Every reproduced defect of the six rounds fits one of the six: a reusable id taken as identity, check then act, a snapshot taken as proof over time, a library's view taken as the system's, platform semantics, and "attempted" reported as "verified". |
+| The venv `.pth` shim in place of `PYTHONPATH` | Holdshort starts its keeper with `sys.executable -E -s`, which a `PYTHONPATH` shim cannot reach. A venv `sitecustomize` did reach it in #175's run; on 2026-12-03 an interpreter whose standard library had its own `sitecustomize` shadowed that, and the `.pth` file reached `-I`, `-E -s` and cleaned-environment starts there. |
+| The recorder's `LOGPATH` fallback and `child_state` | A #175 test starts a process with an environment of its own. The recorder read its log path only from `SIGNAL_LOG`, so that process would have gone unrecorded (found, and fixed with a path file, before that run). `child_state` showed directly whether each target was still the sender's unreaped child when signalled. |
+| Snapshots from `git archive` for a blind reviewer | A clone carries later commits whose messages cite the reviews' findings. |
