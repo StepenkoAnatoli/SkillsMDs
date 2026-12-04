@@ -1,34 +1,59 @@
-#!/bin/bash
-# check-tooling.sh HOLDSHORT_CLONE SCRATCH [--self-test]
+#!/bin/bash -p
+# check-tooling.sh HOLDSHORT_CLONE SCRATCH [--self-test=replace | --self-test=newline]
 #
-# The negative checks of rerun-anywhere.sh, tree-check.sh and compare.py (GPT's reviews of PR #3, rounds 2 to 4).
-# SCRATCH must not exist; the script writes only inside it. Each line says what was checked and PASS or FAIL. Every
-# check counts in "checks failed", the outside sentinel's checks among them, and the exit code is 0 only if all pass.
-# --self-test changes the outside sentinel first: every check that includes the sentinel must then fail, and the exit
-# code must be 1 (a write outside NEW_ROOT cannot pass unnoticed).
-# No real probe runs: every rerun-anywhere.sh call here has a stub `timeout` first on PATH (rerun-anywhere.sh starts
-# every probe through `timeout`), which records the launch in a canary file and runs nothing.
+# The negative checks of rerun-anywhere.sh, tree-check.sh, extract-tree.py and compare.py (GPT's reviews of PR #3,
+# rounds 2 to 5). SCRATCH must not exist; its parent must. Each line says what was checked and PASS or FAIL. Every
+# check counts in "checks failed", and the exit code is 0 only if all pass.
+#
+# SCRATCH/outside is a sentinel directory holding one file, "sentinel", whose bytes are "keep\n". Every hostile
+# setting below points into it, so a write those settings cause lands there; outside_ok compares it byte for byte. It
+# detects a change to that directory, not a write anywhere else. --self-test=replace changes the sentinel's text,
+# --self-test=newline only appends a newline: either way every check that includes the sentinel must fail and the exit
+# code must be 1.
+#
+# Like rerun-anywhere.sh, this starts under bash -p and executes itself again with only PATH, so the harness's own
+# commands (git, python3, ...) run with an emptied environment; hostile settings are given only to the commands under
+# test, inline. No real probe runs: every rerun-anywhere.sh call here has a stub `timeout` first on PATH
+# (rerun-anywhere.sh starts every probe through `timeout`), which records the launch in a canary file and runs nothing.
+only_env() { local v; for v in $(compgen -e); do case $v in PATH | PWD | OLDPWD | SHLVL | _) ;; *) return 1 ;; esac; done; }
+only_env || exec env -i PATH="$PATH" /bin/bash -p -- "$0" "$@"
 set -uo pipefail
 unset CDPATH
+shopt -s nullglob dotglob
 safe_path() { [[ -n "$1" && "$1" != *[!A-Za-z0-9\ ._/+@,=:-]* ]]; }  # as in rerun-anywhere.sh
-{ [ "$#" -eq 2 ] || { [ "$#" -eq 3 ] && [ "$3" = --self-test ]; }; } ||
-  { echo "usage: check-tooling.sh HOLDSHORT_CLONE SCRATCH [--self-test]"; exit 2; }
-HERE=$(cd -P -- "$(dirname -- "$0")" && pwd -P)
+physical() { local p; p=$(cd -P -- "$1" && pwd -P && printf .) || return 1; p=${p%$'\n.'}
+  safe_path "$p" && [[ "$p" == /?* ]] || return 1; printf '%s' "$p"; }  # as in rerun-anywhere.sh
+{ [ "$#" -eq 2 ] || { [ "$#" -eq 3 ] && [[ $3 == --self-test=replace || $3 == --self-test=newline ]]; }; } ||
+  { echo "usage: check-tooling.sh HOLDSHORT_CLONE SCRATCH [--self-test=replace | --self-test=newline]"; exit 2; }
+safe_path "$0" && safe_path "$1" && safe_path "$2" ||
+  { echo "this script's path, HOLDSHORT_CLONE and SCRATCH must use only letters, digits, space and . _ / + @ , = - :"; exit 2; }
+HERE=$(physical "$(dirname -- "$0")") || { echo "cannot resolve this script's folder to a safe path"; exit 2; }
 CLONE=$1; S=$2; SELFTEST=${3:-}
-safe_path "$CLONE" && safe_path "$S" ||
-  { echo "HOLDSHORT_CLONE and SCRATCH must use only letters, digits, space and . _ / + @ , = - :"; exit 2; }
 [ ! -e "$S" ] && [ ! -L "$S" ] || { echo "SCRATCH must be a path that does not exist yet"; exit 2; }
+PARENT=$(physical "$(dirname -- "$S")") || { echo "SCRATCH's parent does not exist or is not a safe path"; exit 2; }
+S="$PARENT/$(basename -- "$S")"
+[ ! -e "$S" ] && [ ! -L "$S" ] || { echo "SCRATCH exists already: $S"; exit 2; }
 mkdir -- "$S" || exit 2
-S=$(cd -P -- "$S" && pwd -P) && safe_path "$S" || { echo "SCRATCH did not resolve to a safe path"; exit 2; }
+[ "$(physical "$S")" = "$S" ] || { echo "SCRATCH did not resolve to the directory just made"; exit 2; }
 fails=0
 check() { # check DESCRIPTION CONDITION...: run the condition, print PASS or FAIL, count a FAIL
   local what=$1; shift
   if "$@"; then echo "PASS  $what"; else echo "FAIL  $what"; fails=$((fails + 1)); fi
 }
-mkdir -- "$S/outside" && echo keep > "$S/outside/sentinel"  # nothing may appear or change here
-if [ "$SELFTEST" = --self-test ]; then echo changed > "$S/outside/sentinel"; echo "SELF-TEST: the outside sentinel was changed"; fi
-outside_ok() { [ "$(ls -A -- "$S/outside")" = sentinel ] && [ "$(cat -- "$S/outside/sentinel")" = keep ]; }
+only_entry() { local e=("$1"/*); [ "${#e[@]}" -eq 1 ] && [ "${e[0]}" = "$1/$2" ]; }  # DIR holds exactly NAME
+same_text() { [ -f "$1" ] && [ ! -L "$1" ] && printf '%s\n' "$2" | cmp -s - "$1"; }  # FILE's bytes are TEXT\n
+mkdir -- "$S/outside" && printf 'keep\n' > "$S/outside/sentinel"
+case $SELFTEST in
+  --self-test=replace) echo changed > "$S/outside/sentinel"; echo "SELF-TEST: the sentinel's text was replaced" ;;
+  --self-test=newline) echo >> "$S/outside/sentinel"; echo "SELF-TEST: a newline was appended to the sentinel" ;;
+esac
+outside_ok() { only_entry "$S/outside" sentinel && same_text "$S/outside/sentinel" keep; }
 and_outside() { "$@" && outside_ok; }  # and_outside CONDITION...: the condition holds and the sentinel is unchanged
+HEADS=(ff1ebfa633e90b195689501fbe9a55f1345b09b0 d301f9dadfdd6bd717bbc712788f89a4f92f4ee7
+       da8ec9510b69e45372660ee991f600fcbc59762c dc4eeeb70e64797d16b974a3676714d9fdb8657d
+       767abc6c1e8d5d379ef7680125ea449100b3df8b 01384ebbf1ed6713e6abde7903e22b6142fc399a
+       3f2101dd66f9f1d1c28bc50c4d4ac9e7457e83ae)
+check "the harness runs with only PATH (and bash's PWD, OLDPWD, SHLVL) in its environment" only_env
 # the stub: static code (a quoted heredoc, no path written into it); it finds its canary beside its own directory
 mkdir -- "$S/stub"
 cat > "$S/stub/timeout" << 'EOF'
@@ -39,20 +64,44 @@ printf '%s\n' "$*" >> "$d/canary"
 exit 0
 EOF
 chmod +x "$S/stub/timeout"
-launched() { [ -e "$S/canary" ]; }
 run() { # run NAME ARGS...: rerun-anywhere.sh with the stub timeout first on PATH; prints its exit code
   local n=$1; shift
   rm -f -- "$S/canary"
   PATH="$S/stub:$PATH" "$HERE/rerun-anywhere.sh" "$@" > "$S/$n.out" 2>&1; echo $?
 }
 pwned() { [ -z "$(find "$S" -name 'pwned*' -print -quit)" ]; }  # no command hidden in a path ran
+# a fake program: fails when one of its arguments is WORD, else runs the real one (found on PATH without its own dir)
+fake() { # fake DIR PROGRAM WORD
+  mkdir -p -- "$1" && cat > "$1/$2" << 'EOF'
+#!/bin/sh
+me=$(basename -- "$0"); word=$(cat -- "$0.word")
+for a in "$@"; do [ "$a" = "$word" ] && { echo "fake $me: refusing $word" >&2; exit 1; }; done
+d=$(cd -P -- "$(dirname -- "$0")" && pwd -P)
+PATH=$(printf '%s\n' "$PATH" | tr ':' '\n' | grep -vxF -- "$d" | paste -sd: -) exec "$me" "$@"
+EOF
+  printf '%s\n' "$3" > "$1/$2.word" && chmod +x "$1/$2"
+}
+# the reference: each head from a plain git archive of the clone, to compare extractions with (ADR-0006 aside)
+mkdir -- "$S/ref"
+for h in "${HEADS[@]}"; do mkdir -- "$S/ref/${h:0:7}" && git -C "$CLONE" archive "$h" | tar -x -C "$S/ref/${h:0:7}"; done
+same_trees() { # same_TREES ROOT: each head under ROOT holds the reference's files, bytes and exec bits, ADR-0006 aside
+  local h s
+  for h in "${HEADS[@]}"; do
+    s=${h:0:7}
+    diff -r -x '0006-*' -- "$S/ref/$s" "$1/$s/executor/repo" > /dev/null || { echo "      $s differs"; return 1; }
+    [ "$(cd -- "$S/ref/$s" && find . -type f -perm -u+x ! -name '0006-*' | sort)" = \
+      "$(cd -- "$1/$s/executor/repo" && find . -type f -perm -u+x | sort)" ] || { echo "      $s: exec bits differ"; return 1; }
+    [ -z "$(find "$1/$s/executor/repo" -path '*/docs/adr/0006-*')" ] || { echo "      $s: ADR-0006 left"; return 1; }
+  done
+}
 
 # 0. the stub is safe wherever it is copied: in a directory named with quotes, $(...), backticks and ;
 W="$S/meta/"'q'\''d"$(touch pwned1)`touch pwned2`;touch pwned3'
 mkdir -p -- "$W/stub" "$S/meta-cwd" && cp -- "$S/stub/timeout" "$W/stub/timeout"
 ( cd -- "$S/meta-cwd" && "$W/stub/timeout" 5 a b ); rc=$?
-check "the stub in a directory named with quotes, \$(...), backticks and ;: exit 0, its arguments in its own canary, nothing run" \
-  and_outside test "$rc" = 0 -a "$(cat -- "$W/canary" 2> /dev/null)" = "5 a b" -a ! -e "$S/canary"
+check "the stub in a directory named with quotes, \$(...), backticks and ;: exit 0, its arguments in its own canary" \
+  and_outside test "$rc" = 0 -a ! -e "$S/canary"
+check "  ... the canary's bytes are exactly the arguments" same_text "$W/canary" "5 a b"
 check "  ... and no command in that name ran" pwned
 
 # 1. inputs, checked before anything is written
@@ -66,25 +115,39 @@ check "a NEW_ROOT whose parent does not exist: exit 2, nothing created, no launc
   and_outside test "$rc" = 2 -a ! -e "$S/no" -a ! -e "$S/canary"
 rc=$(run emptyroot "$CLONE" "")
 check "an empty NEW_ROOT: exit 2, no launch" and_outside test "$rc" = 2 -a ! -e "$S/canary"
-mkdir -- "$S/exists" && echo keep > "$S/exists/marker"
+mkdir -- "$S/exists" && printf 'keep\n' > "$S/exists/marker"
 rc=$(run exists "$CLONE" "$S/exists")
-check "an existing NEW_ROOT: exit 2, its content unchanged, no launch" \
-  and_outside test "$rc" = 2 -a "$(ls -A -- "$S/exists")" = marker -a "$(cat -- "$S/exists/marker")" = keep -a ! -e "$S/canary"
+check "an existing NEW_ROOT: exit 2, its content unchanged, no launch" and_outside test "$rc" = 2 -a ! -e "$S/canary"
+check "  ... it holds only its marker, byte for byte" eval 'only_entry "$S/exists" marker && same_text "$S/exists/marker" keep'
 ln -s -- "$S/outside" "$S/linkroot"
 rc=$(run linkroot "$CLONE" "$S/linkroot")
 check "a NEW_ROOT that is a symlink: exit 2, its target unchanged, no launch" and_outside test "$rc" = 2 -a ! -e "$S/canary"
-mkdir -- "$S/sib" && echo keep > "$S/sib/marker"
+mkdir -- "$S/sib" && printf 'keep\n' > "$S/sib/marker"
 rc=$(run newline "$CLONE" "$S/sib"$'\n')
-check "a NEW_ROOT with a trailing newline, beside a directory of that name without it: exit 2, nothing created, the sibling unchanged, no launch" \
-  and_outside test "$rc" = 2 -a "$(ls -A -- "$S/sib")" = marker -a "$(cat -- "$S/sib/marker")" = keep -a ! -e "$S/sib"$'\n' -a ! -e "$S/canary"
+check "a NEW_ROOT with a trailing newline, beside a directory of that name without it: exit 2, nothing created, no launch" \
+  and_outside test "$rc" = 2 -a ! -e "$S/sib"$'\n' -a ! -e "$S/canary"
+check "  ... the directory without the newline is untouched" eval 'only_entry "$S/sib" marker && same_text "$S/sib/marker" keep'
+mkdir -- "$S/par" "$S/par"$'\n' && printf 'keep\n' > "$S/par/marker" && ln -s -- "$S/par"$'\n' "$S/alias"
+rc=$(run aliasnl "$CLONE" "$S/alias/new")
+check "a NEW_ROOT under a safe-looking symlink to a directory whose name ends in a newline, beside one without it: exit 2, no launch" \
+  and_outside test "$rc" = 2 -a ! -e "$S/canary" -a ! -e "$S/par"$'\n'/new
+check "  ... the directory without the newline is untouched (no par/new)" eval 'only_entry "$S/par" marker && same_text "$S/par/marker" keep'
+"$HERE/check-tooling.sh" "$CLONE" "$S/alias/scratch" > "$S/aliasscratch.out" 2>&1; rc=$?
+check "check-tooling.sh with SCRATCH under that symlink: exit 2, nothing created on either side" \
+  and_outside test "$rc" = 2 -a ! -e "$S/par"$'\n'/scratch -a ! -e "$S/par/scratch"
 rc=$(cd -- "$S/meta-cwd" && run metaroot "$CLONE" "$S"'/root$(touch pwned4)`touch pwned5`')
-check "a NEW_ROOT named with \$(...) and backticks: exit 2, nothing created, nothing run, no launch" \
+check "a NEW_ROOT named with \$(...) and backticks: exit 2, nothing created, no launch" \
   and_outside test "$rc" = 2 -a ! -e "$S"'/root$(touch pwned4)`touch pwned5`' -a ! -e "$S/canary"
 check "  ... and no command in that name ran" pwned
 mkdir -- "$S"'/clone"q'
 rc=$(run metaclone "$S"'/clone"q' "$S/root3b")
 check "a clone path with a quote in it: exit 2, NEW_ROOT not created, no launch" \
   and_outside test "$rc" = 2 -a ! -e "$S/root3b" -a ! -e "$S/canary"
+mkdir -- "$S"'/bench"q' && cp -R -- "$HERE/.." "$S"'/bench"q/b'
+rm -f -- "$S/canary"
+PATH="$S/stub:$PATH" "$S"'/bench"q/b/rerun/rerun-anywhere.sh' "$CLONE" "$S/root3c" > "$S/metaself.out" 2>&1; rc=$?
+check "the script itself in a folder named with a quote: exit 2, NEW_ROOT not created, no launch" \
+  and_outside test "$rc" = 2 -a ! -e "$S/root3c" -a ! -e "$S/canary"
 mkdir -- "$S/notgit"
 rc=$(run notgit "$S/notgit" "$S/root4")
 check "a clone that is not a git repository: exit 2, NEW_ROOT not created, no launch" \
@@ -94,7 +157,7 @@ rc=$(run nocommits "$S/emptygit" "$S/root5")
 check "a clone without the seven heads: exit 2, NEW_ROOT not created (checked first), no launch" \
   and_outside test "$rc" = 2 -a ! -e "$S/root5" -a ! -e "$S/canary"
 
-# 2. a tree with a symlink or submodule is refused before anything is written
+# 2. a tree with anything but regular files is refused before anything is written
 git init -q -- "$S/symrepo" && ( cd -- "$S/symrepo" && mkdir docs && echo x > docs/a && git add docs &&
   git -c user.name=t -c user.email=t@t commit -qm plain && ln -s -- "$S/outside" adr && git add adr &&
   git -c user.name=t -c user.email=t@t commit -qm link )
@@ -104,62 +167,83 @@ check "tree-check: a tree of regular files passes (exit 0)" test "$rc_plain" = 0
 check "tree-check: a tree with a symlink to outside is refused (exit 2)" and_outside test "$rc_link" = 2
 heads_ok() {
   local h
-  for h in ff1ebfa d301f9d da8ec95 dc4eeeb 767abc6 01384eb 3f2101d; do
+  for h in "${HEADS[@]}"; do
     "$HERE/tree-check.sh" "$CLONE" "$h" > /dev/null 2>&1 || { echo "      head $h refused"; return 1; }
   done
 }
-check "tree-check: the seven heads hold no symlink or submodule" heads_ok
+check "tree-check: the seven heads hold regular files only" heads_ok
 
 # 3. setup failures stop the script before any launch
-mkdir -- "$S/fakegit" && cat > "$S/fakegit/git" << 'EOF'
-#!/bin/sh
-for a in "$@"; do [ "$a" = archive ] && exit 1; done
-exec /usr/bin/git "$@"
-EOF
-chmod +x "$S/fakegit/git"
-rc=$(PATH="$S/fakegit:$PATH" run archivefails "$CLONE" "$S/root6")
-check "git archive fails: exit 2, no launch" and_outside test "$rc" = 2 -a ! -e "$S/canary"
-mkdir -- "$S/fakepy" && printf '#!/bin/sh\nexit 1\n' > "$S/fakepy/python3" && chmod +x "$S/fakepy/python3"
+fake "$S/fakegit" git --batch
+rc=$(PATH="$S/fakegit:$PATH" run batchfails "$CLONE" "$S/root6")
+check "reading the objects fails (git cat-file --batch): exit 2, no launch" and_outside test "$rc" = 2 -a ! -e "$S/canary"
+fake "$S/fakepy" python3 venv
 rc=$(PATH="$S/fakepy:$PATH" run venvfails "$CLONE" "$S/root7")
 check "creating the venv fails: exit 2, no launch" and_outside test "$rc" = 2 -a ! -e "$S/canary"
+check "  ... after all seven heads were extracted (the fake let the rest of python3 run)" same_trees "$S/root7"
 mkdir -- "$S/partial" && cp -R -- "$HERE/.." "$S/partial/bench" && rm -rf -- "$S/partial/bench/767abc6/probes"
 rm -f -- "$S/canary"
 PATH="$S/stub:$PATH" "$S/partial/bench/rerun/rerun-anywhere.sh" "$CLONE" "$S/root8" > "$S/copyfails.out" 2>&1; rc=$?
 check "a head's probes missing: exit 2, NEW_ROOT not created (checked first), no launch" \
   and_outside test "$rc" = 2 -a ! -e "$S/root8" -a ! -e "$S/canary"
 
-# 4. whole setups under hostile settings write nothing outside NEW_ROOT and extract each head whole
+# 4. whole setups under hostile settings leave the sentinel directory unchanged and extract each head exactly
 rm -f -- "$S/canary"
 PATH="$S/stub:$PATH" PYTHONPYCACHEPREFIX="$S/outside/pycache" PYTHONPATH="$S/outside/pp" PYTHONUSERBASE="$S/outside/ub" \
   "$HERE/rerun-anywhere.sh" "$CLONE" "$S/root9" > "$S/fullsetup.out" 2>&1; rc=$?
-check "a full setup with PYTHONPYCACHEPREFIX, PYTHONPATH and PYTHONUSERBASE outside: exit 0, nothing written outside" \
+check "a full setup with PYTHONPYCACHEPREFIX, PYTHONPATH and PYTHONUSERBASE pointing into the sentinel directory: exit 0, it is unchanged" \
   and_outside test "$rc" = 0
 check "  ... the stub timeout saw all twenty launches" test "$(wc -l < "$S/canary" 2> /dev/null)" = 20
-check "  ... the shim landed in the venv inside NEW_ROOT, and the 0006 ADR is gone from each head" \
-  test -n "$(find "$S/root9/dc4eeeb/executor/tmp/venv-h6" -name _bt_shim.pth)" -a -z "$(find "$S/root9" -path '*/docs/adr/0006-*')"
-# git and tar settings that would write outside or change what is extracted, first shown to act on a bare git and tar
-mkdir -- "$S/hostile-home" "$S/ctl" "$S/ctl/x"
+check "  ... each head's files, bytes and exec bits, are the reference's, and ADR-0006 is gone" same_trees "$S/root9"
+check "  ... the shim landed in the venv inside NEW_ROOT" test -n "$(find "$S/root9/dc4eeeb/executor/tmp/venv-h6" -name _bt_shim.pth)"
+# shell, git settings that would write into the sentinel directory or change what is extracted; first shown to act
+mkdir -- "$S/hostile-home" "$S/ctl"
 printf '[core]\n\tattributesFile = %s\n' "$S/hostile-home/attrs" > "$S/hostile-home/.gitconfig"
 echo '* export-ignore' > "$S/hostile-home/attrs"
-HOME="$S/hostile-home" GIT_TRACE="$S/ctl/trace.log" git -C "$CLONE" archive -o "$S/ctl/ignored.tar" ff1ebfa
-files_ignored=$(tar -t -f "$S/ctl/ignored.tar" | grep -vc '/$')
-git -C "$CLONE" archive -o "$S/ctl/plain.tar" ff1ebfa && TAR_OPTIONS=--strip-components=1 tar -x -f "$S/ctl/plain.tar" -C "$S/ctl/x"
-check "control: these settings act on a bare git and tar (no file archived, a trace written, tools/ stripped away)" \
-  test "$files_ignored" = 0 -a -s "$S/ctl/trace.log" -a -f "$S/ctl/x/host_execution.py" -a ! -e "$S/ctl/x/tools"
+# (a path written into shell code is quoted with printf %q: SCRATCH may hold spaces)
+printf ': > %q\n' "$S/ctl/bashenv-ran" > "$S/benv-ctl.sh"
+printf ': > %q\n' "$S/outside/bashenv-ran" > "$S/benv.sh"
+printf -v F_CTL '() { : > %q; }' "$S/ctl/func-ran"
+printf -v F_OUT '() { : > %q; }' "$S/outside/func-ran"
+HOME="$S/hostile-home" GIT_TRACE="$S/ctl/trace.log" git -C "$CLONE" archive -o "$S/ctl/ignored.tar" "${HEADS[0]}"
+env BASH_ENV="$S/benv-ctl.sh" bash -c true
+env "BASH_FUNC_mkdir%%=$F_CTL" bash -c 'mkdir "$0"' "$S/ctl/nothing"
+check "control: these act on a bare git and bash (no file archived, a trace written, BASH_ENV read, the function imported)" \
+  test "$(tar -t -f "$S/ctl/ignored.tar" | grep -vc '/$')" = 0 -a -s "$S/ctl/trace.log" -a -e "$S/ctl/bashenv-ran" -a -e "$S/ctl/func-ran"
 rm -f -- "$S/canary"
 PATH="$S/stub:$PATH" HOME="$S/hostile-home" XDG_CONFIG_HOME="$S/hostile-home" GIT_DIR="$S/outside/gitdir" \
-  GIT_TRACE="$S/outside/git-trace.log" GIT_TRACE2_EVENT="$S/outside/git-trace2.json" TAR_OPTIONS=--strip-components=1 \
+  GIT_TRACE="$S/outside/git-trace.log" GIT_TRACE2_EVENT="$S/outside/git-trace2.json" BASH_ENV="$S/benv.sh" \
+  env "BASH_FUNC_mkdir%%=$F_OUT" "BASH_FUNC_python3%%=$F_OUT" \
   "$HERE/rerun-anywhere.sh" "$CLONE" "$S/root10" > "$S/hostilegit.out" 2>&1; rc=$?
-check "a full setup with GIT_DIR, GIT_TRACE and GIT_TRACE2_EVENT outside, a git config marking every file export-ignore, and TAR_OPTIONS=--strip-components=1: exit 0, nothing written outside" \
+check "a full setup with GIT_DIR, GIT_TRACE, GIT_TRACE2_EVENT, BASH_ENV and exported mkdir and python3 functions all writing into the sentinel directory, and a git config marking every file export-ignore: exit 0, it is unchanged" \
   and_outside test "$rc" = 0
-check "  ... the stub timeout saw all twenty launches, and each of the seven heads was extracted whole" \
-  test "$(wc -l < "$S/canary" 2> /dev/null)" = 20 -a "$(find "$S/root10" -path '*/repo/tools/host_execution.py' | wc -l)" = 7
+check "  ... the stub timeout saw all twenty launches" test "$(wc -l < "$S/canary" 2> /dev/null)" = 20
+check "  ... each head's files, bytes and exec bits, are the reference's" same_trees "$S/root10"
+# a clone whose own settings would change a git archive: attributes (export-ignore, eol, a filter whose smudge command
+# writes a marker), a local attributes file, and a replacement ref; first shown to act on a plain git archive
+hostile_clone() { # hostile_clone DIR MARKER
+  git clone -q --shared --no-checkout -- "$CLONE" "$1" &&
+  printf '*.md export-ignore\n*.py text eol=crlf\n* filter=evil\n' > "$1/.git/info/attributes" &&
+  echo '*.json export-ignore' > "$1/.git/local-attrs" && git -C "$1" config core.attributesFile "$1/.git/local-attrs" &&
+  git -C "$1" config filter.evil.smudge ": > $(printf %q "$2"); cat" && git -C "$1" replace "${HEADS[0]}" "${HEADS[1]}"
+}
+hostile_clone "$S/ctl/clone" "$S/ctl/smudge-ran" && hostile_clone "$S/hclone" "$S/outside/smudge-ran"
+git -C "$S/ctl/clone" archive -o "$S/ctl/h.tar" "${HEADS[0]}"
+check "control: on a plain git archive each acts: info/attributes drops every .md file, the local core.attributesFile every .json file, the smudge command runs, the replacement swaps the tree" \
+  test "$(tar -t -f "$S/ctl/h.tar" | grep -c '\.md$')" = 0 -a "$(tar -t -f "$S/ctl/h.tar" | grep -c '\.json$')" = 0 -a \
+  "$(find "$S/ref/${HEADS[1]:0:7}" -name '*.json' | wc -l)" -gt 0 -a -e "$S/ctl/smudge-ran" -a \
+  "$(git -C "$S/ctl/clone" rev-parse "${HEADS[0]}^{tree}")" != "$(git -C "$S/ctl/clone" --no-replace-objects rev-parse "${HEADS[0]}^{tree}")"
+rm -f -- "$S/canary"
+PATH="$S/stub:$PATH" "$HERE/rerun-anywhere.sh" "$S/hclone" "$S/root11" > "$S/hostileclone.out" 2>&1; rc=$?
+check "a full setup from that clone (its smudge command writing into the sentinel directory): exit 0, it is unchanged" \
+  and_outside test "$rc" = 0
+check "  ... each head's files, bytes and exec bits, are the reference's (no attribute and no replacement applied)" same_trees "$S/root11"
 
 # 5. compare.py rejects incomplete or contradicting evidence (copies of the historical rerun, altered)
-cmp_rc() { python3 "$HERE/compare.py" "$HERE/summary.txt" "$1" > "$S/cmp.out" 2>&1; echo $?; }
+cmp_rc() { python3 -I "$HERE/compare.py" "$HERE/summary.txt" "$1" > "$S/cmp.out" 2>&1; echo $?; }
 fresh() { rm -rf -- "$S/c" && mkdir -- "$S/c" && cp -- "$HERE"/*.log "$HERE/summary.txt" "$S/c/"; }
 alter() { # alter FILE PYTHON-EXPRESSION: rewrite FILE (its text is t); an expression that changes nothing is an error
-  python3 - "$1" "$2" << 'EOF'
+  python3 -I - "$1" "$2" << 'EOF'
 import sys
 p, expr = sys.argv[1], sys.argv[2]
 t = open(p).read()

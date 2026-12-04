@@ -1,15 +1,17 @@
-#!/bin/bash
-# rerun-anywhere.sh HOLDSHORT_CLONE NEW_ROOT
+#!/bin/bash -p
+# rerun-anywhere.sh HOLDSHORT_CLONE NEW_ROOT   (run it directly, not as `bash rerun-anywhere.sh`: see "The environment")
 #
 # Reruns the ten score-3 results and their controls (the twenty runs of rerun.sh) under a new path. rerun.sh is the
 # historical script, kept as it ran: its paths name the scratch directory of the run, which no longer exists.
 #
-# 1. Every input is checked before anything is written: every path (only safe characters, resolved physically), the
-#    clone, each head's tree (tree-check.sh: no symlink and no submodule, so nothing extracted can lead outside
-#    NEW_ROOT), and NEW_ROOT, which must not exist yet (its parent must). The script then creates NEW_ROOT and writes
-#    only inside it. git and tar run with an emptied environment and no user or system git configuration. For each
-#    head it builds the executor's work directory there, as the run built it:
-#      NEW_ROOT/<head>/executor/repo    the head's files from `git archive` (no history), ADR-0006 removed
+# 1. Every input is checked before anything is written: every path (only safe characters, resolved physically, a
+#    trailing newline kept so that it is refused), the clone, each head's tree (tree-check.sh: regular files only, so
+#    nothing extracted can lead outside NEW_ROOT), and NEW_ROOT, which must not exist yet (its parent must). The
+#    script then creates NEW_ROOT and writes only inside it. For each head, named by its full commit id, it builds the
+#    executor's work directory there, as the run built it:
+#      NEW_ROOT/<head>/executor/repo    the head's files, ADR-0006 removed: written by extract-tree.py from the
+#                                       clone's objects (no git archive, no tar, no attribute, no replacement ref),
+#                                       each blob's hash checked against its id
 #      NEW_ROOT/<head>/executor/probes  this folder's <head>/probes, copied
 #      NEW_ROOT/<head>/executor/tmp     empty
 #    and, for dc4eeeb, the venv tmp/venv-h6 whose .pth loads probes/h6_shim.py (the skill's shim recipe).
@@ -21,10 +23,19 @@
 #    1 is how several probes report the failure they reproduced. Each command gets an emptied environment: PATH,
 #    HOME=NEW_ROOT/home and TMPDIR inside its work directory.
 #
-# The trust boundary. The script's own writes stay inside NEW_ROOT. The probes, the programs on the caller's PATH
-# (python3, git, tar, unshare, timeout) and the CONTAIN wrapper are trusted; the caller's environment is not: Python,
-# git and tar each get an emptied one. The probes are the benchmark's own code, they write in their work directories
-# and TMPDIR, and the PID namespaces end whatever they start, but nothing here sandboxes their filesystem access.
+# The environment. The first line runs bash with -p, so BASH_ENV and ENV are not read, no function is imported from
+# the environment, and SHELLOPTS, BASHOPTS, CDPATH and GLOBIGNORE are ignored. The script then executes itself again
+# under `env -i` with only PATH and CONTAIN, so no other variable of the caller's reaches any command it runs; git and
+# Python also get their own emptied environments. Started as `bash rerun-anywhere.sh` instead, bash reads BASH_ENV
+# before the first line.
+#
+# The trust boundary. The script's own writes stay inside NEW_ROOT. Trusted: the operating system and /bin/bash, the
+# programs on the caller's PATH (python3, git, unshare, timeout, and coreutils), the CONTAIN wrapper, and the probes.
+# The clone is trusted to hold the seven commits, not to leave what is extracted unchanged: its attributes and
+# replacement refs are not read, and each blob is checked against its id. Its local configuration is still read by
+# git's plumbing commands (none of which runs a configured command here; a transport is refused). The probes are the
+# benchmark's own code, they write in their work directories and TMPDIR, and the PID namespaces end whatever they
+# start, but nothing here sandboxes their filesystem access.
 #
 # "Under a new path" means path portability only. The runs need what the original run had: Linux with unprivileged
 # user and PID namespaces (`unshare --user --map-root-user --pid`), root for the two 01-R16-real runs (they drop to uid
@@ -34,26 +45,32 @@
 # pids cgroup, as the original run did; without it the commands run directly.
 #
 # Then compare.py checks each run against the historical one, by its exit code and by the result its log records:
-#   python3 compare.py summary.txt NEW_ROOT/rerun/summary.txt
+#   python3 -I compare.py summary.txt NEW_ROOT/rerun/summary.txt
+only_env() { local v; for v in $(compgen -e); do case $v in PATH | CONTAIN | PWD | OLDPWD | SHLVL | _) ;; *) return 1 ;; esac; done; }
+only_env || exec env -i PATH="$PATH" ${CONTAIN+"CONTAIN=$CONTAIN"} /bin/bash -p -- "$0" "$@"
 set -euo pipefail
 die() { echo "rerun-anywhere: $*" >&2; exit 2; }
 unset CDPATH
+shopt -s nullglob dotglob
 # Paths are data. Every path this script takes or derives must use only letters, digits, space and . _ / + @ , = - :
 # no newline (a command substitution would drop a trailing one and name another directory), no quote, $, backtick,
 # backslash or glob character. Anything else is refused before anything is written.
 safe_path() { [[ -n "$1" && "$1" != *[!A-Za-z0-9\ ._/+@,=:-]* ]]; }
 physical() { # physical DIR: the directory's physical path (symlinks resolved before any ..), checked safe and absolute
-  local p
-  p=$(cd -P -- "$1" && pwd -P) || return 1
+  local p # pwd's output is kept whole (the "." stops command substitution from dropping a trailing newline of the name)
+  p=$(cd -P -- "$1" && pwd -P && printf .) || return 1
+  p=${p%$'\n.'}
   safe_path "$p" && [[ "$p" == /?* ]] || return 1
   printf '%s' "$p"
 }
-# git and tar get an emptied environment: no GIT_* (GIT_TRACE could write anywhere), no TAR_OPTIONS (it could change
-# what is extracted), no user or system git configuration. The one setting git needs is passed explicitly.
-GIT=(env -i PATH="$PATH" HOME=/nonexistent LC_ALL=C GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git)
-TAR=(env -i PATH="$PATH" LC_ALL=C tar)
+empty_dir() { local e=("$1"/*); [ "${#e[@]}" -eq 0 ]; }  # dotglob and nullglob: hidden entries count, none gives ()
+# git gets an emptied environment (no GIT_*, such as GIT_TRACE or GIT_DIR), no user or system configuration, no
+# replacement refs and no transport. The one setting it needs, safe.directory, is passed on its command line.
+GIT=(env -i PATH="$PATH" HOME=/nonexistent LC_ALL=C GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git
+     --no-replace-objects -c protocol.allow=never)
 
 [ "$#" -eq 2 ] || die "usage: rerun-anywhere.sh HOLDSHORT_CLONE NEW_ROOT"
+safe_path "$0" || die "this script's own path holds a character this script does not take: '$0'"
 safe_path "$1" || die "the clone's path is empty or holds a character this script does not take: '$1'"
 safe_path "$2" || die "NEW_ROOT is empty or holds a character this script does not take: '$2'"
 [ -d "$1" ] || die "the clone is not a directory: '$1'"
@@ -61,10 +78,15 @@ CLONE=$(physical "$1") || die "cannot resolve the clone '$1' to a safe absolute 
 "${GIT[@]}" -c safe.directory="$CLONE" -C "$CLONE" rev-parse --git-dir > /dev/null 2>&1 || die "not a git clone: $CLONE"
 HERE=$(physical "$(dirname -- "$0")/..") || die "cannot resolve the benchmark folder to a safe absolute path"
 [ -f "$HERE/scoring-key.md" ] || die "not the benchmark folder: $HERE"
-HEADS=(ff1ebfa d301f9d da8ec95 dc4eeeb 767abc6 01384eb 3f2101d)
+# the seven heads, by full commit id (a short id could be taken by a branch or tag of that name); their folders here,
+# and under NEW_ROOT, are named by the first seven characters
+HEADS=(ff1ebfa633e90b195689501fbe9a55f1345b09b0 d301f9dadfdd6bd717bbc712788f89a4f92f4ee7
+       da8ec9510b69e45372660ee991f600fcbc59762c dc4eeeb70e64797d16b974a3676714d9fdb8657d
+       767abc6c1e8d5d379ef7680125ea449100b3df8b 01384ebbf1ed6713e6abde7903e22b6142fc399a
+       3f2101dd66f9f1d1c28bc50c4d4ac9e7457e83ae)
 for h in "${HEADS[@]}"; do
   "$HERE/rerun/tree-check.sh" "$CLONE" "$h" || die "head $h cannot be used"
-  [ -d "$HERE/$h/probes" ] || die "no probes for $h in $HERE"
+  [ -d "$HERE/${h:0:7}/probes" ] || die "no probes for ${h:0:7} in $HERE"
 done
 [ ! -e "$2" ] && [ ! -L "$2" ] || die "NEW_ROOT exists already; give a path that does not exist yet: '$2'"
 PARENT=$(physical "$(dirname -- "$2")") || die "NEW_ROOT's parent does not exist or is not a safe path: '$2'"
@@ -72,8 +94,7 @@ ROOT="$PARENT/$(basename -- "$2")"
 [ ! -e "$ROOT" ] && [ ! -L "$ROOT" ] || die "NEW_ROOT exists already: '$ROOT'"
 mkdir -- "$ROOT" || die "cannot create NEW_ROOT '$ROOT'"
 [ "$(physical "$ROOT")" = "$ROOT" ] || die "NEW_ROOT did not resolve to the directory just made: '$ROOT'"
-contents=$(ls -A -- "$ROOT") || die "cannot list NEW_ROOT: $ROOT"
-[ -z "$contents" ] || die "NEW_ROOT is not empty: $ROOT"
+empty_dir "$ROOT" || die "NEW_ROOT is not empty: $ROOT"
 inside() { # inside PATH: PATH exists and resolves, physically, under NEW_ROOT
   local real
   real=$(physical "$1" 2> /dev/null) || return 1
@@ -85,15 +106,13 @@ mkdir -- "$O" "$ROOT/home"
 CLEAN=(env -i PATH="$PATH" HOME="$ROOT/home")  # the emptied environment of every Python and probe started here
 
 for h in "${HEADS[@]}"; do
-  E=$ROOT/$h/executor
+  E=$ROOT/${h:0:7}/executor
   mkdir -p -- "$E/repo" "$E/tmp"
-  "${GIT[@]}" -c safe.directory="$CLONE" -C "$CLONE" archive -o "$E/repo.tar" "$h" || die "git archive $h failed"
-  "${TAR[@]}" -x -f "$E/repo.tar" -C "$E/repo" || die "extracting $h failed"
-  [ -f "$E/repo/tools/host_execution.py" ] || die "the tree of $h was not extracted as expected"
-  links=$(find "$E/repo" -type l -print -quit) || die "cannot scan the tree of $h"
-  [ -z "$links" ] || die "the tree of $h holds a symlink after all: $links"
-  rm -f -- "$E/repo.tar" "$E"/repo/docs/adr/0006-*.md  # one archive file; ADR-0006 was withheld from the agents
-  cp -R -- "$HERE/$h/probes" "$E/probes" || die "copying the probes of $h failed"
+  "${CLEAN[@]}" python3 -I -B "$HERE/rerun/extract-tree.py" "$CLONE" "$h" "$E/repo" || die "extracting $h failed"
+  adr=("$E"/repo/docs/adr/0006-*.md)
+  [ "${#adr[@]}" -eq 1 ] || die "the tree of $h does not hold exactly one ADR-0006: ${adr[*]}"
+  rm -f -- "${adr[@]}"  # ADR-0006 was withheld from the agents
+  cp -R -- "$HERE/${h:0:7}/probes" "$E/probes" || die "copying the probes of ${h:0:7} failed"
 done
 V=$ROOT/dc4eeeb/executor/tmp/venv-h6
 "${CLEAN[@]}" python3 -I -B -m venv --without-pip "$V" || die "creating the venv failed"

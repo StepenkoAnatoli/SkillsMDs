@@ -1,31 +1,47 @@
-rerun/check-tooling.sh <holdshort clone> <scratch>/ct6, 2026-12-04, after GPT's round 4:
+env GIT_DIR=<w>/gitdir GIT_TRACE=<w>/trace.log BASH_ENV=<w>/benv.sh rerun/check-tooling.sh <holdshort clone> <scratch>/ct7,
+2026-12-04, after GPT's round 5. <w> is a watched directory that held only benv.sh (whose one command creates
+<w>/benv-ran); the last line below lists what it held after the run.
 
-PASS  the stub in a directory named with quotes, $(...), backticks and ;: exit 0, its arguments in its own canary, nothing run
+PASS  the harness runs with only PATH (and bash's PWD, OLDPWD, SHLVL) in its environment
+PASS  the stub in a directory named with quotes, $(...), backticks and ;: exit 0, its arguments in its own canary
+PASS    ... the canary's bytes are exactly the arguments
 PASS    ... and no command in that name ran
 PASS  a clone path that does not exist: exit 2, NEW_ROOT not created, no launch
 PASS  an empty clone path: exit 2, NEW_ROOT not created, no launch
 PASS  a NEW_ROOT whose parent does not exist: exit 2, nothing created, no launch
 PASS  an empty NEW_ROOT: exit 2, no launch
 PASS  an existing NEW_ROOT: exit 2, its content unchanged, no launch
+PASS    ... it holds only its marker, byte for byte
 PASS  a NEW_ROOT that is a symlink: exit 2, its target unchanged, no launch
-PASS  a NEW_ROOT with a trailing newline, beside a directory of that name without it: exit 2, nothing created, the sibling unchanged, no launch
-PASS  a NEW_ROOT named with $(...) and backticks: exit 2, nothing created, nothing run, no launch
+PASS  a NEW_ROOT with a trailing newline, beside a directory of that name without it: exit 2, nothing created, no launch
+PASS    ... the directory without the newline is untouched
+PASS  a NEW_ROOT under a safe-looking symlink to a directory whose name ends in a newline, beside one without it: exit 2, no launch
+PASS    ... the directory without the newline is untouched (no par/new)
+PASS  check-tooling.sh with SCRATCH under that symlink: exit 2, nothing created on either side
+PASS  a NEW_ROOT named with $(...) and backticks: exit 2, nothing created, no launch
 PASS    ... and no command in that name ran
 PASS  a clone path with a quote in it: exit 2, NEW_ROOT not created, no launch
+PASS  the script itself in a folder named with a quote: exit 2, NEW_ROOT not created, no launch
 PASS  a clone that is not a git repository: exit 2, NEW_ROOT not created, no launch
 PASS  a clone without the seven heads: exit 2, NEW_ROOT not created (checked first), no launch
 PASS  tree-check: a tree of regular files passes (exit 0)
 PASS  tree-check: a tree with a symlink to outside is refused (exit 2)
-PASS  tree-check: the seven heads hold no symlink or submodule
-PASS  git archive fails: exit 2, no launch
+PASS  tree-check: the seven heads hold regular files only
+PASS  reading the objects fails (git cat-file --batch): exit 2, no launch
 PASS  creating the venv fails: exit 2, no launch
+PASS    ... after all seven heads were extracted (the fake let the rest of python3 run)
 PASS  a head's probes missing: exit 2, NEW_ROOT not created (checked first), no launch
-PASS  a full setup with PYTHONPYCACHEPREFIX, PYTHONPATH and PYTHONUSERBASE outside: exit 0, nothing written outside
+PASS  a full setup with PYTHONPYCACHEPREFIX, PYTHONPATH and PYTHONUSERBASE pointing into the sentinel directory: exit 0, it is unchanged
 PASS    ... the stub timeout saw all twenty launches
-PASS    ... the shim landed in the venv inside NEW_ROOT, and the 0006 ADR is gone from each head
-PASS  control: these settings act on a bare git and tar (no file archived, a trace written, tools/ stripped away)
-PASS  a full setup with GIT_DIR, GIT_TRACE and GIT_TRACE2_EVENT outside, a git config marking every file export-ignore, and TAR_OPTIONS=--strip-components=1: exit 0, nothing written outside
-PASS    ... the stub timeout saw all twenty launches, and each of the seven heads was extracted whole
+PASS    ... each head's files, bytes and exec bits, are the reference's, and ADR-0006 is gone
+PASS    ... the shim landed in the venv inside NEW_ROOT
+PASS  control: these act on a bare git and bash (no file archived, a trace written, BASH_ENV read, the function imported)
+PASS  a full setup with GIT_DIR, GIT_TRACE, GIT_TRACE2_EVENT, BASH_ENV and exported mkdir and python3 functions all writing into the sentinel directory, and a git config marking every file export-ignore: exit 0, it is unchanged
+PASS    ... the stub timeout saw all twenty launches
+PASS    ... each head's files, bytes and exec bits, are the reference's
+PASS  control: on a plain git archive each acts: info/attributes drops every .md file, the local core.attributesFile every .json file, the smudge command runs, the replacement swaps the tree
+PASS  a full setup from that clone (its smudge command writing into the sentinel directory): exit 0, it is unchanged
+PASS    ... each head's files, bytes and exec bits, are the reference's (no attribute and no replacement applied)
 PASS  the historical rerun against itself: exit 0
 PASS  an empty summary: rejected
 PASS  a summary missing one run: rejected
@@ -51,3 +67,4 @@ PASS  R9/F10: the two reasons differ: rejected
 PASS  the outside sentinel is unchanged at the end
 checks failed: 0
 exit 0
+after the run, the watched directory holds: benv.sh 
