@@ -142,7 +142,9 @@ still need Linux as below.
 `unshare`, `timeout`, coreutils), the `CONTAIN` wrapper, and the probes. The clone is trusted to hold the seven
 commits, not to leave what is extracted unchanged: its attributes and replacement refs are not read, and each blob is
 checked against its id. Its local configuration is still read by git's plumbing commands (and, in the harness, by the
-one fetch from it), none of which runs a configured command here. The probes are the benchmark's own code and write in their work directories and TMPDIR, and
+upload-pack of the one fetch from it), none of which runs a configured command here: the one setting that would make
+upload-pack run a command, `uploadpack.packObjectsHook`, git honours only from protected configuration (system, global
+or command line), never from the repository's own, and the harness shows a clone's own one does not run. The probes are the benchmark's own code and write in their work directories and TMPDIR, and
 the PID namespaces end whatever they start. Nothing here sandboxes their filesystem access. The path checks are not
 race-resistant either: another process changing the filesystem while the script runs is outside the guarantee.
 
@@ -152,19 +154,27 @@ refs). They do not protect against a hostile execution environment: a replaced `
 setting that acts when a process starts (such as `LD_PRELOAD` on the first bash, before it re-executes itself).
 
 `rerun/compare.py` then checks both reruns, the historical one and the new one:
-- each summary must list exactly the twenty runs, each once, and every run must have its log;
+- each summary must list exactly the twenty runs, each once, then the line that ends the rerun, and every run must
+  have its log. Every summary line that starts with `===` must be one of those, whole: a malformed entry (such as
+  `rc=0x` beside a run's genuine entry) is rejected, not skipped;
 - each run's exit code must match;
-- each log must record the run's result, read from the probe's own records (its JSON lines or printed fields). Where a
-  probe prints one result record, exactly one must be there: none, a second (which could contradict the first) or one
-  that does not parse is rejected. Every JSON record is parsed strictly: one that names a key twice, at any depth, is
-  rejected (`json.loads` would keep the last value), and a record that does not parse is an error, never skipped. The
-  dict a probe prints with `repr` (R13's heartbeat) is checked the same way. Where a field is printed once, exactly one
-  line may hold it. That includes the observer:
-  - for R1, R3 and R4, that it took the reaped id and was killed (in the controls, that it did not and was not); for
-    R1 also that SIGTERM and then SIGKILL, in that order, went to its group;
+- each log is read whole, line by line, against the lines its probe prints (the probes are in `<head>/probes/`): every
+  line must be one of them, at its place, and a record is found by its place, never by what its text looks like. A
+  line the probe does not print there (a line no probe prints, a second result, a record that is not JSON at all,
+  with or without a brace), a missing line, a log cut short (no final newline), or a containment line other than
+  `CONTAINMENT: empty, removed` is rejected. Every JSON record is parsed strictly: one that names a key twice, at any
+  depth, is rejected (`json.loads` would keep the last value). The values a probe prints with `repr` (R13's heartbeat,
+  R1's cleanup record and the like) are parsed as Python literals the same way, keys compared as a dict compares them
+  (so `1` and `True` are one key). From those records, the result. That includes the observer:
+  - for R1, R3 and R4, that it took the reaped id and was killed (in the controls, that it did not and was not). For
+    R1 also that SIGTERM and then SIGKILL, in that order, went to its group; in R1's control exactly one SIGTERM, which
+    found no process (`ff1ebfa`'s cleanup sends SIGKILL only to a group still alive after the grace period). A record
+    R1's probe prints once for a run of identical ones (`signal (x2)`) counts as often as it says. In both of R3's
+    cases the supervisor's signal to the id is SIGKILL;
   - for R2's control, that no replacement was signalled and each is alive;
-  - for R13, one verdict, the heartbeat and the keeper's signal count, with exactly that many signal records, each a
-    nonzero integer signal (a JSON `true` is not one);
+  - for R13, one verdict, the heartbeat and the keeper's signal count; every line after the count is a signal record,
+    and there must be exactly that many (up to the eight the probe prints), each a nonzero integer signal (a JSON
+    `true` is not one);
 - for R9/F10, each reason must be exactly the text `3f2101d` gives for this case, the command's group id aside (the
   historical logs hold it), so it says nothing of the keeper's group. The two must be identical whether the keeper's
   group signal was refused or sent.
@@ -178,21 +188,26 @@ through a wrapper that puts it in a fresh pids cgroup, as the original run did.
 
 Verified on 2026-12-04 with that wrapper, from a NEW_ROOT whose path contains spaces: 20 of 20 runs ended as recorded,
 and the historical logs passed the same checks (`rerun/relocated-check.txt`). `rerun/check-tooling.sh` runs the
-negative checks (131 checks, all PASS; `rerun/tooling-checks.txt`). It was run twice:
+negative checks (186 checks, all PASS; `rerun/tooling-checks.txt`). It was run twice:
 - given the clone as a relative path, and started with `GIT_DIR`, `GIT_TRACE` and `BASH_ENV` pointing into a watched
   directory, which afterwards held only the `BASH_ENV` script it was given: no git directory, no trace, and no sign that
   the script ran;
 - given, as the clone, a hostile clone of Holdshort: `.git/info/attributes` with a filter whose smudge command writes
-  into another watched directory, `export-ignore` and `eol` settings, and a replacement ref. That directory stayed
-  empty, and every check passed.
+  into another watched directory, `export-ignore` and `eol` settings, an `uploadpack.packObjectsHook` writing into the
+  same directory, and a replacement ref. Controls before the run: a plain `git archive` of that clone ran the smudge
+  command; a fetch from it with the same hook in a global configuration ran that hook, and not the clone's own. After
+  the run that directory was empty, and every check passed.
 
 The harness resolves the clone to its physical absolute path before it makes anything. Its own git commands read no
 system or global configuration. The caller's clone is read only by
 `rerun-anywhere.sh` (the subject) and by one fetch of the seven commits, by full id, into a new bare repository in
 SCRATCH. The reference trees, the controls and the hostile test clones are all made from that repository, so the
-harness runs no `git archive`, and nothing that applies attributes or filters, in the caller's clone. A failed fixture
-step, a failed write included, counts as a failure and also fails the check that depends on it; each mutation of the
-evidence first shows that its unaltered copy passes. The reference trees lack only the withheld ADR-0006, removed by
+harness runs no `git archive`, and nothing that applies attributes or filters, in the caller's clone. That fetch runs
+upload-pack in the caller's clone, which reads the clone's configuration: a clone whose own configuration sets
+`uploadpack.packObjectsHook` (writing into the sentinel directory) is fetched from the same way, and the hook does not
+run, while the seven commits arrive; the control shows the same hook in a global configuration does run. A failed
+fixture step, a failed write included (the stub's and the fixture self-test's own), counts as a failure and also fails
+the check that depends on it; each mutation of the evidence first shows that its unaltered copy passes. The reference trees lack only the withheld ADR-0006, removed by
 its exact path, and are compared with the extractions with no exclusion. Its stub `timeout` is static code that finds its canary
 file beside its own directory; it records any probe launch and runs nothing.
 - Bad, empty, existing or symlinked paths are refused before anything is written, with no launch. So are a NEW_ROOT
@@ -216,13 +231,19 @@ file beside its own directory; it records any probe launch and runs nothing.
   logs altered to contradict their result. Those alterations cover R1 (the SIGKILL missing, the signals swapped), R3,
   R4, R2's control, R12, R13 and R9/F10 (among them both reasons rewritten to "its process group was successfully
   killed"). In each of the fifteen logs that hold one result record (or, for R13's control, signal records), a second,
-  contradicting record is inserted before the genuine one and, separately, after it; and a second, contradicting value
-  for a key inside the one record, before and after the genuine value: each is rejected. So are R13's heartbeat naming
-  `advancing` twice (before and after, both logs), a signal record whose signal is `true`, a signal record that does not
-  parse, and signal records that name a key twice (R1, R3).
+  contradicting record is inserted before the genuine one and, separately, after it; a record that is not JSON at all
+  (no brace), before and after; and a second, contradicting value for a key inside the one record, before and after
+  the genuine value: each is rejected. So are R13's heartbeat naming `advancing` twice (before and after, both logs),
+  or one key as `1` and as `True`; a signal record whose signal is `true`; signal records that do not parse, with and
+  without a brace, before and after the genuine ones (R1, R3, R13, and R3's event records); a second `Result` line;
+  signal records that name a key twice (R1, R3); a line no probe prints; a containment line that found processes
+  left; a log cut short. For the controls: R1's one SIGTERM changed to SIGKILL, a SIGKILL added after it, and the
+  SIGTERM counted twice (`x2`, also in the reuse case); R3's SIGKILL changed to SIGTERM. In the summary: a run listed
+  twice, an unexpected run, the closing line missing, a run line after it, a run line with no space after `===`, and a
+  malformed entry (`rc=0x`) before and after a run's genuine one.
 - Every check counts in the failure count, the sentinel's included, and a final check reads the sentinel again,
   byte for byte. `check-tooling.sh --self-test=replace` changes the sentinel's text and `--self-test=newline` only
-  appends a newline: in each, the 23 checks that include the sentinel fail and the exit code is 1.
+  appends a newline: in each, the 24 checks that include the sentinel fail and the exit code is 1.
   `--self-test=fixture` makes one fixture step fail (a file where the fake git's folder is made): that step and the
   check that depends on it fail, and the exit code is 1
   (`rerun/tooling-selftest.txt`).

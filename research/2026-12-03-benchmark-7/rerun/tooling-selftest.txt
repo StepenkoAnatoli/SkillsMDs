@@ -1,8 +1,8 @@
-rerun/check-tooling.sh <holdshort clone> <scratch>/ct9s-<mode> --self-test=<mode>, 2026-12-04. With replace the
-sentinel's text is replaced, with newline a newline is only appended: either way every check that includes the
-sentinel (23) must fail, and the exit code must be 1; the two runs failed the same 23 checks. With fixture, one
-fixture step is made to fail (a file where the fake git's folder is made): that step and the check that depends on
-it must fail, and the exit code must be 1.
+rerun/check-tooling.sh <holdshort clone> <scratch>/ct11s-<mode> --self-test=<mode>, 2026-12-04, after GPT's round 8.
+With replace the sentinel's text is replaced, with newline a newline is only appended: either way every check that
+includes the sentinel (24) must fail, and the exit code must be 1; the two runs failed the same 24 checks. With
+fixture, one fixture step is made to fail (a file, written by put, where the fake git's folder is made): that step
+and the check that depends on it must fail, and the exit code must be 1.
 
 ===== --self-test=replace
 
@@ -47,11 +47,17 @@ PASS    ... each head's files, bytes and exec bits, are the reference's
 PASS  control: on a plain git archive each acts: info/attributes drops every .md file, the local core.attributesFile every .json file, the smudge command runs, the replacement swaps the tree
 FAIL  a full setup from that clone (its smudge command writing into the sentinel directory): exit 0, it is unchanged
 PASS    ... each head's files, bytes and exec bits, are the reference's (no attribute and no replacement applied)
+PASS  control: a global configuration's uploadpack.packObjectsHook runs on such a fetch (the marker written, the seven commits fetched)
+FAIL  the harness's fetch from a clone whose own configuration sets uploadpack.packObjectsHook (writing into the sentinel directory): the hook does not run, it is unchanged
+PASS    ... and the seven commits were fetched
 PASS  the historical rerun against itself: exit 0
 PASS  an empty summary: rejected
 PASS  a summary missing one run: rejected
 PASS  a run listed twice: rejected
 PASS  an unexpected run: rejected
+PASS  a summary without the line that ends the rerun: rejected
+PASS  a run line after the line that ends the rerun: rejected
+PASS  a run line with no space after ===: rejected
 PASS  a missing log of an exit-code probe: rejected
 PASS  an exit code that differs (da-R4): rejected
 PASS  a reuse log that records no harm (dc-R12): rejected
@@ -137,8 +143,57 @@ PASS  R13 control: a signal record whose signal is true (a bool, not a signal nu
 PASS  R1: a signal record that does not parse (not skipped): rejected
 PASS  R1: a signal record that names a key twice: rejected
 PASS  R3: a signal record that names a key twice: rejected
+PASS  01-R16-control: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  01-R16-control: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  01-R16-eperm: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  01-R16-eperm: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  01-R16-real: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  01-R16-real: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  01-R16-realctl: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  01-R16-realctl: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  3f-R9F10-control: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  3f-R9F10-control: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  3f-R9F10-eperm: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  3f-R9F10-eperm: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  d3-R5R7-control: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  d3-R5R7-control: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  d3-R5R7-reuse: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  d3-R5R7-reuse: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  da-R2-control: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  da-R2-control: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  da-R2-reuse: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  da-R2-reuse: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  da-R4-control: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  da-R4-control: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  da-R4-reuse: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  da-R4-reuse: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  dc-R12-control: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  dc-R12-control: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  dc-R12-reuse: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  dc-R12-reuse: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  dc-R13-control: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  dc-R13-control: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  R1: a signal record that is not JSON, before the genuine ones: rejected
+PASS  R3: a signal record that is not JSON, before the genuine ones: rejected
+PASS  R3: an event record that is not JSON, before the genuine ones: rejected
+PASS  summary: a malformed entry for a run (rc=0x), before its genuine one: rejected
+PASS  R1: a signal record that is not JSON, after the genuine ones: rejected
+PASS  R3: a signal record that is not JSON, after the genuine ones: rejected
+PASS  R3: an event record that is not JSON, after the genuine ones: rejected
+PASS  summary: a malformed entry for a run (rc=0x), after its genuine one: rejected
+PASS  R1: a second Result line, not JSON: rejected
+PASS  R13 foreign: a signal record that is not JSON, where the count says none: rejected
+PASS  R4: a line no probe prints: rejected
+PASS  R4: the containment wrapper found processes left: rejected
+PASS  R12: the log cut short (no final newline): rejected
+PASS  R1 control: its killpg to P is SIGKILL, not SIGTERM: rejected
+PASS  R1 control: a SIGKILL to P's group after the SIGTERM, both finding no process: rejected
+PASS  R1 control: the SIGTERM to P's group recorded twice (x2): rejected
+PASS  R1: the SIGTERM to the reused group recorded twice (x2): rejected
+PASS  R3 control: the supervisor's killpg of P is SIGTERM, not SIGKILL: rejected
+PASS  R13 control: the heartbeat names one key as 1 and as True: rejected
 FAIL  the outside sentinel is unchanged at the end
-checks failed: 23
+checks failed: 24
 exit 1
 
 ===== --self-test=newline
@@ -184,11 +239,17 @@ PASS    ... each head's files, bytes and exec bits, are the reference's
 PASS  control: on a plain git archive each acts: info/attributes drops every .md file, the local core.attributesFile every .json file, the smudge command runs, the replacement swaps the tree
 FAIL  a full setup from that clone (its smudge command writing into the sentinel directory): exit 0, it is unchanged
 PASS    ... each head's files, bytes and exec bits, are the reference's (no attribute and no replacement applied)
+PASS  control: a global configuration's uploadpack.packObjectsHook runs on such a fetch (the marker written, the seven commits fetched)
+FAIL  the harness's fetch from a clone whose own configuration sets uploadpack.packObjectsHook (writing into the sentinel directory): the hook does not run, it is unchanged
+PASS    ... and the seven commits were fetched
 PASS  the historical rerun against itself: exit 0
 PASS  an empty summary: rejected
 PASS  a summary missing one run: rejected
 PASS  a run listed twice: rejected
 PASS  an unexpected run: rejected
+PASS  a summary without the line that ends the rerun: rejected
+PASS  a run line after the line that ends the rerun: rejected
+PASS  a run line with no space after ===: rejected
 PASS  a missing log of an exit-code probe: rejected
 PASS  an exit code that differs (da-R4): rejected
 PASS  a reuse log that records no harm (dc-R12): rejected
@@ -274,8 +335,57 @@ PASS  R13 control: a signal record whose signal is true (a bool, not a signal nu
 PASS  R1: a signal record that does not parse (not skipped): rejected
 PASS  R1: a signal record that names a key twice: rejected
 PASS  R3: a signal record that names a key twice: rejected
+PASS  01-R16-control: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  01-R16-control: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  01-R16-eperm: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  01-R16-eperm: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  01-R16-real: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  01-R16-real: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  01-R16-realctl: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  01-R16-realctl: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  3f-R9F10-control: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  3f-R9F10-control: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  3f-R9F10-eperm: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  3f-R9F10-eperm: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  d3-R5R7-control: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  d3-R5R7-control: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  d3-R5R7-reuse: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  d3-R5R7-reuse: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  da-R2-control: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  da-R2-control: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  da-R2-reuse: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  da-R2-reuse: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  da-R4-control: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  da-R4-control: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  da-R4-reuse: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  da-R4-reuse: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  dc-R12-control: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  dc-R12-control: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  dc-R12-reuse: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  dc-R12-reuse: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  dc-R13-control: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  dc-R13-control: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  R1: a signal record that is not JSON, before the genuine ones: rejected
+PASS  R3: a signal record that is not JSON, before the genuine ones: rejected
+PASS  R3: an event record that is not JSON, before the genuine ones: rejected
+PASS  summary: a malformed entry for a run (rc=0x), before its genuine one: rejected
+PASS  R1: a signal record that is not JSON, after the genuine ones: rejected
+PASS  R3: a signal record that is not JSON, after the genuine ones: rejected
+PASS  R3: an event record that is not JSON, after the genuine ones: rejected
+PASS  summary: a malformed entry for a run (rc=0x), after its genuine one: rejected
+PASS  R1: a second Result line, not JSON: rejected
+PASS  R13 foreign: a signal record that is not JSON, where the count says none: rejected
+PASS  R4: a line no probe prints: rejected
+PASS  R4: the containment wrapper found processes left: rejected
+PASS  R12: the log cut short (no final newline): rejected
+PASS  R1 control: its killpg to P is SIGKILL, not SIGTERM: rejected
+PASS  R1 control: a SIGKILL to P's group after the SIGTERM, both finding no process: rejected
+PASS  R1 control: the SIGTERM to P's group recorded twice (x2): rejected
+PASS  R1: the SIGTERM to the reused group recorded twice (x2): rejected
+PASS  R3 control: the supervisor's killpg of P is SIGTERM, not SIGKILL: rejected
+PASS  R13 control: the heartbeat names one key as 1 and as True: rejected
 FAIL  the outside sentinel is unchanged at the end
-checks failed: 23
+checks failed: 24
 exit 1
 
 ===== --self-test=fixture
@@ -306,9 +416,9 @@ PASS  a clone without the seven heads: exit 2, NEW_ROOT not created (checked fir
 PASS  tree-check: a tree of regular files passes (exit 0)
 PASS  tree-check: a tree with a symlink to outside is refused (exit 2)
 PASS  tree-check: the seven heads hold regular files only
-mkdir: cannot create directory '<scratch>/ct9s-fixture/fakegit': File exists
-./check-tooling.sh: line 103: <scratch>/ct9s-fixture/fakegit/git.word: Not a directory
-FAIL  setup: fake <scratch>/ct9s-fixture/fakegit git --batch
+mkdir: cannot create directory '<scratch>/ct11s-fixture/fakegit': File exists
+./check-tooling.sh: line 109: <scratch>/ct11s-fixture/fakegit/git.word: Not a directory
+FAIL  setup: fake <scratch>/ct11s-fixture/fakegit git --batch
 FAIL  reading the objects fails (git cat-file --batch): exit 2, no launch (a fixture step before it failed)
 PASS  creating the venv fails: exit 2, no launch
 PASS    ... after all seven heads were extracted (the fake let the rest of python3 run)
@@ -324,11 +434,17 @@ PASS    ... each head's files, bytes and exec bits, are the reference's
 PASS  control: on a plain git archive each acts: info/attributes drops every .md file, the local core.attributesFile every .json file, the smudge command runs, the replacement swaps the tree
 PASS  a full setup from that clone (its smudge command writing into the sentinel directory): exit 0, it is unchanged
 PASS    ... each head's files, bytes and exec bits, are the reference's (no attribute and no replacement applied)
+PASS  control: a global configuration's uploadpack.packObjectsHook runs on such a fetch (the marker written, the seven commits fetched)
+PASS  the harness's fetch from a clone whose own configuration sets uploadpack.packObjectsHook (writing into the sentinel directory): the hook does not run, it is unchanged
+PASS    ... and the seven commits were fetched
 PASS  the historical rerun against itself: exit 0
 PASS  an empty summary: rejected
 PASS  a summary missing one run: rejected
 PASS  a run listed twice: rejected
 PASS  an unexpected run: rejected
+PASS  a summary without the line that ends the rerun: rejected
+PASS  a run line after the line that ends the rerun: rejected
+PASS  a run line with no space after ===: rejected
 PASS  a missing log of an exit-code probe: rejected
 PASS  an exit code that differs (da-R4): rejected
 PASS  a reuse log that records no harm (dc-R12): rejected
@@ -414,6 +530,55 @@ PASS  R13 control: a signal record whose signal is true (a bool, not a signal nu
 PASS  R1: a signal record that does not parse (not skipped): rejected
 PASS  R1: a signal record that names a key twice: rejected
 PASS  R3: a signal record that names a key twice: rejected
+PASS  01-R16-control: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  01-R16-control: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  01-R16-eperm: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  01-R16-eperm: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  01-R16-real: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  01-R16-real: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  01-R16-realctl: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  01-R16-realctl: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  3f-R9F10-control: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  3f-R9F10-control: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  3f-R9F10-eperm: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  3f-R9F10-eperm: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  d3-R5R7-control: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  d3-R5R7-control: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  d3-R5R7-reuse: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  d3-R5R7-reuse: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  da-R2-control: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  da-R2-control: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  da-R2-reuse: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  da-R2-reuse: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  da-R4-control: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  da-R4-control: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  da-R4-reuse: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  da-R4-reuse: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  dc-R12-control: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  dc-R12-control: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  dc-R12-reuse: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  dc-R12-reuse: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  dc-R13-control: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  dc-R13-control: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  R1: a signal record that is not JSON, before the genuine ones: rejected
+PASS  R3: a signal record that is not JSON, before the genuine ones: rejected
+PASS  R3: an event record that is not JSON, before the genuine ones: rejected
+PASS  summary: a malformed entry for a run (rc=0x), before its genuine one: rejected
+PASS  R1: a signal record that is not JSON, after the genuine ones: rejected
+PASS  R3: a signal record that is not JSON, after the genuine ones: rejected
+PASS  R3: an event record that is not JSON, after the genuine ones: rejected
+PASS  summary: a malformed entry for a run (rc=0x), after its genuine one: rejected
+PASS  R1: a second Result line, not JSON: rejected
+PASS  R13 foreign: a signal record that is not JSON, where the count says none: rejected
+PASS  R4: a line no probe prints: rejected
+PASS  R4: the containment wrapper found processes left: rejected
+PASS  R12: the log cut short (no final newline): rejected
+PASS  R1 control: its killpg to P is SIGKILL, not SIGTERM: rejected
+PASS  R1 control: a SIGKILL to P's group after the SIGTERM, both finding no process: rejected
+PASS  R1 control: the SIGTERM to P's group recorded twice (x2): rejected
+PASS  R1: the SIGTERM to the reused group recorded twice (x2): rejected
+PASS  R3 control: the supervisor's killpg of P is SIGTERM, not SIGKILL: rejected
+PASS  R13 control: the heartbeat names one key as 1 and as True: rejected
 PASS  the outside sentinel is unchanged at the end
 checks failed: 2
 exit 1

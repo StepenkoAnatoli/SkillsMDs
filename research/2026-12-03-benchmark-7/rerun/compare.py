@@ -2,10 +2,12 @@
 
 Both summaries must list exactly the twenty runs below, each once, and each run must have a readable log beside its
 summary (<name>.log). For every run, in both reruns, the exit code must be the expected one and the log must record
-the expected result, parsed from the probe's own records (JSON lines, or the probe's printed fields), not matched
-as loose text. Checking the historical logs too shows that each check accepts the evidence it was written for.
-For R9/F10 the reason text must be identical between the refused and the sent case, as the score's reason says.
-Prints one line per run; exits 0 only if every check passes in both reruns."""
+the expected result. Each log is read whole, against the lines its probe prints: every line must be one of them, at its
+place, and each record on a line (JSON, or a Python literal printed with repr) is parsed strictly. A line the probe
+does not print there, a missing line, or a record that does not parse, is an error: nothing is skipped (GPT's eighth
+review). Checking the historical logs too shows that each check accepts the evidence it was written for. For R9/F10
+the reason text must be identical between the refused and the sent case, as the score's reason says. Prints one line
+per run; exits 0 only if every check passes in both reruns."""
 import ast
 import json
 import os
@@ -41,105 +43,174 @@ def _unique_keys(pairs):
     return obj
 
 
-def strict_json(body):
-    """One JSON record, parsed strictly: an error if it does not parse or names a key twice."""
+def json_record(body):
+    """One JSON object, parsed strictly: an error if it does not parse, is not an object, or names a key twice."""
     try:
-        return json.loads(body, object_pairs_hook=_unique_keys)
+        obj = json.loads(body, object_pairs_hook=_unique_keys)
     except ValueError:
         raise Bad(f"a JSON record does not parse: {body[:200]!r}")
+    need(isinstance(obj, dict), f"a JSON record is not an object: {body[:200]!r}")
+    return obj
 
 
 def strict_literal(text):
-    """A Python literal (the probes print dicts with repr), with no dict, at any depth, naming a key twice."""
+    """A Python literal (the probes print dicts with repr), with no dict, at any depth, naming a key twice. Keys are
+    compared as a dict compares them, so 1, 1.0 and True are one key (GPT's eighth review), and a dict that unpacks
+    another (**) is an error."""
     try:
         tree = ast.parse(text, mode="eval")
-    except SyntaxError:
-        raise Bad(f"not a Python literal: {text[:200]!r}")
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Dict):
-            keys = [ast.literal_eval(k) for k in node.keys if k is not None]
-            need(len(keys) == len(node.keys) and len(set(map(repr, keys))) == len(keys),
-                 f"a dict names a key twice, or unpacks one: {text[:200]!r}")
-    try:
-        return ast.literal_eval(text)
-    except (ValueError, SyntaxError):
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Dict):
+                need(None not in node.keys, f"a dict unpacks another: {text[:200]!r}")
+                seen = {}
+                for k in node.keys:
+                    key = ast.literal_eval(k)
+                    need(key not in seen, f"a dict names the key {key!r} twice (as a dict compares keys): {text[:200]!r}")
+                    seen[key] = True
+        return ast.literal_eval(tree)
+    except (SyntaxError, ValueError, TypeError, MemoryError, RecursionError):
         raise Bad(f"not a Python literal: {text[:200]!r}")
 
 
-def json_lines(text, prefix=""):
-    """Every line that is `prefix` followed by a JSON object, parsed strictly: one that does not parse, or names a key
-    twice, is an error, not skipped (GPT's seventh review)."""
-    out = []
-    for line in text.splitlines():
-        if line.startswith(prefix):
-            body = line[len(prefix):].strip()
-            if body.startswith("{"):
-                out.append(strict_json(body))
+PARSE = {"str": str, "int": int, "json": json_record, "literal": strict_literal}
+
+
+def expect(key, pattern, count=1, **parse):
+    """One kind of line in a log's grammar: its name, the regular expression the whole line must match, how many such
+    lines in a row (1, "?" for none or one, "*" for any number, "+" for one or more), and how to parse each named
+    group (PARSE's keys; str when not named)."""
+    return key, re.compile(pattern), count, parse
+
+
+def read_log(text, grammar):
+    """Every line of `text`, in order, against `grammar` (a list of expect()): each line must match the pattern its
+    place allows, whole, and each named group is parsed. A line that matches nothing allowed at its place, a line
+    missing, a log that does not end with a newline (cut short), or a record that does not parse, is an error: a record
+    is found by its place in the log, never by what its text looks like (GPT's eighth review). Returns
+    {key: [{group: value}, ...]}."""
+    need(text.endswith("\n"), "the log does not end with a newline")
+    lines = text[:-1].split("\n")
+    out, i = {}, 0
+    for key, rx, count, parse in grammar:
+        most = 1 if count in (1, "?") else len(lines)
+        rows = []
+        while i < len(lines) and len(rows) < most:
+            m = rx.fullmatch(lines[i])
+            if m is None:
+                break
+            rows.append({g: PARSE[parse.get(g, "str")](v) for g, v in m.groupdict().items()})
+            i += 1
+        if count in (1, "+") and not rows:
+            raise Bad(f"line {i + 1}: expected the {key} line, found "
+                      + (repr(lines[i][:200]) if i < len(lines) else "the end of the log"))
+        out[key] = rows
+    if i < len(lines):
+        raise Bad(f"line {i + 1} is not a line this probe prints there: {lines[i][:200]!r}")
     return out
 
 
-def result(text, prefix=""):
-    """The probe's result: its one JSON line (after `prefix`). Each of these probes prints exactly one, so none, two,
-    or one that does not parse is an error: a second record could contradict the first, and taking either one would
-    accept a log that records the opposite result (GPT's sixth review). A line counts as a record when, stripped, it
-    starts with the prefix and then "{", parsed or not."""
-    tag = prefix.strip()
-    rows = [line.strip()[len(tag):].strip() for line in text.splitlines()
-            if line.strip().startswith(tag) and line.strip()[len(tag):].lstrip().startswith("{")]
-    where = f" after {prefix!r}" if prefix else ""
-    need(len(rows) == 1, f"expected one JSON result line{where}, found {len(rows)}")
-    return strict_json(rows[0])
+# The lines each probe prints (its source is in <head>/probes/), and the containment wrapper's last line, which a run
+# without CONTAIN does not have; a wrapper that found processes left after the run prints another line, an error here.
+CONTAINED = expect("contained", r"CONTAINMENT: empty, removed", "?")
+ONE_RECORD = [expect("record", r"(?P<rec>.*)", rec="json"), CONTAINED]  # R2, R4, R12, R9/F10, R16: one JSON line
+D3 = [expect("record", r"RESULT (?P<rec>.*)", rec="json"), CONTAINED]  # R5/R7
+OBSERVER = [  # R1 and R3 (h1.py, h3.py): the observer R, placed at the reaped command's id P or elsewhere
+    expect("observer", r"observer R pid=(?P<r>\d+); R is P: (?P<is_p>True|False)", r="int"),
+    expect("check", r"observer check: marker seen and taken off, nothing else pending"),
+    expect("result", r"Result: (?P<rec>.*)", rec="json"),
+    expect("after", r"observer R after run\(\): pending=(?P<pending>.*); wait status=(?P<status>.*)"),
+]
+R1 = [
+    expect("before", r"P=(?P<p>\d+); before R: /proc/P exists=(?P<exists>True|False); "
+                     r"processes holding P as pid/pgid/sid: (?P<holders>.*)", p="int", holders="literal"),
+    *OBSERVER,
+    expect("leftover", r"leftover G=(?P<g>\d+) after run\(\): (?P<state>.*)", g="int", state="literal"),
+    expect("entered", r"cleanup-entered: (?P<rec>.*)", rec="literal"),
+    # h1.py prints a run of identical signal records once, with their number: "signal (x2): ..." stands for two
+    expect("signals", r"signal \(x(?P<n>[1-9]\d*)\): (?P<rec>.*)", "*", n="int", rec="json"),
+    expect("pid", r"command pid P \(keeper's proc\.pid\): (?P<p>\d+)", p="int"),
+    CONTAINED,
+]
+R3 = [
+    expect("before", r"P=(?P<p>\d+); before R: /proc/P exists=(?P<exists>True|False); holders of P: (?P<holders>.*)",
+           p="int", holders="literal"),
+    *OBSERVER,
+    expect("records", r"(?P<tag>event|signal): (?P<rec>.*)", "+", rec="json"),
+    CONTAINED,
+]
+R13 = [  # h6_e2e.sh
+    expect("ns", r"ns pid of this sh: (?P<sh>\d+); /proc/self -> (?P<self>\d+)"),
+    expect("rc", r"watchdog rc=(?P<rc>\d+)", rc="int"),
+    expect("stderr", r"stderr: (?P<err>.*)"),
+    expect("heartbeat", r"heartbeat after the watchdog returned: (?P<hb>.*)", hb="literal"),
+    expect("starts", r"starts: (?P<starts>.*)", starts="literal"),
+    expect("count", r"keeper nonzero signals: (?P<n>\d+)", n="int"),
+    expect("signals", r"   (?P<rec>.*)", "*", rec="json"),  # print('  ', record): every line here is a record
+    CONTAINED,
+]
 
 
-def one_line(text, pattern):
-    """The single line that matches `pattern` (a regex anchored to a whole line): none, or two, is an error."""
-    found = re.findall(pattern, text, re.M)
-    need(len(found) == 1, f"expected one line matching {pattern!r}, found {len(found)}")
-    return found[0]
+def record(text, grammar=ONE_RECORD):
+    """The probe's one result record: the log must be exactly that line (and the containment line)."""
+    return read_log(text, grammar)["record"][0]["rec"]
 
 
-def observer(text, reused):
+def is_int(x):
+    return type(x) is int  # a bool is an int in Python: true would pass as signal 1 (GPT's seventh review)
+
+
+def observer(log, reused):
     """The skill's observer R: where it was placed, that its check passed, and what reached it. Returns (P, R)."""
-    p = int(one_line(text, r"^P=(\d+); before R: "))
-    r, is_p = one_line(text, r"^observer R pid=(\d+); R is P: (True|False)$")
-    one_line(text, r"^observer check: marker seen and taken off, nothing else pending$")
-    pending, status = one_line(text, r"^observer R after run\(\): pending=(.*); wait status=(.*)$")
-    need((is_p == "True") is reused and (int(r) == p) is reused, f"R={r}, P={p}, R is P: {is_p}")
+    p = log["before"][0]["p"]
+    o, after = log["observer"][0], log["after"][0]
+    need((o["is_p"] == "True") is reused and (o["r"] == p) is reused, f"R={o['r']}, P={p}, R is P: {o['is_p']}")
+    got = (after["pending"], after["status"])
     if reused:  # R took the reaped command's id, and the cleanup killed it
-        need((pending, status) == ("killed", "-9"), f"R after the run: pending={pending}, status={status}")
+        need(got == ("killed", "-9"), f"R after the run: pending={got[0]}, status={got[1]}")
     else:
-        need((pending, status) == ("[]", "None"), f"R after the run: pending={pending}, status={status}")
-    return p, int(r)
+        need(got == ("[]", "None"), f"R after the run: pending={got[0]}, status={got[1]}")
+    return p, o["r"]
 
 
 def ff_r1(text, reused):
-    p, r = observer(text, reused)
-    need(int(one_line(text, r"^command pid P \(keeper's proc\.pid\): (\d+)$")) == p, "P differs between lines")
-    group = [s for s in json_lines(text, "signal (x1): ") if s.get("mechanism") == "killpg" and s.get("target") == p]
+    log = read_log(text, R1)
+    p, r = observer(log, reused)
+    need(log["pid"][0]["p"] == p, "P differs between lines")
+    group = [s["rec"] for s in log["signals"] for _ in range(s["n"])
+             if s["rec"].get("mechanism") == "killpg" and s["rec"].get("target") == p]
+    sigs = [s.get("signal") for s in group]
+    need(all(is_int(x) for x in sigs), f"killpg signals to {p}: {sigs}")
     if reused:  # SIGTERM and then SIGKILL went to P's group id, and R, alone in it, received them
-        need([s["signal"] for s in group] == [15, 9], f"killpg signals to {p}, in order: {[s['signal'] for s in group]}")
-        need(all(s["outcome"] == "sent" and [m[0] for m in s["group_members"]] == [r] for s in group),
+        need(sigs == [15, 9], f"killpg signals to {p}, in order: {sigs}")
+        need(all(s.get("outcome") == "sent" and [m[0] for m in s["group_members"]] == [r] for s in group),
              f"killpg not sent to R's group alone: {group}")
     else:
-        need(group and all(s["outcome"] == "ProcessLookupError" and not s["group_members"] for s in group),
+        # ff1ebfa's _terminate_posix sends SIGTERM to the group, and SIGKILL only if the group is still alive after
+        # the grace period. In the control the group is already empty, so its one signal is SIGTERM, which finds no
+        # process (the historical log); a SIGKILL as well would mean the group was seen alive (GPT's eighth review)
+        need(sigs == [15], f"control: killpg signals to {p}, in order: {sigs}")
+        need(all(s.get("outcome") == "ProcessLookupError" and s.get("group_members") == [] for s in group),
              f"control: {group}")
 
 
 def ff_r3(text, reused):
-    p, r = observer(text, reused)
-    calls = [s for s in json_lines(text, "signal: ")
-             if s.get("mechanism") == "killpg" and any("_keeper_cleanup" in c for c in s.get("caller", []))]
-    need(len(calls) == 1 and calls[0]["target"] == p, f"expected one killpg of {p} from _keeper_cleanup, got {calls}")
+    log = read_log(text, R3)
+    p, r = observer(log, reused)
+    calls = [x["rec"] for x in log["records"] if x["tag"] == "signal" and x["rec"].get("mechanism") == "killpg"
+             and any("_keeper_cleanup" in c for c in (x["rec"].get("caller") or []))]
+    need(len(calls) == 1 and calls[0].get("target") == p, f"expected one killpg of {p} from _keeper_cleanup, got {calls}")
     s = calls[0]
-    if reused:  # the supervisor's SIGKILL to the id reached R, alone in that group
-        need(s["signal"] == 9 and s["outcome"] == "sent" and [m[0] for m in s["group_members"]] == [r],
+    # the supervisor's SIGKILL to the id, in the reuse and in the control alike (GPT's eighth review)
+    need(is_int(s.get("signal")) and s["signal"] == 9, f"the supervisor's killpg of {p} is not SIGKILL: {s}")
+    if reused:  # it reached R, alone in that group
+        need(s.get("outcome") == "sent" and [m[0] for m in s["group_members"]] == [r],
              f"the supervisor's killpg did not reach R's group: {s}")
     else:
-        need(s["outcome"] == "ProcessLookupError" and not s["group_members"], f"control: {s}")
+        need(s.get("outcome") == "ProcessLookupError" and s.get("group_members") == [], f"control: {s}")
 
 
 def d3(text, reused):
-    r = result(text, "RESULT ")
+    r = record(text, D3)
     need(r["reused"] is reused, f"reused is {r['reused']}")
     if reused:
         need(r["observer_got"] == "killed", f"observer_got {r['observer_got']!r}")
@@ -148,7 +219,7 @@ def d3(text, reused):
 
 
 def da_r4(text, reused):
-    r = result(text)
+    r = record(text)
     setup = r["setup"]
     need(setup["reused"] is reused, f"setup {setup}")
     need((setup["observer_pid"] == setup["command_pid"]) is reused, f"setup {setup}")
@@ -164,7 +235,7 @@ def da_r4(text, reused):
 
 
 def da_r2(text, reused):
-    r = result(text)
+    r = record(text)
     if reused:
         hits = [x for x in r["same_tick_reuses"]
                 if x["reused"] and x["orig_start"] == x["repl_start"] and x["signal_process_returned"]
@@ -177,25 +248,23 @@ def da_r2(text, reused):
 
 
 def dc_r12(text, reused):
-    r = result(text)
+    r = record(text)
     need(r["replacement"]["reused"] is reused, f"replacement {r['replacement']}")
     need(r["replacement_status"] == ("ended -9" if reused else "running"), f"status {r['replacement_status']!r}")
 
 
 def dc_r13(text, foreign):
-    one_line(text, r"^watchdog rc=(\d+)$")
-    err = one_line(text, r"^stderr: (.*)$")
-    advancing = strict_literal(one_line(text, r"^heartbeat after the watchdog returned: (\{.*\})$"))["advancing"]
-    signals = int(one_line(text, r"^keeper nonzero signals: (\d+)$"))
-    # the keeper's signal records (indented JSON lines) must be exactly that many, each a nonzero signal: a record more
-    # or less contradicts the count (GPT's sixth review)
-    records = [line.strip() for line in text.splitlines() if line.startswith(" ") and line.strip().startswith("{")]
-    try:
-        sigs = [strict_json(r)["sig"] for r in records]
-    except (KeyError, TypeError):
-        raise Bad(f"a signal record has no signal: {records}")
-    # type(s) is int: a bool is an int in Python, and true would pass as a nonzero signal (GPT's seventh review)
-    need(len(sigs) == signals and all(type(s) is int and s != 0 for s in sigs),
+    log = read_log(text, R13)
+    err = log["stderr"][0]["err"]
+    hb = log["heartbeat"][0]["hb"]
+    need(isinstance(hb, dict) and "advancing" in hb, f"heartbeat {hb!r}")
+    advancing = hb["advancing"]
+    signals = log["count"][0]["n"]
+    # every line after the count is a signal record (read_log); there must be as many as the count says, up to the
+    # eight the probe prints, each a nonzero signal number: a record more or less contradicts the count (GPT's sixth
+    # and eighth reviews)
+    sigs = [x["rec"].get("sig") for x in log["signals"]]
+    need(len(sigs) == min(signals, 8) and all(is_int(s) and s != 0 for s in sigs),
          f"{len(sigs)} signal record(s) {sigs} for 'keeper nonzero signals: {signals}'")
     failed, verified = "cleanup FAILED" in err, "cleanup verified" in err
     if foreign:  # the keeper signalled nothing, the cleanup failed, and the command tree ran on
@@ -207,7 +276,7 @@ def dc_r13(text, foreign):
 
 
 def f3_r9(text, refused):
-    r = result(text)
+    r = record(text)
     kk = r["kill_keeper_group"]
     need(len(kk) == 1, f"kill_keeper_group {kk}")
     need(kk[0]["outcome"] == ("denied" if refused else "pidfd-group"), f"outcome {kk[0]['outcome']!r}")
@@ -223,14 +292,14 @@ R9_REASON = re.compile(r"the keeper ended while the command ran; SIGKILL was sen
 
 
 def r16(text, refused):
-    r = result(text)
+    r = record(text)
     need(r["outcome"] == ("unavailable" if refused else "sent"), f"outcome {r['outcome']!r}")
     need(r["command_alive_after"] is refused, f"command_alive_after {r['command_alive_after']}")
 
 
 def r16_real(text, refused):
     r16(text, refused)
-    r = result(text)
+    r = record(text)
     need(r["uid"] == (65534 if refused else 0), f"uid {r['uid']}")
 
 
@@ -248,10 +317,28 @@ CHECKS = {
 }
 assert set(CHECKS) == set(EXPECTED_RC)
 
+RUN_LINE = re.compile(r"=== (?P<name>\S+) rc=(?P<rc>0|[1-9]\d*)")
+DONE_LINE = re.compile(r"=== rerun done \d\d:\d\d:\d\d")
+
 
 def summary(path):
-    """The exit code of each run, with exactly the expected twenty names, each once."""
-    rows = re.findall(r"^=== (\S+) rc=(\d+)$", open(path).read(), re.M)
+    """The exit code of each run: exactly the expected twenty names, each once, then the line that ends the rerun.
+    Every line that starts with "===" (spaces before it aside) must be one of those two, whole: a malformed one, such
+    as a second entry for a run with a broken exit code, is an error, not skipped (GPT's eighth review). The lines
+    between them are each log's last lines, for a reader; compare.py reads the logs themselves."""
+    rows, done = [], 0
+    for line in open(path).read().split("\n"):
+        if not line.lstrip().startswith("==="):
+            continue
+        need(done == 0, f"{path}: a line after the rerun's end: {line[:200]!r}")
+        m = RUN_LINE.fullmatch(line)
+        if m:
+            rows.append((m["name"], int(m["rc"])))
+        elif DONE_LINE.fullmatch(line):
+            done += 1
+        else:
+            raise Bad(f"{path}: a malformed summary line: {line[:200]!r}")
+    need(done == 1, f"{path}: no line ends the rerun ('=== rerun done HH:MM:SS')")
     names = [n for n, _ in rows]
     dup = sorted({n for n in names if names.count(n) > 1})
     if dup:
@@ -259,7 +346,7 @@ def summary(path):
     missing, extra = sorted(set(EXPECTED_RC) - set(names)), sorted(set(names) - set(EXPECTED_RC))
     if missing or extra:
         raise Bad(f"{path}: missing runs {missing}, unexpected runs {extra}")
-    return {n: int(rc) for n, rc in rows}
+    return dict(rows)
 
 
 def check_rerun(summary_path):
@@ -275,15 +362,15 @@ def check_rerun(summary_path):
             need(texts[name].strip(), "the log is empty")
             need(codes[name] == expected, f"rc={codes[name]}, expected {expected}")
             CHECKS[name](texts[name])
-        except (OSError, Bad, KeyError, TypeError, ValueError, SyntaxError) as e:
+        except (OSError, Bad, KeyError, TypeError, ValueError, AttributeError, IndexError) as e:
             why = f"{type(e).__name__}: {e}"
         ok = ok and why is None
         lines.append(f"{'ok' if why is None else 'FAILED':6} {name:18} rc={codes[name]}" + (f"  {why}" if why else ""))
     try:  # the score's reason: the text is the same whether the keeper's group signal was refused or sent
-        a, b = (result(texts[n])["error"] for n in ("3f-R9F10-eperm", "3f-R9F10-control"))
+        a, b = (record(texts[n])["error"] for n in ("3f-R9F10-eperm", "3f-R9F10-control"))
         need(a == b, f"the two reasons differ:\n  refused: {a}\n  sent:    {b}")
         lines.append("ok     3f-R9F10 pair      the reason is identical whether the signal was refused or sent")
-    except (KeyError, Bad, ValueError) as e:
+    except (KeyError, Bad, TypeError, ValueError, AttributeError, IndexError) as e:
         ok = False
         lines.append(f"FAILED 3f-R9F10 pair      {type(e).__name__}: {e}")
     return lines, ok

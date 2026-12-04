@@ -1,8 +1,8 @@
 #!/bin/bash -p
-# check-tooling.sh HOLDSHORT_CLONE SCRATCH [--self-test=replace | --self-test=newline]
+# check-tooling.sh HOLDSHORT_CLONE SCRATCH [--self-test=replace | --self-test=newline | --self-test=fixture]
 #
 # The negative checks of rerun-anywhere.sh, tree-check.sh, extract-tree.py and compare.py (GPT's reviews of PR #3,
-# rounds 2 to 5). SCRATCH must not exist; its parent must. Each line says what was checked and PASS or FAIL. Every
+# rounds 2 to 8). SCRATCH must not exist; its parent must. Each line says what was checked and PASS or FAIL. Every
 # check counts in "checks failed", and the exit code is 0 only if all pass.
 #
 # SCRATCH/outside is a sentinel directory holding one file, "sentinel", whose bytes are "keep\n". Every hostile
@@ -16,9 +16,12 @@
 # test, inline. Its own git commands also read no system or global configuration (GITC below). The caller's clone is
 # only ever read by rerun-anywhere.sh (the subject) and by one fetch of the seven commits into a new bare repository
 # here (src.git), from which the reference trees, the controls and the hostile test clones are made: nothing here runs
-# a git archive, or any command that applies attributes or filters, in the caller's clone (GPT's sixth review). A failed
-# fixture step counts as a failure (must), and each mutation of the evidence first shows that its unaltered copy passes. No real probe runs: every rerun-anywhere.sh call here has a stub `timeout` first on PATH
-# (rerun-anywhere.sh starts every probe through `timeout`), which records the launch in a canary file and runs nothing.
+# a git archive, or any command that applies attributes or filters, in the caller's clone (GPT's sixth review); the
+# clone's own uploadpack.packObjectsHook does not run in that fetch (checked below; GPT's eighth review). A failed
+# fixture step, a failed write included, counts as a failure (must, put, write_from), and each mutation of the evidence
+# first shows that its unaltered copy passes. No real probe runs: every rerun-anywhere.sh call here has a stub `timeout`
+# first on PATH (rerun-anywhere.sh starts every probe through `timeout`), which records the launch in a canary file and
+# runs nothing.
 only_env() { local v; for v in $(compgen -e); do case $v in PATH | PWD | OLDPWD | SHLVL | _) ;; *) return 1 ;; esac; done; }
 only_env || exec env -i PATH="$PATH" /bin/bash -p -- "$0" "$@"
 set -uo pipefail
@@ -54,6 +57,9 @@ must() { "$@" && return 0; echo "FAIL  setup: $*"; fails=$((fails + 1)); setup_o
 put() { # put FILE TEXT: write TEXT (printf %b) to FILE; a failure, the redirection's included, counts as a fixture failure
   printf '%b' "$2" > "$1" && return 0; echo "FAIL  setup: cannot write $1"; fails=$((fails + 1)); setup_ok=0; return 1
 }
+write_from() { # write_from FILE: write standard input (a here-document) to FILE, counted as put counts a failure
+  cat > "$1" && return 0; echo "FAIL  setup: cannot write $1"; fails=$((fails + 1)); setup_ok=0; return 1
+}
 only_entry() { local e=("$1"/*); [ "${#e[@]}" -eq 1 ] && [ "${e[0]}" = "$1/$2" ]; }  # DIR holds exactly NAME
 same_text() { [ -f "$1" ] && [ ! -L "$1" ] && printf '%s\n' "$2" | cmp -s - "$1"; }  # FILE's bytes are TEXT\n
 must mkdir -- "$S/outside" && put "$S/outside/sentinel" 'keep\n'
@@ -77,7 +83,7 @@ GITNR=(env -i PATH="$PATH" HOME=/nonexistent LC_ALL=C GIT_CONFIG_NOSYSTEM=1 GIT_
 check "the harness runs with only PATH (and bash's PWD, OLDPWD, SHLVL) in its environment" only_env
 # the stub: static code (a quoted heredoc, no path written into it); it finds its canary beside its own directory
 must mkdir -- "$S/stub"
-cat > "$S/stub/timeout" << 'EOF'
+write_from "$S/stub/timeout" << 'EOF'
 #!/bin/sh
 # a stand-in for timeout(1): records its arguments in ../canary, beside its own directory, and runs nothing
 d=$(cd -P -- "$(dirname -- "$0")/.." && pwd -P) || exit 97
@@ -103,8 +109,12 @@ EOF
   printf '%s\n' "$3" > "$1/$2.word" && chmod +x -- "$1/$2" && [ -s "$1/$2" ] && [ -s "$1/$2.word" ]  # all made, or a failure
 }
 # the controlled source: a new bare repository with only the seven commits, fetched by full id (depth 1) from the clone
-must "${GITNR[@]}" init -q --bare -- "$S/src.git" &&
-  must "${GITNR[@]}" -C "$S/src.git" fetch -q --depth=1 --no-tags -- "$CLONE" "${HEADS[@]}"
+fetch_heads() { # fetch_heads BARE SOURCE: a new bare repository BARE holding the seven commits, fetched from SOURCE
+  must "${GITNR[@]}" init -q --bare -- "$1" &&
+    must "${GITNR[@]}" -C "$1" fetch -q --depth=1 --no-tags -- "$2" "${HEADS[@]}"
+}
+has_heads() { local h; for h in "${HEADS[@]}"; do "${GITNR[@]}" -C "$1" cat-file -e "$h^{commit}" || return 1; done; }
+fetch_heads "$S/src.git" "$CLONE"
 for h in "${HEADS[@]}"; do  # a ref per head, so that a clone of src.git is not empty and holds the seven commits
   must "${GITNR[@]}" -C "$S/src.git" update-ref "refs/heads/h-${h:0:7}" "$h"
 done
@@ -208,7 +218,9 @@ heads_ok() {
 check "tree-check: the seven heads hold regular files only" heads_ok
 
 # 3. setup failures stop the script before any launch
-[ "$SELFTEST" = --self-test=fixture ] && : > "$S/fakegit"  # the self-test: mkdir -p of this path now fails
+# the self-test: a file where the fake git's folder is made, so its mkdir -p fails; written by put, so that a failure to
+# make the file counts too, and shows in the output as a failed write, not as the fake's failure (GPT's eighth review)
+if [ "$SELFTEST" = --self-test=fixture ]; then put "$S/fakegit" ''; fi
 must fake "$S/fakegit" git --batch
 rc=$(PATH="$S/fakegit:$PATH" run batchfails "$CLONE" "$S/root6")
 check "reading the objects fails (git cat-file --batch): exit 2, no launch" and_outside test "$rc" = 2 -a ! -e "$S/canary"
@@ -276,6 +288,24 @@ PATH="$S/stub:$PATH" "$HERE/rerun-anywhere.sh" "$S/hclone" "$S/root11" > "$S/hos
 check "a full setup from that clone (its smudge command writing into the sentinel directory): exit 0, it is unchanged" \
   and_outside test "$rc" = 0
 check "  ... each head's files, bytes and exec bits, are the reference's (no attribute and no replacement applied)" same_trees "$S/root11"
+# the harness's own fetch from the caller's clone (fetch_heads) from a clone whose configuration sets
+# uploadpack.packObjectsHook, a command upload-pack would run in place of pack-objects: here one that writes a marker,
+# then runs pack-objects. git honours it only from protected configuration (system, global, command line), never from
+# the repository's own; first shown to run when a global configuration sets it (GPT's eighth review)
+hook_cmd() { printf "sh -c ': > \"\$0\"; exec \"\$@\"' %q" "$1"; }  # hook_cmd MARKER
+must "${GITC[@]}" config -f "$S/ctl/hook.gitconfig" uploadpack.packObjectsHook "$(hook_cmd "$S/ctl/hook-ran")" &&
+  must "${GITNR[@]}" init -q --bare -- "$S/ctl/hookfetch.git" &&
+  must env -i PATH="$PATH" HOME=/nonexistent LC_ALL=C GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$S/ctl/hook.gitconfig" \
+    git -c protocol.allow=never -c protocol.file.allow=always -C "$S/ctl/hookfetch.git" fetch -q --depth=1 --no-tags -- \
+    "$S/src.git" "${HEADS[@]}"
+check "control: a global configuration's uploadpack.packObjectsHook runs on such a fetch (the marker written, the seven commits fetched)" \
+  test -e "$S/ctl/hook-ran" -a -n "$(has_heads "$S/ctl/hookfetch.git" && echo y)"
+must "${GITC[@]}" clone -q --shared --no-checkout -- "$S/src.git" "$S/hookclone" &&
+  must "${GITC[@]}" -C "$S/hookclone" config uploadpack.packObjectsHook "$(hook_cmd "$S/outside/hook-ran")"
+fetch_heads "$S/hookfetch.git" "$S/hookclone"
+check "the harness's fetch from a clone whose own configuration sets uploadpack.packObjectsHook (writing into the sentinel directory): the hook does not run, it is unchanged" \
+  outside_ok
+check "  ... and the seven commits were fetched" has_heads "$S/hookfetch.git"
 
 # 5. compare.py rejects incomplete or contradicting evidence (copies of the historical rerun, altered)
 cmp_rc() { python3 -I "$HERE/compare.py" "$HERE/summary.txt" "$1" > "$S/cmp.out" 2>&1; echo $?; }
@@ -304,10 +334,11 @@ must unaltered_ok && put "$S/c/summary.txt" ""
 check "an empty summary: rejected" test "$(cmp_rc "$S/c/summary.txt")" = 1
 must unaltered_ok && must bash -c 'grep -v "^=== 01-R16-realctl " "$0" > "$1"' "$HERE/summary.txt" "$S/c/summary.txt"
 check "a summary missing one run: rejected" test "$(cmp_rc "$S/c/summary.txt")" = 1
-must unaltered_ok && must bash -c 'grep "^=== ff-R1-reuse " "$0" >> "$1"' "$HERE/summary.txt" "$S/c/summary.txt"
-check "a run listed twice: rejected" test "$(cmp_rc "$S/c/summary.txt")" = 1
-must unaltered_ok && must bash -c 'echo "=== zz-extra rc=0" >> "$0"' "$S/c/summary.txt"
-check "an unexpected run: rejected" test "$(cmp_rc "$S/c/summary.txt")" = 1
+mut "a run listed twice" summary.txt 't.replace("=== rerun done", "=== ff-R1-reuse rc=1\n=== rerun done")'
+mut "an unexpected run" summary.txt 't.replace("=== rerun done", "=== zz-extra rc=0\n=== rerun done")'
+mut "a summary without the line that ends the rerun" summary.txt '"\n".join(l for l in t.split("\n") if not l.startswith("=== rerun done"))'
+mut "a run line after the line that ends the rerun" summary.txt 't + "=== zz-late rc=0\n"'
+mut "a run line with no space after ===" summary.txt 't.replace("=== ff-R1-reuse rc=1\n", "=== ff-R1-reuse rc=1\n===ff-R1-reuse rc=1\n")'
 must unaltered_ok && must rm -- "$S/c/ff-R1-control.log"
 check "a missing log of an exit-code probe: rejected" test "$(cmp_rc "$S/c/summary.txt")" = 1
 mut "an exit code that differs (da-R4)" summary.txt 't.replace("=== da-R4-reuse rc=1", "=== da-R4-reuse rc=0")'
@@ -385,6 +416,51 @@ mut "R13 control: a signal record whose signal is true (a bool, not a signal num
 mut "R1: a signal record that does not parse (not skipped)" ff-R1-reuse.log 't + "signal (x1): {\"role\": \"keeper\", \"mechanism\": \"killpg\"\n"'
 mut "R1: a signal record that names a key twice" ff-R1-reuse.log 't.replace("signal (x1): {\"role\": \"keeper\"", "signal (x1): {\"role\": \"keeper\", \"role\": \"x\"", 1)'
 mut "R3: a signal record that names a key twice" ff-R3-reuse.log 't.replace("signal: {\"role\": ", "signal: {\"role\": \"x\", \"role\": ", 1)'
+
+# round 8 (GPT's eighth review): a record is found by its place in the log, so one that is not JSON at all (no brace)
+# is an error too, before or after the genuine record; and so is a malformed summary entry beside a genuine one
+insert_line() { # insert_line WHERE PREFIX NEW FILE: NEW as a line before the first line of FILE that starts with PREFIX,
+  # or after the last one
+  python3 -I - "$4" "$1" "$2" "$3" << 'EOF'
+import sys
+p, where, prefix, new = sys.argv[1:]
+L = open(p).read().split("\n")
+k = [i for i, line in enumerate(L) if line.startswith(prefix)]
+assert k, f"no line starts with {prefix!r}"
+L.insert(k[0] if where == "before" else k[-1] + 1, new)
+open(p, "w").write("\n".join(L))
+EOF
+}
+for f in 01-R16-control 01-R16-eperm 01-R16-real 01-R16-realctl 3f-R9F10-control 3f-R9F10-eperm d3-R5R7-control \
+         d3-R5R7-reuse da-R2-control da-R2-reuse da-R4-control da-R4-reuse dc-R12-control dc-R12-reuse dc-R13-control; do
+  case $f in d3-*) at="RESULT {" new="RESULT this is not JSON" ;; dc-R13-*) at="   {" new="   this is not JSON" ;;
+             *) at="{" new="this is not JSON" ;; esac
+  for where in before after; do
+    mutf "$f: a record that is not JSON (no brace) $where the genuine one" "$f.log" insert_line "$where" "$at" "$new"
+  done
+done
+for where in before after; do
+  mutf "R1: a signal record that is not JSON, $where the genuine ones" ff-R1-reuse.log insert_line "$where" "signal (x1): " "signal (x1): this is not JSON"
+  mutf "R3: a signal record that is not JSON, $where the genuine ones" ff-R3-reuse.log insert_line "$where" "signal: " "signal: this is not JSON"
+  mutf "R3: an event record that is not JSON, $where the genuine ones" ff-R3-reuse.log insert_line "$where" "event: " "event: this is not JSON"
+  mutf "summary: a malformed entry for a run (rc=0x), $where its genuine one" summary.txt insert_line "$where" "=== ff-R1-reuse rc=" "=== ff-R1-reuse rc=0x"
+done
+mutf "R1: a second Result line, not JSON" ff-R1-reuse.log insert_line after "Result: " "Result: this is not JSON"
+mutf "R13 foreign: a signal record that is not JSON, where the count says none" dc-R13-foreign.log insert_line after "keeper nonzero signals: " "   this is not JSON"
+mutf "R4: a line no probe prints" da-R4-reuse.log insert_line after "{" "note: a line no probe prints"
+mut "R4: the containment wrapper found processes left" da-R4-reuse.log 't.replace("CONTAINMENT: empty, removed", "CONTAINMENT: NOT EMPTY /sys/fs/cgroup/rr-da-R4-reuse")'
+mut "R12: the log cut short (no final newline)" dc-R12-reuse.log 't[:-1]'
+# R1's and R3's controls: the signals the reuse case sends, as the code sends them where nothing is left. ff1ebfa's
+# _terminate_posix sends SIGKILL to the group only if it is still alive after SIGTERM's grace period, so R1's control
+# holds one SIGTERM and no SIGKILL; R3's supervisor sends SIGKILL in both
+KPG='\"mechanism\": \"killpg\", \"target\": 6, \"signal\": '
+mut "R1 control: its killpg to P is SIGKILL, not SIGTERM" ff-R1-control.log "t.replace(\"${KPG}15\", \"${KPG}9\")"
+mut "R1 control: a SIGKILL to P's group after the SIGTERM, both finding no process" ff-R1-control.log "\"\\n\".join(sum(([l, l.replace(\"${KPG}15\", \"${KPG}9\")] if \"${KPG}15\" in l else [l] for l in t.split(\"\\n\")), []))"
+mut "R1 control: the SIGTERM to P's group recorded twice (x2)" ff-R1-control.log 't.replace("signal (x1): {\"role\": \"keeper\", \"mechanism\": \"killpg\"", "signal (x2): {\"role\": \"keeper\", \"mechanism\": \"killpg\"", 1)'
+mut "R1: the SIGTERM to the reused group recorded twice (x2)" ff-R1-reuse.log 't.replace("signal (x1): {\"role\": \"keeper\", \"mechanism\": \"killpg\"", "signal (x2): {\"role\": \"keeper\", \"mechanism\": \"killpg\"", 1)'
+mut "R3 control: the supervisor's killpg of P is SIGTERM, not SIGKILL" ff-R3-control.log "t.replace(\"${KPG}9\", \"${KPG}15\")"
+# a dict key named twice as a dict compares keys (1 and True), which repr() would tell apart
+mut "R13 control: the heartbeat names one key as 1 and as True" dc-R13-control.log 't.replace("{\x27before\x27", "{1: 0, True: 1, \x27before\x27", 1)'
 
 check "the outside sentinel is unchanged at the end" outside_ok
 echo "checks failed: $fails"
