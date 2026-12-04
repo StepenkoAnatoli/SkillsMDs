@@ -13,7 +13,11 @@
 #
 # Like rerun-anywhere.sh, this starts under bash -p and executes itself again with only PATH, so the harness's own
 # commands (git, python3, ...) run with an emptied environment; hostile settings are given only to the commands under
-# test, inline. No real probe runs: every rerun-anywhere.sh call here has a stub `timeout` first on PATH
+# test, inline. Its own git commands also read no system or global configuration (GITC below). The caller's clone is
+# only ever read by rerun-anywhere.sh (the subject) and by one fetch of the seven commits into a new bare repository
+# here (src.git), from which the reference trees, the controls and the hostile test clones are made: nothing here runs
+# a git archive, or any command that applies attributes or filters, in the caller's clone (GPT's sixth review). A failed
+# fixture step counts as a failure (must), and each mutation of the evidence first shows that its unaltered copy passes. No real probe runs: every rerun-anywhere.sh call here has a stub `timeout` first on PATH
 # (rerun-anywhere.sh starts every probe through `timeout`), which records the launch in a canary file and runs nothing.
 only_env() { local v; for v in $(compgen -e); do case $v in PATH | PWD | OLDPWD | SHLVL | _) ;; *) return 1 ;; esac; done; }
 only_env || exec env -i PATH="$PATH" /bin/bash -p -- "$0" "$@"
@@ -53,6 +57,13 @@ HEADS=(ff1ebfa633e90b195689501fbe9a55f1345b09b0 d301f9dadfdd6bd717bbc712788f89a4
        da8ec9510b69e45372660ee991f600fcbc59762c dc4eeeb70e64797d16b974a3676714d9fdb8657d
        767abc6c1e8d5d379ef7680125ea449100b3df8b 01384ebbf1ed6713e6abde7903e22b6142fc399a
        3f2101dd66f9f1d1c28bc50c4d4ac9e7457e83ae)
+# the harness's git: no system or global configuration, no transport but a local path; GITNR also reads no
+# replacement refs (for the fetch from the caller's clone and the reference)
+GITC=(env -i PATH="$PATH" HOME=/nonexistent LC_ALL=C GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+      git -c protocol.allow=never -c protocol.file.allow=always -c user.name=t -c user.email=t@t)
+GITNR=(env -i PATH="$PATH" HOME=/nonexistent LC_ALL=C GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+       GIT_NO_REPLACE_OBJECTS=1 git --no-replace-objects -c protocol.allow=never -c protocol.file.allow=always)
+must() { "$@" && return 0; echo "FAIL  setup: $*"; fails=$((fails + 1)); return 1; }  # a fixture step that must work
 check "the harness runs with only PATH (and bash's PWD, OLDPWD, SHLVL) in its environment" only_env
 # the stub: static code (a quoted heredoc, no path written into it); it finds its canary beside its own directory
 mkdir -- "$S/stub"
@@ -81,9 +92,19 @@ PATH=$(printf '%s\n' "$PATH" | tr ':' '\n' | grep -vxF -- "$d" | paste -sd: -) e
 EOF
   printf '%s\n' "$3" > "$1/$2.word" && chmod +x "$1/$2"
 }
-# the reference: each head from a plain git archive of the clone, to compare extractions with (ADR-0006 aside)
-mkdir -- "$S/ref"
-for h in "${HEADS[@]}"; do mkdir -- "$S/ref/${h:0:7}" && git -C "$CLONE" archive "$h" | tar -x -C "$S/ref/${h:0:7}"; done
+# the controlled source: a new bare repository with only the seven commits, fetched by full id (depth 1) from the clone
+must "${GITNR[@]}" init -q --bare -- "$S/src.git" &&
+  must "${GITNR[@]}" -C "$S/src.git" fetch -q --depth=1 --no-tags -- "$CLONE" "${HEADS[@]}"
+for h in "${HEADS[@]}"; do  # a ref per head, so that a clone of src.git is not empty and holds the seven commits
+  must "${GITNR[@]}" -C "$S/src.git" update-ref "refs/heads/h-${h:0:7}" "$h"
+done
+# the reference: each head from a git archive of src.git (no attributes but the tree's own, no filter, no replacement),
+# untarred; an implementation independent of extract-tree.py, to compare its extractions with (ADR-0006 aside)
+must mkdir -- "$S/ref"
+for h in "${HEADS[@]}"; do
+  must mkdir -- "$S/ref/${h:0:7}" && must "${GITNR[@]}" -C "$S/src.git" archive -o "$S/ref/${h:0:7}.tar" "$h" &&
+    must tar -x -f "$S/ref/${h:0:7}.tar" -C "$S/ref/${h:0:7}" && rm -f -- "$S/ref/${h:0:7}.tar"
+done
 same_trees() { # same_TREES ROOT: each head under ROOT holds the reference's files, bytes and exec bits, ADR-0006 aside
   local h s
   for h in "${HEADS[@]}"; do
@@ -152,15 +173,16 @@ mkdir -- "$S/notgit"
 rc=$(run notgit "$S/notgit" "$S/root4")
 check "a clone that is not a git repository: exit 2, NEW_ROOT not created, no launch" \
   and_outside test "$rc" = 2 -a ! -e "$S/root4" -a ! -e "$S/canary"
-git init -q -- "$S/emptygit"
+must "${GITC[@]}" init -q -- "$S/emptygit"
 rc=$(run nocommits "$S/emptygit" "$S/root5")
 check "a clone without the seven heads: exit 2, NEW_ROOT not created (checked first), no launch" \
   and_outside test "$rc" = 2 -a ! -e "$S/root5" -a ! -e "$S/canary"
 
 # 2. a tree with anything but regular files is refused before anything is written
-git init -q -- "$S/symrepo" && ( cd -- "$S/symrepo" && mkdir docs && echo x > docs/a && git add docs &&
-  git -c user.name=t -c user.email=t@t commit -qm plain && ln -s -- "$S/outside" adr && git add adr &&
-  git -c user.name=t -c user.email=t@t commit -qm link )
+must "${GITC[@]}" init -q -- "$S/symrepo" && must mkdir -- "$S/symrepo/docs" && must cp -- /dev/null "$S/symrepo/docs/a" &&
+  must "${GITC[@]}" -C "$S/symrepo" add docs && must "${GITC[@]}" -C "$S/symrepo" commit -qm plain &&
+  must ln -s -- "$S/outside" "$S/symrepo/adr" && must "${GITC[@]}" -C "$S/symrepo" add adr &&
+  must "${GITC[@]}" -C "$S/symrepo" commit -qm link
 "$HERE/tree-check.sh" "$S/symrepo" HEAD~1 > /dev/null 2>&1; rc_plain=$?
 "$HERE/tree-check.sh" "$S/symrepo" HEAD > "$S/treecheck.out" 2>&1; rc_link=$?
 check "tree-check: a tree of regular files passes (exit 0)" test "$rc_plain" = 0
@@ -205,7 +227,8 @@ printf ': > %q\n' "$S/ctl/bashenv-ran" > "$S/benv-ctl.sh"
 printf ': > %q\n' "$S/outside/bashenv-ran" > "$S/benv.sh"
 printf -v F_CTL '() { : > %q; }' "$S/ctl/func-ran"
 printf -v F_OUT '() { : > %q; }' "$S/outside/func-ran"
-HOME="$S/hostile-home" GIT_TRACE="$S/ctl/trace.log" git -C "$CLONE" archive -o "$S/ctl/ignored.tar" "${HEADS[0]}"
+env -i PATH="$PATH" HOME="$S/hostile-home" GIT_CONFIG_NOSYSTEM=1 GIT_TRACE="$S/ctl/trace.log" \
+  git -C "$S/src.git" archive -o "$S/ctl/ignored.tar" "${HEADS[0]}"  # src.git: the control never touches the clone
 env BASH_ENV="$S/benv-ctl.sh" bash -c true
 env "BASH_FUNC_mkdir%%=$F_CTL" bash -c 'mkdir "$0"' "$S/ctl/nothing"
 check "control: these act on a bare git and bash (no file archived, a trace written, BASH_ENV read, the function imported)" \
@@ -221,18 +244,20 @@ check "  ... the stub timeout saw all twenty launches" test "$(wc -l < "$S/canar
 check "  ... each head's files, bytes and exec bits, are the reference's" same_trees "$S/root10"
 # a clone whose own settings would change a git archive: attributes (export-ignore, eol, a filter whose smudge command
 # writes a marker), a local attributes file, and a replacement ref; first shown to act on a plain git archive
-hostile_clone() { # hostile_clone DIR MARKER
-  git clone -q --shared --no-checkout -- "$CLONE" "$1" &&
-  printf '*.md export-ignore\n*.py text eol=crlf\n* filter=evil\n' > "$1/.git/info/attributes" &&
-  echo '*.json export-ignore' > "$1/.git/local-attrs" && git -C "$1" config core.attributesFile "$1/.git/local-attrs" &&
-  git -C "$1" config filter.evil.smudge ": > $(printf %q "$2"); cat" && git -C "$1" replace "${HEADS[0]}" "${HEADS[1]}"
+hostile_clone() { # hostile_clone DIR MARKER: a local clone of src.git (a shallow source: its objects are copied)
+  must "${GITC[@]}" clone -q --shared --no-checkout -- "$S/src.git" "$1" &&
+  must printf '*.md export-ignore\n*.py text eol=crlf\n* filter=evil\n' > "$1/.git/info/attributes" &&
+  must "${GITC[@]}" -C "$1" config core.attributesFile "$1/.git/local-attrs" &&
+  echo '*.json export-ignore' > "$1/.git/local-attrs" &&
+  must "${GITC[@]}" -C "$1" config filter.evil.smudge ": > $(printf %q "$2"); cat" &&
+  must "${GITC[@]}" -C "$1" replace "${HEADS[0]}" "${HEADS[1]}"
 }
 hostile_clone "$S/ctl/clone" "$S/ctl/smudge-ran" && hostile_clone "$S/hclone" "$S/outside/smudge-ran"
-git -C "$S/ctl/clone" archive -o "$S/ctl/h.tar" "${HEADS[0]}"
+"${GITC[@]}" -C "$S/ctl/clone" archive -o "$S/ctl/h.tar" "${HEADS[0]}"  # the control: here the settings are meant to act
 check "control: on a plain git archive each acts: info/attributes drops every .md file, the local core.attributesFile every .json file, the smudge command runs, the replacement swaps the tree" \
   test "$(tar -t -f "$S/ctl/h.tar" | grep -c '\.md$')" = 0 -a "$(tar -t -f "$S/ctl/h.tar" | grep -c '\.json$')" = 0 -a \
   "$(find "$S/ref/${HEADS[1]:0:7}" -name '*.json' | wc -l)" -gt 0 -a -e "$S/ctl/smudge-ran" -a \
-  "$(git -C "$S/ctl/clone" rev-parse "${HEADS[0]}^{tree}")" != "$(git -C "$S/ctl/clone" --no-replace-objects rev-parse "${HEADS[0]}^{tree}")"
+  "$("${GITC[@]}" -C "$S/ctl/clone" rev-parse "${HEADS[0]}^{tree}")" != "$("${GITNR[@]}" -C "$S/ctl/clone" rev-parse "${HEADS[0]}^{tree}")"
 rm -f -- "$S/canary"
 PATH="$S/stub:$PATH" "$HERE/rerun-anywhere.sh" "$S/hclone" "$S/root11" > "$S/hostileclone.out" 2>&1; rc=$?
 check "a full setup from that clone (its smudge command writing into the sentinel directory): exit 0, it is unchanged" \
@@ -252,22 +277,25 @@ assert new != t, "the mutation changed nothing"
 open(p, "w").write(new)
 EOF
 }
-mut() { # mut DESCRIPTION FILE PYTHON-EXPRESSION: alter FILE in a fresh copy, then expect a rejection
+unaltered_ok() { # a fresh copy of the evidence, shown to pass before it is altered: a rejection is then the mutation's
+  fresh && [ "$(cmp_rc "$S/c/summary.txt")" = 0 ]
+}
+mut() { # mut DESCRIPTION FILE PYTHON-EXPRESSION: alter FILE in a fresh copy that passes, then expect a rejection
   local what=$1 f=$2 expr=$3
-  fresh
+  if ! unaltered_ok; then check "$what: the unaltered copy is made and passes" false; return; fi
   if alter "$S/c/$f" "$expr"; then check "$what: rejected" test "$(cmp_rc "$S/c/summary.txt")" = 1
   else check "$what: the mutation applies" false; fi
 }
 check "the historical rerun against itself: exit 0" test "$(cmp_rc "$HERE/summary.txt")" = 0
-fresh; : > "$S/c/summary.txt"
+must unaltered_ok && : > "$S/c/summary.txt"
 check "an empty summary: rejected" test "$(cmp_rc "$S/c/summary.txt")" = 1
-fresh; grep -v '^=== 01-R16-realctl ' "$HERE/summary.txt" > "$S/c/summary.txt"
+must unaltered_ok && grep -v '^=== 01-R16-realctl ' "$HERE/summary.txt" > "$S/c/summary.txt"
 check "a summary missing one run: rejected" test "$(cmp_rc "$S/c/summary.txt")" = 1
-fresh; grep '^=== ff-R1-reuse ' "$HERE/summary.txt" >> "$S/c/summary.txt"
+must unaltered_ok && grep '^=== ff-R1-reuse ' "$HERE/summary.txt" >> "$S/c/summary.txt"
 check "a run listed twice: rejected" test "$(cmp_rc "$S/c/summary.txt")" = 1
-fresh; echo "=== zz-extra rc=0" >> "$S/c/summary.txt"
+must unaltered_ok && echo "=== zz-extra rc=0" >> "$S/c/summary.txt"
 check "an unexpected run: rejected" test "$(cmp_rc "$S/c/summary.txt")" = 1
-fresh; rm -- "$S/c/ff-R1-control.log"
+must unaltered_ok && must rm -- "$S/c/ff-R1-control.log"
 check "a missing log of an exit-code probe: rejected" test "$(cmp_rc "$S/c/summary.txt")" = 1
 mut "an exit code that differs (da-R4)" summary.txt 't.replace("=== da-R4-reuse rc=1", "=== da-R4-reuse rc=0")'
 mut "a reuse log that records no harm (dc-R12)" dc-R12-reuse.log 't.replace("\"replacement_status\": \"ended -9\"", "\"replacement_status\": \"running\"")'
@@ -282,18 +310,28 @@ mut "R13 foreign: both cleanup verdicts in one line" dc-R13-foreign.log 't.repla
 mut "R13 foreign: a second, contradicting stderr line" dc-R13-foreign.log 't + "stderr: process tree killed, cleanup verified\n"'
 mut "R13 control: the keeper sent nothing" dc-R13-control.log 't.replace("keeper nonzero signals: 1", "keeper nonzero signals: 0")'
 R9_ERR='__import__("re").sub(r"\"error\": \"the keeper ended while the command ran; [^\"]*\"", "\"error\": \"the keeper ended while the command ran; NEW\"", t, count=1)'
-fresh
+must unaltered_ok
 if alter "$S/c/3f-R9F10-eperm.log" "${R9_ERR/NEW/its process group was successfully killed}" &&
    alter "$S/c/3f-R9F10-control.log" "${R9_ERR/NEW/its process group was successfully killed}"; then
   check "R9/F10: both reasons say the group was successfully killed (identical, flags false): rejected" test "$(cmp_rc "$S/c/summary.txt")" = 1
 else check "R9/F10: the 'successfully killed' mutation applies" false; fi
-fresh
+must unaltered_ok
 if alter "$S/c/3f-R9F10-eperm.log" 't.replace("a descendant that left the group may still run", "a descendant that left the group may still run; the SIGKILL to the keeper'\''s group was refused")' &&
    alter "$S/c/3f-R9F10-control.log" 't.replace("a descendant that left the group may still run", "a descendant that left the group may still run; the SIGKILL to the keeper'\''s group was refused")'; then
   check "R9/F10: both reasons speak of the keeper's group (identical, flags false): rejected" test "$(cmp_rc "$S/c/summary.txt")" = 1
 else check "R9/F10: the keeper's-group mutation applies" false; fi
 mut "R9/F10: the control mentions a refusal (flag)" 3f-R9F10-control.log 't.replace("\"text_mentions_refusal\": false", "\"text_mentions_refusal\": true")'
 mut "R9/F10: the two reasons differ" 3f-R9F10-control.log 't.replace("that every member died was not checked", "the keeper group was killed")'
+
+# a second, contradicting result record (a copy of the probe's one result line with its first true/false flipped, or
+# with a field added where it has none), before or after the genuine one, in each log compare.py reads through result()
+DUP='(lambda L, k, where: "\n".join(L[:k[0] + (where == "after")] + [(lambda line, body: line[:line.index("{")] + __import__("json").dumps((lambda d, b: {**d, b[0]: not d[b[0]]} if b else {**d, "contradicts": True})(body, [x for x, v in body.items() if isinstance(v, bool)][:1])))(L[k[0]], __import__("json").loads(L[k[0]][L[k[0]].index("{"):]))] + L[k[0] + (where == "after"):]) if len(k) == 1 else t)(t.split("\n"), [i for i, l in enumerate(t.split("\n")) if l.strip().startswith(("{", "RESULT {"))], WHERE)'
+for f in 01-R16-control 01-R16-eperm 01-R16-real 01-R16-realctl 3f-R9F10-control 3f-R9F10-eperm d3-R5R7-control \
+         d3-R5R7-reuse da-R2-control da-R2-reuse da-R4-control da-R4-reuse dc-R12-control dc-R12-reuse dc-R13-control; do
+  for where in before after; do
+    mut "$f: a second, contradicting record $where the genuine one" "$f.log" "${DUP/WHERE/\"$where\"}"
+  done
+done
 
 check "the outside sentinel is unchanged at the end" outside_ok
 echo "checks failed: $fails"

@@ -46,10 +46,19 @@ def json_lines(text, prefix=""):
 
 
 def result(text, prefix=""):
-    """The probe's result: its last JSON line."""
-    rows = json_lines(text, prefix)
-    need(rows, f"no JSON result line{' after ' + repr(prefix) if prefix else ''}")
-    return rows[-1]
+    """The probe's result: its one JSON line (after `prefix`). Each of these probes prints exactly one, so none, two,
+    or one that does not parse is an error: a second record could contradict the first, and taking either one would
+    accept a log that records the opposite result (GPT's sixth review). A line counts as a record when, stripped, it
+    starts with the prefix and then "{", parsed or not."""
+    tag = prefix.strip()
+    rows = [line.strip()[len(tag):].strip() for line in text.splitlines()
+            if line.strip().startswith(tag) and line.strip()[len(tag):].lstrip().startswith("{")]
+    where = f" after {prefix!r}" if prefix else ""
+    need(len(rows) == 1, f"expected one JSON result line{where}, found {len(rows)}")
+    try:
+        return json.loads(rows[0])
+    except ValueError:
+        raise Bad(f"the JSON result line{where} does not parse: {rows[0][:200]!r}")
 
 
 def one_line(text, pattern):
@@ -148,6 +157,15 @@ def dc_r13(text, foreign):
     err = one_line(text, r"^stderr: (.*)$")
     advancing = ast.literal_eval(one_line(text, r"^heartbeat after the watchdog returned: (\{.*\})$"))["advancing"]
     signals = int(one_line(text, r"^keeper nonzero signals: (\d+)$"))
+    # the keeper's signal records (indented JSON lines) must be exactly that many, each a nonzero signal: a record more
+    # or less contradicts the count (GPT's sixth review)
+    records = [line.strip() for line in text.splitlines() if line.startswith(" ") and line.strip().startswith("{")]
+    try:
+        sigs = [json.loads(r)["sig"] for r in records]
+    except (ValueError, KeyError, TypeError):
+        raise Bad(f"a signal record does not parse: {records}")
+    need(len(sigs) == signals and all(isinstance(s, int) and s != 0 for s in sigs),
+         f"{len(sigs)} signal record(s) {sigs} for 'keeper nonzero signals: {signals}'")
     failed, verified = "cleanup FAILED" in err, "cleanup verified" in err
     if foreign:  # the keeper signalled nothing, the cleanup failed, and the command tree ran on
         need(failed and not verified and advancing is True and signals == 0,

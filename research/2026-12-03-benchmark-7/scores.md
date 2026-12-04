@@ -96,6 +96,6 @@ The scores did not change. These were corrected or added:
 After round 2: "Executable conversion" above is renamed "Score-3 fraction of entries scoring 2-3". The one entry at 2
 was run and reproduced, but it was a different scenario from the key's.
 
-After rounds 3 to 5 the scores did not change either. Only the rerun tooling in `rerun/` changed: path and
+After rounds 3 to 6 the scores did not change either. Only the rerun tooling in `rerun/` changed: path and
 environment handling, stricter checks in `compare.py`, and more negative checks (README, "Rerunning the ten scored
 results"). The historical `rerun.sh`, summary and logs are unchanged.

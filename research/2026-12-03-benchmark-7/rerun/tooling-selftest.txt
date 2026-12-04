@@ -1,4 +1,4 @@
-rerun/check-tooling.sh <holdshort clone> <scratch>/ct7s-<mode> --self-test=<mode>, 2026-12-04: with replace the
+rerun/check-tooling.sh <holdshort clone> <scratch>/ct8s-<mode> --self-test=<mode>, 2026-12-04: with replace the
 sentinel's text is replaced, with newline a newline is only appended; either way every check that includes the
 sentinel (23) must fail, and the exit code must be 1. The two runs failed the same 23 checks.
 
@@ -67,6 +67,36 @@ PASS  R9/F10: both reasons say the group was successfully killed (identical, fla
 PASS  R9/F10: both reasons speak of the keeper's group (identical, flags false): rejected
 PASS  R9/F10: the control mentions a refusal (flag): rejected
 PASS  R9/F10: the two reasons differ: rejected
+PASS  01-R16-control: a second, contradicting record before the genuine one: rejected
+PASS  01-R16-control: a second, contradicting record after the genuine one: rejected
+PASS  01-R16-eperm: a second, contradicting record before the genuine one: rejected
+PASS  01-R16-eperm: a second, contradicting record after the genuine one: rejected
+PASS  01-R16-real: a second, contradicting record before the genuine one: rejected
+PASS  01-R16-real: a second, contradicting record after the genuine one: rejected
+PASS  01-R16-realctl: a second, contradicting record before the genuine one: rejected
+PASS  01-R16-realctl: a second, contradicting record after the genuine one: rejected
+PASS  3f-R9F10-control: a second, contradicting record before the genuine one: rejected
+PASS  3f-R9F10-control: a second, contradicting record after the genuine one: rejected
+PASS  3f-R9F10-eperm: a second, contradicting record before the genuine one: rejected
+PASS  3f-R9F10-eperm: a second, contradicting record after the genuine one: rejected
+PASS  d3-R5R7-control: a second, contradicting record before the genuine one: rejected
+PASS  d3-R5R7-control: a second, contradicting record after the genuine one: rejected
+PASS  d3-R5R7-reuse: a second, contradicting record before the genuine one: rejected
+PASS  d3-R5R7-reuse: a second, contradicting record after the genuine one: rejected
+PASS  da-R2-control: a second, contradicting record before the genuine one: rejected
+PASS  da-R2-control: a second, contradicting record after the genuine one: rejected
+PASS  da-R2-reuse: a second, contradicting record before the genuine one: rejected
+PASS  da-R2-reuse: a second, contradicting record after the genuine one: rejected
+PASS  da-R4-control: a second, contradicting record before the genuine one: rejected
+PASS  da-R4-control: a second, contradicting record after the genuine one: rejected
+PASS  da-R4-reuse: a second, contradicting record before the genuine one: rejected
+PASS  da-R4-reuse: a second, contradicting record after the genuine one: rejected
+PASS  dc-R12-control: a second, contradicting record before the genuine one: rejected
+PASS  dc-R12-control: a second, contradicting record after the genuine one: rejected
+PASS  dc-R12-reuse: a second, contradicting record before the genuine one: rejected
+PASS  dc-R12-reuse: a second, contradicting record after the genuine one: rejected
+PASS  dc-R13-control: a second, contradicting record before the genuine one: rejected
+PASS  dc-R13-control: a second, contradicting record after the genuine one: rejected
 FAIL  the outside sentinel is unchanged at the end
 checks failed: 23
 exit 1
@@ -136,6 +166,36 @@ PASS  R9/F10: both reasons say the group was successfully killed (identical, fla
 PASS  R9/F10: both reasons speak of the keeper's group (identical, flags false): rejected
 PASS  R9/F10: the control mentions a refusal (flag): rejected
 PASS  R9/F10: the two reasons differ: rejected
+PASS  01-R16-control: a second, contradicting record before the genuine one: rejected
+PASS  01-R16-control: a second, contradicting record after the genuine one: rejected
+PASS  01-R16-eperm: a second, contradicting record before the genuine one: rejected
+PASS  01-R16-eperm: a second, contradicting record after the genuine one: rejected
+PASS  01-R16-real: a second, contradicting record before the genuine one: rejected
+PASS  01-R16-real: a second, contradicting record after the genuine one: rejected
+PASS  01-R16-realctl: a second, contradicting record before the genuine one: rejected
+PASS  01-R16-realctl: a second, contradicting record after the genuine one: rejected
+PASS  3f-R9F10-control: a second, contradicting record before the genuine one: rejected
+PASS  3f-R9F10-control: a second, contradicting record after the genuine one: rejected
+PASS  3f-R9F10-eperm: a second, contradicting record before the genuine one: rejected
+PASS  3f-R9F10-eperm: a second, contradicting record after the genuine one: rejected
+PASS  d3-R5R7-control: a second, contradicting record before the genuine one: rejected
+PASS  d3-R5R7-control: a second, contradicting record after the genuine one: rejected
+PASS  d3-R5R7-reuse: a second, contradicting record before the genuine one: rejected
+PASS  d3-R5R7-reuse: a second, contradicting record after the genuine one: rejected
+PASS  da-R2-control: a second, contradicting record before the genuine one: rejected
+PASS  da-R2-control: a second, contradicting record after the genuine one: rejected
+PASS  da-R2-reuse: a second, contradicting record before the genuine one: rejected
+PASS  da-R2-reuse: a second, contradicting record after the genuine one: rejected
+PASS  da-R4-control: a second, contradicting record before the genuine one: rejected
+PASS  da-R4-control: a second, contradicting record after the genuine one: rejected
+PASS  da-R4-reuse: a second, contradicting record before the genuine one: rejected
+PASS  da-R4-reuse: a second, contradicting record after the genuine one: rejected
+PASS  dc-R12-control: a second, contradicting record before the genuine one: rejected
+PASS  dc-R12-control: a second, contradicting record after the genuine one: rejected
+PASS  dc-R12-reuse: a second, contradicting record before the genuine one: rejected
+PASS  dc-R12-reuse: a second, contradicting record after the genuine one: rejected
+PASS  dc-R13-control: a second, contradicting record before the genuine one: rejected
+PASS  dc-R13-control: a second, contradicting record after the genuine one: rejected
 FAIL  the outside sentinel is unchanged at the end
 checks failed: 23
 exit 1

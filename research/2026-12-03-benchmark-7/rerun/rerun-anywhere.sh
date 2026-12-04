@@ -124,11 +124,20 @@ cp -- "$ROOT/dc4eeeb/executor/probes/h6_shim.py" "$SP/_bt_shim.py"
 echo "import _bt_shim" > "$SP/_bt_shim.pth"
 : > "$V/LOGPATH"
 
+# Every work directory the twenty runs use, prepared and checked before the first probe starts (GPT's sixth review):
+# containment first, then the directory's tmp/ is made and checked too. r() only asserts that this was done.
+WORK=("$ROOT/ff1ebfa/executor" "$ROOT/d301f9d/executor" "$ROOT/da8ec95/executor/probes" "$ROOT/dc4eeeb/executor"
+      "$ROOT/3f2101d/executor" "$ROOT/01384eb/executor/probes")
+for d in "${WORK[@]}"; do
+  inside "$d" || die "a work directory is not inside NEW_ROOT: $d"
+  mkdir -p -- "$d/tmp" || die "cannot make $d/tmp"
+  inside "$d/tmp" || die "a work directory's tmp is not inside NEW_ROOT: $d/tmp"
+done
+prepared() { local w; for w in "${WORK[@]}"; do [ "$w" = "$1" ] && return 0; done; return 1; }
 r() { # r NAME DIR CMD...: run the argument vector CMD in DIR, with TMPDIR=DIR/tmp; log it; record its exit code
   local n=$1 d=$2 rc=0
   shift 2
-  mkdir -p -- "$d/tmp"
-  inside "$d" || die "a work directory is not inside NEW_ROOT: $d"
+  prepared "$d" || die "not a prepared work directory: $d"  # never true after the checks above; nothing is made here
   if [ -n "${CONTAIN:-}" ]; then
     ( cd -- "$d" && "${CLEAN[@]}" TMPDIR="$d/tmp" timeout 600 "$CONTAIN" "rr-$n" "$@" ) > "$O/$n.log" 2>&1 || rc=$?
   else

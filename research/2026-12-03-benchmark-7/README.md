@@ -130,6 +130,8 @@ still need Linux as below.
   - Python runs as `python3 -I -B` with an emptied environment, so no `PYTHON*` variable or user site reaches it and no
     bytecode is written.
   - The venv's site-packages must resolve, physically, inside NEW_ROOT.
+  - Every work directory the twenty runs use is checked to be inside NEW_ROOT, then its `tmp/` is made and checked,
+    before the first probe starts; a run only asserts that this was done.
   - Any failure stops the setup before a probe runs.
 - **The runs.** Each command runs as an argument vector, so a path is never read as shell code. Each gets an emptied
   environment: PATH, HOME inside NEW_ROOT, and TMPDIR inside its work directory.
@@ -138,8 +140,8 @@ still need Linux as below.
 (and how a process starts, before the script's first line), the programs on the caller's PATH (`python3`, `git`,
 `unshare`, `timeout`, coreutils), the `CONTAIN` wrapper, and the probes. The clone is trusted to hold the seven
 commits, not to leave what is extracted unchanged: its attributes and replacement refs are not read, and each blob is
-checked against its id. Its local configuration is still read by git's plumbing commands, none of which runs a
-configured command here. The probes are the benchmark's own code and write in their work directories and TMPDIR, and
+checked against its id. Its local configuration is still read by git's plumbing commands (and, in the harness, by the
+one fetch from it), none of which runs a configured command here. The probes are the benchmark's own code and write in their work directories and TMPDIR, and
 the PID namespaces end whatever they start. Nothing here sandboxes their filesystem access.
 
 So the scripts protect against inherited settings that change what Python, git or bash do (the `PYTHON*` and `GIT_*`
@@ -150,12 +152,15 @@ setting that acts when a process starts (such as `LD_PRELOAD` on the first bash,
 `rerun/compare.py` then checks both reruns, the historical one and the new one:
 - each summary must list exactly the twenty runs, each once, and every run must have its log;
 - each run's exit code must match;
-- each log must record the run's result, read from the probe's own records (its JSON lines or printed fields), one
-  record each where one is expected. That includes the observer:
+- each log must record the run's result, read from the probe's own records (its JSON lines or printed fields). Where a
+  probe prints one result record, exactly one must be there: none, a second (which could contradict the first) or one
+  that does not parse is rejected. Where a field is printed once, exactly one line may hold it. That includes the
+  observer:
   - for R1, R3 and R4, that it took the reaped id and was killed (in the controls, that it did not and was not); for
     R1 also that SIGTERM and then SIGKILL, in that order, went to its group;
   - for R2's control, that no replacement was signalled and each is alive;
-  - for R13, one verdict, the heartbeat and the keeper's signal count;
+  - for R13, one verdict, the heartbeat and the keeper's signal count, with exactly that many signal records, each a
+    nonzero signal;
 - for R9/F10, each reason must be exactly the text `3f2101d` gives for this case, the command's group id aside (the
   historical logs hold it), so it says nothing of the keeper's group. The two must be identical whether the keeper's
   group signal was refused or sent.
@@ -169,9 +174,18 @@ through a wrapper that puts it in a fresh pids cgroup, as the original run did.
 
 Verified on 2026-12-04 with that wrapper, from a NEW_ROOT whose path contains spaces: 20 of 20 runs ended as recorded,
 and the historical logs passed the same checks (`rerun/relocated-check.txt`). `rerun/check-tooling.sh` runs the
-negative checks (63 checks, all PASS; `rerun/tooling-checks.txt`). It was itself started with `GIT_DIR`,
-`GIT_TRACE` and `BASH_ENV` pointing into a directory that afterwards held only the `BASH_ENV` script it was given: no
-git directory, no trace, and no sign that the script ran. Its stub `timeout` is static code that finds its canary
+negative checks (93 checks, all PASS; `rerun/tooling-checks.txt`). It was run twice:
+- started with `GIT_DIR`, `GIT_TRACE` and `BASH_ENV` pointing into a watched directory, which afterwards held only the
+  `BASH_ENV` script it was given: no git directory, no trace, and no sign that the script ran;
+- given, as the clone, a hostile clone of Holdshort: `.git/info/attributes` with a filter whose smudge command writes
+  into another watched directory, `export-ignore` and `eol` settings, and a replacement ref. That directory stayed
+  empty, and every check passed.
+
+The harness's own git commands read no system or global configuration. The caller's clone is read only by
+`rerun-anywhere.sh` (the subject) and by one fetch of the seven commits, by full id, into a new bare repository in
+SCRATCH. The reference trees, the controls and the hostile test clones are all made from that repository, so the
+harness runs no `git archive`, and nothing that applies attributes or filters, in the caller's clone. A failed fixture
+step counts as a failure, and each mutation of the evidence first shows that its unaltered copy passes. Its stub `timeout` is static code that finds its canary
 file beside its own directory; it records any probe launch and runs nothing.
 - Bad, empty, existing or symlinked paths are refused before anything is written, with no launch. So are a NEW_ROOT
   with a trailing newline, a NEW_ROOT under a safe-looking symlink to a directory whose name ends in a newline (in
@@ -193,7 +207,8 @@ file beside its own directory; it records any probe launch and runs nothing.
 - `compare.py` rejects empty, incomplete, duplicated or unexpected summaries, a missing log, a changed exit code, and
   logs altered to contradict their result. Those alterations cover R1 (the SIGKILL missing, the signals swapped), R3,
   R4, R2's control, R12, R13 and R9/F10 (among them both reasons rewritten to "its process group was successfully
-  killed").
+  killed"). In each of the fifteen logs that hold one result record (or, for R13's control, signal records), a second,
+  contradicting record is inserted before the genuine one and, separately, after it: each is rejected.
 - Every check counts in the failure count, the sentinel's included, and a final check reads the sentinel again,
   byte for byte. `check-tooling.sh --self-test=replace` changes the sentinel's text and `--self-test=newline` only
   appends a newline: in each, the 23 checks that include the sentinel fail and the exit code is 1
