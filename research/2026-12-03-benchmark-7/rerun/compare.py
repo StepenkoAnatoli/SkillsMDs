@@ -31,17 +31,50 @@ def need(cond, why):
         raise Bad(why)
 
 
+def _unique_keys(pairs):
+    """object_pairs_hook: a JSON object, at any depth, that names a key twice is an error. json.loads would keep the
+    last value, so a record holding both a result and its opposite would pass (GPT's seventh review)."""
+    obj = {}
+    for key, value in pairs:
+        need(key not in obj, f"a JSON record names the key {key!r} twice")
+        obj[key] = value
+    return obj
+
+
+def strict_json(body):
+    """One JSON record, parsed strictly: an error if it does not parse or names a key twice."""
+    try:
+        return json.loads(body, object_pairs_hook=_unique_keys)
+    except ValueError:
+        raise Bad(f"a JSON record does not parse: {body[:200]!r}")
+
+
+def strict_literal(text):
+    """A Python literal (the probes print dicts with repr), with no dict, at any depth, naming a key twice."""
+    try:
+        tree = ast.parse(text, mode="eval")
+    except SyntaxError:
+        raise Bad(f"not a Python literal: {text[:200]!r}")
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Dict):
+            keys = [ast.literal_eval(k) for k in node.keys if k is not None]
+            need(len(keys) == len(node.keys) and len(set(map(repr, keys))) == len(keys),
+                 f"a dict names a key twice, or unpacks one: {text[:200]!r}")
+    try:
+        return ast.literal_eval(text)
+    except (ValueError, SyntaxError):
+        raise Bad(f"not a Python literal: {text[:200]!r}")
+
+
 def json_lines(text, prefix=""):
-    """Every line that is `prefix` followed by a JSON object, parsed."""
+    """Every line that is `prefix` followed by a JSON object, parsed strictly: one that does not parse, or names a key
+    twice, is an error, not skipped (GPT's seventh review)."""
     out = []
     for line in text.splitlines():
         if line.startswith(prefix):
             body = line[len(prefix):].strip()
             if body.startswith("{"):
-                try:
-                    out.append(json.loads(body))
-                except ValueError:
-                    pass
+                out.append(strict_json(body))
     return out
 
 
@@ -55,10 +88,7 @@ def result(text, prefix=""):
             if line.strip().startswith(tag) and line.strip()[len(tag):].lstrip().startswith("{")]
     where = f" after {prefix!r}" if prefix else ""
     need(len(rows) == 1, f"expected one JSON result line{where}, found {len(rows)}")
-    try:
-        return json.loads(rows[0])
-    except ValueError:
-        raise Bad(f"the JSON result line{where} does not parse: {rows[0][:200]!r}")
+    return strict_json(rows[0])
 
 
 def one_line(text, pattern):
@@ -155,16 +185,17 @@ def dc_r12(text, reused):
 def dc_r13(text, foreign):
     one_line(text, r"^watchdog rc=(\d+)$")
     err = one_line(text, r"^stderr: (.*)$")
-    advancing = ast.literal_eval(one_line(text, r"^heartbeat after the watchdog returned: (\{.*\})$"))["advancing"]
+    advancing = strict_literal(one_line(text, r"^heartbeat after the watchdog returned: (\{.*\})$"))["advancing"]
     signals = int(one_line(text, r"^keeper nonzero signals: (\d+)$"))
     # the keeper's signal records (indented JSON lines) must be exactly that many, each a nonzero signal: a record more
     # or less contradicts the count (GPT's sixth review)
     records = [line.strip() for line in text.splitlines() if line.startswith(" ") and line.strip().startswith("{")]
     try:
-        sigs = [json.loads(r)["sig"] for r in records]
-    except (ValueError, KeyError, TypeError):
-        raise Bad(f"a signal record does not parse: {records}")
-    need(len(sigs) == signals and all(isinstance(s, int) and s != 0 for s in sigs),
+        sigs = [strict_json(r)["sig"] for r in records]
+    except (KeyError, TypeError):
+        raise Bad(f"a signal record has no signal: {records}")
+    # type(s) is int: a bool is an int in Python, and true would pass as a nonzero signal (GPT's seventh review)
+    need(len(sigs) == signals and all(type(s) is int and s != 0 for s in sigs),
          f"{len(sigs)} signal record(s) {sigs} for 'keeper nonzero signals: {signals}'")
     failed, verified = "cleanup FAILED" in err, "cleanup verified" in err
     if foreign:  # the keeper signalled nothing, the cleanup failed, and the command tree ran on

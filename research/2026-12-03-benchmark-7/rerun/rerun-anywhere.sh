@@ -133,6 +133,11 @@ for d in "${WORK[@]}"; do
   mkdir -p -- "$d/tmp" || die "cannot make $d/tmp"
   inside "$d/tmp" || die "a work directory's tmp is not inside NEW_ROOT: $d/tmp"
 done
+# The da8ec95 and 01384eb commands set their own TMPDIR, to their executor's tmp/ (made with the tree above): checked
+# too, before the first probe (GPT's seventh review)
+for t in "$ROOT/da8ec95/executor/tmp" "$ROOT/01384eb/executor/tmp"; do
+  [ -d "$t" ] && [ ! -L "$t" ] && inside "$t" || die "a TMPDIR the runs set is not a directory inside NEW_ROOT: $t"
+done
 prepared() { local w; for w in "${WORK[@]}"; do [ "$w" = "$1" ] && return 0; done; return 1; }
 r() { # r NAME DIR CMD...: run the argument vector CMD in DIR, with TMPDIR=DIR/tmp; log it; record its exit code
   local n=$1 d=$2 rc=0
