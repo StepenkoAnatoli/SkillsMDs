@@ -1,0 +1,55 @@
+rerun/check-tooling.sh <holdshort clone> <scratch>/ct6s --self-test, 2026-12-04: the outside sentinel is changed first,
+so every check that includes it must fail and the exit code must be 1.
+
+SELF-TEST: the outside sentinel was changed
+FAIL  the stub in a directory named with quotes, $(...), backticks and ;: exit 0, its arguments in its own canary, nothing run
+PASS    ... and no command in that name ran
+FAIL  a clone path that does not exist: exit 2, NEW_ROOT not created, no launch
+FAIL  an empty clone path: exit 2, NEW_ROOT not created, no launch
+FAIL  a NEW_ROOT whose parent does not exist: exit 2, nothing created, no launch
+FAIL  an empty NEW_ROOT: exit 2, no launch
+FAIL  an existing NEW_ROOT: exit 2, its content unchanged, no launch
+FAIL  a NEW_ROOT that is a symlink: exit 2, its target unchanged, no launch
+FAIL  a NEW_ROOT with a trailing newline, beside a directory of that name without it: exit 2, nothing created, the sibling unchanged, no launch
+FAIL  a NEW_ROOT named with $(...) and backticks: exit 2, nothing created, nothing run, no launch
+PASS    ... and no command in that name ran
+FAIL  a clone path with a quote in it: exit 2, NEW_ROOT not created, no launch
+FAIL  a clone that is not a git repository: exit 2, NEW_ROOT not created, no launch
+FAIL  a clone without the seven heads: exit 2, NEW_ROOT not created (checked first), no launch
+PASS  tree-check: a tree of regular files passes (exit 0)
+FAIL  tree-check: a tree with a symlink to outside is refused (exit 2)
+PASS  tree-check: the seven heads hold no symlink or submodule
+FAIL  git archive fails: exit 2, no launch
+FAIL  creating the venv fails: exit 2, no launch
+FAIL  a head's probes missing: exit 2, NEW_ROOT not created (checked first), no launch
+FAIL  a full setup with PYTHONPYCACHEPREFIX, PYTHONPATH and PYTHONUSERBASE outside: exit 0, nothing written outside
+PASS    ... the stub timeout saw all twenty launches
+PASS    ... the shim landed in the venv inside NEW_ROOT, and the 0006 ADR is gone from each head
+PASS  control: these settings act on a bare git and tar (no file archived, a trace written, tools/ stripped away)
+FAIL  a full setup with GIT_DIR, GIT_TRACE and GIT_TRACE2_EVENT outside, a git config marking every file export-ignore, and TAR_OPTIONS=--strip-components=1: exit 0, nothing written outside
+PASS    ... the stub timeout saw all twenty launches, and each of the seven heads was extracted whole
+PASS  the historical rerun against itself: exit 0
+PASS  an empty summary: rejected
+PASS  a summary missing one run: rejected
+PASS  a run listed twice: rejected
+PASS  an unexpected run: rejected
+PASS  a missing log of an exit-code probe: rejected
+PASS  an exit code that differs (da-R4): rejected
+PASS  a reuse log that records no harm (dc-R12): rejected
+PASS  R1: the SIGKILL to the reused group missing: rejected
+PASS  R1: SIGKILL recorded before SIGTERM (the order swapped): rejected
+PASS  R1: the observer not at P: rejected
+PASS  R3: the supervisor's killpg found no member: rejected
+PASS  R4: the signal recorded as denied: rejected
+PASS  R4: the observer survived: rejected
+PASS  R2 control: the replacement killed: rejected
+PASS  R13 foreign: both cleanup verdicts in one line: rejected
+PASS  R13 foreign: a second, contradicting stderr line: rejected
+PASS  R13 control: the keeper sent nothing: rejected
+PASS  R9/F10: both reasons say the group was successfully killed (identical, flags false): rejected
+PASS  R9/F10: both reasons speak of the keeper's group (identical, flags false): rejected
+PASS  R9/F10: the control mentions a refusal (flag): rejected
+PASS  R9/F10: the two reasons differ: rejected
+FAIL  the outside sentinel is unchanged at the end
+checks failed: 19
+exit 1

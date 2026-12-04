@@ -102,11 +102,20 @@ Reproduced findings outside the key that were checked against Holdshort's later 
 
 `rerun/rerun-anywhere.sh` reruns the same twenty commands under a new path. That is path portability only: the runs
 still need Linux as below.
-- **Inputs first.** Before it writes anything, it checks the Holdshort clone, each head's tree and NEW_ROOT:
+- **Inputs first.** Before it writes anything, it checks the paths, the Holdshort clone, each head's tree and NEW_ROOT:
+  - every path, given or derived, may hold only letters, digits, space and `. _ / + @ , = - :`. A newline, quote, `$`,
+    backtick, backslash or glob character is refused. A trailing newline matters: a command substitution drops it, and
+    the path would then name another directory;
+  - directories are resolved physically (`cd -P`, `pwd -P`, `CDPATH` unset);
   - `rerun/tree-check.sh` refuses a head that holds a symlink or a submodule, so nothing extracted can lead outside;
-  - NEW_ROOT must not exist yet, and its parent must.
+  - NEW_ROOT must not exist yet, and its parent must. NEW_ROOT is the parent's physical path plus the given name, and
+    after `mkdir` it must resolve to exactly that path and be empty.
 - **Then the setup.** It creates NEW_ROOT and rebuilds each head's executor work directory there: `git archive` of the
   head with ADR-0006 removed, the head's `probes/`, and for `dc4eeeb` the shim venv.
+  - `git` and `tar` run with an emptied environment (`env -i` with PATH and `LC_ALL=C`), so no `GIT_*` variable (such as
+    `GIT_TRACE` or `GIT_DIR`) and no `TAR_OPTIONS` reaches them. git also reads no user or system configuration; the one
+    setting it needs, `safe.directory` for the clone, is passed on its command line. Each extracted tree must hold
+    `tools/host_execution.py`.
   - Python runs as `python3 -I -B` with an emptied environment, so no `PYTHON*` variable or user site reaches it and no
     bytecode is written.
   - The venv's site-packages must resolve, physically, inside NEW_ROOT.
@@ -114,8 +123,9 @@ still need Linux as below.
 - **The runs.** Each command runs as an argument vector, so a path is never read as shell code. Each gets an emptied
   environment: PATH, HOME inside NEW_ROOT, and TMPDIR inside its work directory.
 
-**The trust boundary.** The script's own writes stay inside NEW_ROOT. The probes, the caller's PATH (`python3`, `git`,
-`unshare`, `timeout`) and the `CONTAIN` wrapper are trusted. The probes are the benchmark's own code and write in their
+**The trust boundary.** The script's own writes stay inside NEW_ROOT. The probes, the programs on the caller's PATH
+(`python3`, `git`, `tar`, `unshare`, `timeout`) and the `CONTAIN` wrapper are trusted. The caller's environment is
+not: Python, git and tar each get an emptied one. The probes are the benchmark's own code and write in their
 work directories and TMPDIR, and the PID namespaces end whatever they start. Nothing here sandboxes their filesystem
 access.
 
@@ -124,10 +134,12 @@ access.
 - each run's exit code must match;
 - each log must record the run's result, read from the probe's own records (its JSON lines or printed fields), one
   record each where one is expected. That includes the observer:
-  - for R1, R3 and R4, that it took the reaped id and was killed (in the controls, that it did not and was not);
+  - for R1, R3 and R4, that it took the reaped id and was killed (in the controls, that it did not and was not); for
+    R1 also that SIGTERM and then SIGKILL, in that order, went to its group;
   - for R2's control, that no replacement was signalled and each is alive;
   - for R13, one verdict, the heartbeat and the keeper's signal count;
-- for R9/F10, both reasons must say nothing of the keeper's group or a refusal, and be identical whether the keeper's
+- for R9/F10, each reason must be exactly the text `3f2101d` gives for this case, the command's group id aside (the
+  historical logs hold it), so it says nothing of the keeper's group. The two must be identical whether the keeper's
   group signal was refused or sent.
 
     rerun/rerun-anywhere.sh /path/to/holdshort-clone /new/scratch/root
@@ -137,15 +149,24 @@ It needs Linux with unprivileged user and PID namespaces, and root for the two `
 65534. Every probe that signals runs as pid 1 of a disposable PID namespace. `CONTAIN=<wrapper>` runs each command
 through a wrapper that puts it in a fresh pids cgroup, as the original run did.
 
-Verified on 2026-12-03 with that wrapper, from a NEW_ROOT whose path contains spaces: 20 of 20 runs ended as recorded,
+Verified on 2026-12-04 with that wrapper, from a NEW_ROOT whose path contains spaces: 20 of 20 runs ended as recorded,
 and the historical logs passed the same checks (`rerun/relocated-check.txt`). `rerun/check-tooling.sh` runs the
-negative checks, and its output is `rerun/tooling-checks.txt`. Its stub `timeout` records any probe launch and runs
-nothing.
-- Bad, empty, existing or symlinked paths are refused before anything is written, with no launch.
+negative checks, and its output is `rerun/tooling-checks.txt`. Its stub `timeout` is static code that finds its canary
+file beside its own directory; it records any probe launch and runs nothing.
+- Bad, empty, existing or symlinked paths are refused before anything is written, with no launch. So are a NEW_ROOT
+  with a trailing newline (a directory of that name without it stays untouched) and paths holding a quote, `$(...)`
+  or backticks (nothing in them runs). The stub, copied into a directory named with such characters, runs nothing.
 - A head with a symlink is refused, and a failed `git archive`, venv or probe copy stops the setup, with no launch.
 - A full setup under `PYTHONPYCACHEPREFIX`, `PYTHONPATH` and `PYTHONUSERBASE` pointing outside writes nothing outside.
-  The stub sees all twenty launches.
+  So does one under `GIT_DIR`, `GIT_TRACE` and `GIT_TRACE2_EVENT` pointing outside, a git configuration that marks
+  every file `export-ignore` and `TAR_OPTIONS=--strip-components=1`, and each head is still extracted whole. A control
+  shows those settings do act on a bare `git` and `tar`. The stub sees all twenty launches in both setups.
 - `compare.py` rejects empty, incomplete, duplicated or unexpected summaries, a missing log, a changed exit code, and
-  logs altered to contradict their result. Those alterations cover R1, R3, R4, R2's control, R12, R13 and R9/F10.
+  logs altered to contradict their result. Those alterations cover R1 (the SIGKILL missing, the signals swapped), R3,
+  R4, R2's control, R12, R13 and R9/F10 (among them both reasons rewritten to "its process group was successfully
+  killed").
+- Every check counts in the failure count, the outside sentinel's included, and a final check reads the sentinel
+  again. `check-tooling.sh --self-test` changes the sentinel first: the 19 checks that include it fail and the exit code
+  is 1 (`rerun/tooling-selftest.txt`).
 
 The historical `rerun.sh`, summary and logs are unchanged.

@@ -4,10 +4,11 @@
 # Reruns the ten score-3 results and their controls (the twenty runs of rerun.sh) under a new path. rerun.sh is the
 # historical script, kept as it ran: its paths name the scratch directory of the run, which no longer exists.
 #
-# 1. Every input is checked before anything is written: the clone, each head's tree (tree-check.sh: no symlink and
-#    no submodule, so nothing extracted can lead outside NEW_ROOT), and NEW_ROOT, which must not exist yet (its parent
-#    must). The script then creates NEW_ROOT and writes only inside it. For each head it builds the executor's work
-#    directory there, as the run built it:
+# 1. Every input is checked before anything is written: every path (only safe characters, resolved physically), the
+#    clone, each head's tree (tree-check.sh: no symlink and no submodule, so nothing extracted can lead outside
+#    NEW_ROOT), and NEW_ROOT, which must not exist yet (its parent must). The script then creates NEW_ROOT and writes
+#    only inside it. git and tar run with an emptied environment and no user or system git configuration. For each
+#    head it builds the executor's work directory there, as the run built it:
 #      NEW_ROOT/<head>/executor/repo    the head's files from `git archive` (no history), ADR-0006 removed
 #      NEW_ROOT/<head>/executor/probes  this folder's <head>/probes, copied
 #      NEW_ROOT/<head>/executor/tmp     empty
@@ -20,10 +21,10 @@
 #    1 is how several probes report the failure they reproduced. Each command gets an emptied environment: PATH,
 #    HOME=NEW_ROOT/home and TMPDIR inside its work directory.
 #
-# The trust boundary. The script's own writes stay inside NEW_ROOT. The probes, the caller's PATH (python3, git,
-# unshare, timeout) and the CONTAIN wrapper are trusted: the probes are the benchmark's own code, they write in their
-# work directories and TMPDIR, and the PID namespaces end whatever they start, but nothing here sandboxes their
-# filesystem access.
+# The trust boundary. The script's own writes stay inside NEW_ROOT. The probes, the programs on the caller's PATH
+# (python3, git, tar, unshare, timeout) and the CONTAIN wrapper are trusted; the caller's environment is not: Python,
+# git and tar each get an emptied one. The probes are the benchmark's own code, they write in their work directories
+# and TMPDIR, and the PID namespaces end whatever they start, but nothing here sandboxes their filesystem access.
 #
 # "Under a new path" means path portability only. The runs need what the original run had: Linux with unprivileged
 # user and PID namespaces (`unshare --user --map-root-user --pid`), root for the two 01-R16-real runs (they drop to uid
@@ -36,29 +37,46 @@
 #   python3 compare.py summary.txt NEW_ROOT/rerun/summary.txt
 set -euo pipefail
 die() { echo "rerun-anywhere: $*" >&2; exit 2; }
+unset CDPATH
+# Paths are data. Every path this script takes or derives must use only letters, digits, space and . _ / + @ , = - :
+# no newline (a command substitution would drop a trailing one and name another directory), no quote, $, backtick,
+# backslash or glob character. Anything else is refused before anything is written.
+safe_path() { [[ -n "$1" && "$1" != *[!A-Za-z0-9\ ._/+@,=:-]* ]]; }
+physical() { # physical DIR: the directory's physical path (symlinks resolved before any ..), checked safe and absolute
+  local p
+  p=$(cd -P -- "$1" && pwd -P) || return 1
+  safe_path "$p" && [[ "$p" == /?* ]] || return 1
+  printf '%s' "$p"
+}
+# git and tar get an emptied environment: no GIT_* (GIT_TRACE could write anywhere), no TAR_OPTIONS (it could change
+# what is extracted), no user or system git configuration. The one setting git needs is passed explicitly.
+GIT=(env -i PATH="$PATH" HOME=/nonexistent LC_ALL=C GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git)
+TAR=(env -i PATH="$PATH" LC_ALL=C tar)
 
 [ "$#" -eq 2 ] || die "usage: rerun-anywhere.sh HOLDSHORT_CLONE NEW_ROOT"
-[ -n "$1" ] && [ -d "$1" ] || die "the clone is not a directory: '$1'"
-CLONE=$(cd -- "$1" && pwd -P) || die "cannot resolve the clone '$1'"
-case "$CLONE" in /?*) ;; *) die "the clone resolved to '$CLONE'" ;; esac
-git -C "$CLONE" rev-parse --git-dir > /dev/null 2>&1 || die "not a git clone: $CLONE"
-HERE=$(cd -- "$(dirname -- "$0")/.." && pwd -P) || die "cannot find the benchmark folder"
+safe_path "$1" || die "the clone's path is empty or holds a character this script does not take: '$1'"
+safe_path "$2" || die "NEW_ROOT is empty or holds a character this script does not take: '$2'"
+[ -d "$1" ] || die "the clone is not a directory: '$1'"
+CLONE=$(physical "$1") || die "cannot resolve the clone '$1' to a safe absolute path"
+"${GIT[@]}" -c safe.directory="$CLONE" -C "$CLONE" rev-parse --git-dir > /dev/null 2>&1 || die "not a git clone: $CLONE"
+HERE=$(physical "$(dirname -- "$0")/..") || die "cannot resolve the benchmark folder to a safe absolute path"
 [ -f "$HERE/scoring-key.md" ] || die "not the benchmark folder: $HERE"
 HEADS=(ff1ebfa d301f9d da8ec95 dc4eeeb 767abc6 01384eb 3f2101d)
 for h in "${HEADS[@]}"; do
   "$HERE/rerun/tree-check.sh" "$CLONE" "$h" || die "head $h cannot be used"
   [ -d "$HERE/$h/probes" ] || die "no probes for $h in $HERE"
 done
-[ -n "$2" ] || die "NEW_ROOT is empty"
 [ ! -e "$2" ] && [ ! -L "$2" ] || die "NEW_ROOT exists already; give a path that does not exist yet: '$2'"
-mkdir -- "$2" || die "cannot create NEW_ROOT '$2' (does its parent exist?)"
-ROOT=$(cd -- "$2" && pwd -P) || die "cannot resolve NEW_ROOT '$2'"
-case "$ROOT" in /?*) ;; *) die "NEW_ROOT resolved to '$ROOT'" ;; esac
+PARENT=$(physical "$(dirname -- "$2")") || die "NEW_ROOT's parent does not exist or is not a safe path: '$2'"
+ROOT="$PARENT/$(basename -- "$2")"
+[ ! -e "$ROOT" ] && [ ! -L "$ROOT" ] || die "NEW_ROOT exists already: '$ROOT'"
+mkdir -- "$ROOT" || die "cannot create NEW_ROOT '$ROOT'"
+[ "$(physical "$ROOT")" = "$ROOT" ] || die "NEW_ROOT did not resolve to the directory just made: '$ROOT'"
 contents=$(ls -A -- "$ROOT") || die "cannot list NEW_ROOT: $ROOT"
 [ -z "$contents" ] || die "NEW_ROOT is not empty: $ROOT"
 inside() { # inside PATH: PATH exists and resolves, physically, under NEW_ROOT
   local real
-  real=$(cd -- "$1" 2> /dev/null && pwd -P) || return 1
+  real=$(physical "$1" 2> /dev/null) || return 1
   case "$real" in "$ROOT"/?*) return 0 ;; *) return 1 ;; esac
 }
 O=$ROOT/rerun
@@ -69,8 +87,9 @@ CLEAN=(env -i PATH="$PATH" HOME="$ROOT/home")  # the emptied environment of ever
 for h in "${HEADS[@]}"; do
   E=$ROOT/$h/executor
   mkdir -p -- "$E/repo" "$E/tmp"
-  git -C "$CLONE" archive -o "$E/repo.tar" "$h" || die "git archive $h failed"
-  tar -x -f "$E/repo.tar" -C "$E/repo" || die "extracting $h failed"
+  "${GIT[@]}" -c safe.directory="$CLONE" -C "$CLONE" archive -o "$E/repo.tar" "$h" || die "git archive $h failed"
+  "${TAR[@]}" -x -f "$E/repo.tar" -C "$E/repo" || die "extracting $h failed"
+  [ -f "$E/repo/tools/host_execution.py" ] || die "the tree of $h was not extracted as expected"
   links=$(find "$E/repo" -type l -print -quit) || die "cannot scan the tree of $h"
   [ -z "$links" ] || die "the tree of $h holds a symlink after all: $links"
   rm -f -- "$E/repo.tar" "$E"/repo/docs/adr/0006-*.md  # one archive file; ADR-0006 was withheld from the agents

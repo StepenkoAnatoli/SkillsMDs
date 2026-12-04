@@ -78,7 +78,7 @@ def ff_r1(text, reused):
     need(int(one_line(text, r"^command pid P \(keeper's proc\.pid\): (\d+)$")) == p, "P differs between lines")
     group = [s for s in json_lines(text, "signal (x1): ") if s.get("mechanism") == "killpg" and s.get("target") == p]
     if reused:  # SIGTERM and then SIGKILL went to P's group id, and R, alone in it, received them
-        need(sorted(s["signal"] for s in group) == [9, 15], f"killpg signals to {p}: {[s['signal'] for s in group]}")
+        need([s["signal"] for s in group] == [15, 9], f"killpg signals to {p}, in order: {[s['signal'] for s in group]}")
         need(all(s["outcome"] == "sent" and [m[0] for m in s["group_members"]] == [r] for s in group),
              f"killpg not sent to R's group alone: {group}")
     else:
@@ -163,11 +163,14 @@ def f3_r9(text, refused):
     need(len(kk) == 1, f"kill_keeper_group {kk}")
     need(kk[0]["outcome"] == ("denied" if refused else "pidfd-group"), f"outcome {kk[0]['outcome']!r}")
     need(r["text_mentions_refusal"] is False, f"text_mentions_refusal {r['text_mentions_refusal']}")
-    reason = r.get("error")
-    need(isinstance(reason, str) and reason.startswith("the keeper ended while the command ran"), f"reason {reason!r}")
-    # the scored defect: the reason says nothing of what was done to the keeper's group, refused or not
-    said = re.findall(r"keeper's|refus|denied|EPERM|not permitted|permission", reason, re.I)
-    need(not said, f"the reason speaks of the keeper's group or a refusal ({said}): {reason!r}")
+    # the scored defect: the reason says nothing of what was done to the keeper's group. Only the exact text 3f2101d's
+    # code gives for this case (the historical logs) is accepted, the command's group id aside
+    need(isinstance(r.get("error"), str) and R9_REASON.fullmatch(r["error"]) is not None, f"reason {r.get('error')!r}")
+
+
+R9_REASON = re.compile(r"the keeper ended while the command ran; SIGKILL was sent to the command's process group \d+ "
+                       r"through the command's pidfd; that every member died was not checked, and a descendant that "
+                       r"left the group may still run")
 
 
 def r16(text, refused):
