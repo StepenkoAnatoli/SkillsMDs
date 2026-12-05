@@ -1,6 +1,6 @@
-Two runs of rerun/check-tooling.sh, 2026-12-05, after GPT's round 9.
+Two runs of rerun/check-tooling.sh, 2026-12-05, after GPT's round 10.
 
-===== 1. from <home>: env GIT_DIR=<w1>/gitdir GIT_TRACE=<w1>/trace.log BASH_ENV=<w1>/benv.sh rerun/check-tooling.sh holdshort <scratch>/ct13
+===== 1. from <home>: env GIT_DIR=<w1>/gitdir GIT_TRACE=<w1>/trace.log BASH_ENV=<w1>/benv.sh rerun/check-tooling.sh holdshort <scratch>/ct14
 The clone is given as a relative path (holdshort, from its parent folder). <w1> is a watched directory that held
 only benv.sh (whose one command creates <w1>/benv-ran); the last line lists what it held after the run.
 
@@ -214,12 +214,30 @@ PASS  ff-R3-reuse: a SIGKILL to P by kill, from _keeper_cleanup: rejected
 PASS  ff-R3-control: a second killpg of P, from another caller: rejected
 PASS  ff-R3-control: a SIGKILL to P by kill, from _keeper_cleanup: rejected
 PASS  ff-R3-reuse: the killpg of P from another caller only: rejected
+PASS  R4: a record holding 1e999 at its top level: rejected
+PASS  R4: a record holding -1e999 nested (in a list in a dict): rejected
+PASS  ff-R1-reuse: P held as a group or session by another process before R: rejected
+PASS  ff-R1-reuse: /proc/P existed before R: rejected
+PASS  ff-R1-control: P held as a group or session by another process before R: rejected
+PASS  ff-R1-control: /proc/P existed before R: rejected
+PASS  ff-R3-reuse: P held as a group or session by another process before R: rejected
+PASS  ff-R3-reuse: /proc/P existed before R: rejected
+PASS  ff-R3-control: P held as a group or session by another process before R: rejected
+PASS  ff-R3-control: /proc/P existed before R: rejected
+PASS  ff-R1-reuse: a SIGKILL to another group (50) whose members include R: rejected
+PASS  ff-R1-reuse: a kill of -50, a group whose members include R: rejected
+PASS  ff-R1-control: a SIGKILL to another group (50) whose members include R (pid 8): rejected
+PASS  ff-R3-reuse: a second SIGKILL from _keeper_cleanup, to another group (50) whose members include R: rejected
+PASS  ff-R3-control: a SIGKILL from _keeper_cleanup to another group (50) whose members include R (pid 7): rejected
+PASS  R1: a group signal recorded without its group's members: rejected
+PASS  control: extract-tree.py with its final walk patched to make nothing: exit 0
+PASS  extract-tree.py: an empty directory not in the tree, made just before its final check: exit 2, named
 PASS  the outside sentinel is unchanged at the end
 checks failed: 0
 exit 0
 after the run, the watched directory holds: benv.sh 
 
-===== 2. rerun/check-tooling.sh <hostile clone> <scratch>/ct13h
+===== 2. rerun/check-tooling.sh <hostile clone> <scratch>/ct14h
 <hostile clone>: a clone of the Holdshort clone whose .git/info/attributes is '* filter=evil', '*.md export-ignore' and
 '*.py text eol=crlf', whose filter.evil.smudge creates <w2>/smudge-ran, whose uploadpack.packObjectsHook creates
 <w2>/hook-ran and then runs pack-objects, and whose replacement ref swaps ff1ebfa for d301f9d. Controls, before the run:
@@ -438,6 +456,24 @@ PASS  ff-R3-reuse: a SIGKILL to P by kill, from _keeper_cleanup: rejected
 PASS  ff-R3-control: a second killpg of P, from another caller: rejected
 PASS  ff-R3-control: a SIGKILL to P by kill, from _keeper_cleanup: rejected
 PASS  ff-R3-reuse: the killpg of P from another caller only: rejected
+PASS  R4: a record holding 1e999 at its top level: rejected
+PASS  R4: a record holding -1e999 nested (in a list in a dict): rejected
+PASS  ff-R1-reuse: P held as a group or session by another process before R: rejected
+PASS  ff-R1-reuse: /proc/P existed before R: rejected
+PASS  ff-R1-control: P held as a group or session by another process before R: rejected
+PASS  ff-R1-control: /proc/P existed before R: rejected
+PASS  ff-R3-reuse: P held as a group or session by another process before R: rejected
+PASS  ff-R3-reuse: /proc/P existed before R: rejected
+PASS  ff-R3-control: P held as a group or session by another process before R: rejected
+PASS  ff-R3-control: /proc/P existed before R: rejected
+PASS  ff-R1-reuse: a SIGKILL to another group (50) whose members include R: rejected
+PASS  ff-R1-reuse: a kill of -50, a group whose members include R: rejected
+PASS  ff-R1-control: a SIGKILL to another group (50) whose members include R (pid 8): rejected
+PASS  ff-R3-reuse: a second SIGKILL from _keeper_cleanup, to another group (50) whose members include R: rejected
+PASS  ff-R3-control: a SIGKILL from _keeper_cleanup to another group (50) whose members include R (pid 7): rejected
+PASS  R1: a group signal recorded without its group's members: rejected
+PASS  control: extract-tree.py with its final walk patched to make nothing: exit 0
+PASS  extract-tree.py: an empty directory not in the tree, made just before its final check: exit 2, named
 PASS  the outside sentinel is unchanged at the end
 checks failed: 0
 exit 0

@@ -124,7 +124,9 @@ still need Linux as below.
     so no attribute (`.git/info/attributes`, a local `core.attributesFile`, `export-ignore`, `export-subst`, `eol`, a
     filter driver) changes what is written, and no filter command runs. Replacement refs are not read
     (`--no-replace-objects`) and no transport may be used (`protocol.allow=never`). Afterwards the directory must hold
-    exactly the tree's files, as regular files.
+    exactly the tree: its files, as regular files, and only the directories that hold them (no empty one). That
+    last check walks the directory by path; nothing but the script writes there while it runs (the writes themselves
+    go through descriptors and never follow a symlink).
   - git gets an emptied environment and no user or system configuration; the one setting it needs, `safe.directory`
     for the clone, is on its command line.
   - Python runs as `python3 -I -B` with an emptied environment, so no `PYTHON*` variable or user site reaches it and no
@@ -164,7 +166,8 @@ setting that acts when a process starts (such as `LD_PRELOAD` on the first bash,
   with or without a brace), a missing line, a log cut short (no final newline), or a containment line other than
   `CONTAINMENT: empty, removed` is rejected. Every JSON record is parsed strictly: one that names a key twice, at any
   depth, is rejected (`json.loads` would keep the last value), and so is one holding `NaN`, `Infinity` or
-  `-Infinity`, which `json.loads` accepts and JSON does not have. The values a probe prints with `repr` (R13's
+  `-Infinity`, which `json.loads` accepts and JSON does not have, or a number too large to be finite (`1e999`, which
+  `json.loads` turns into infinity). The values a probe prints with `repr` (R13's
   heartbeat, R1's cleanup record and the like) are parsed as Python literals the same way, keys compared as a dict
   compares them (so `1` and `True` are one key), and with no float that is not finite. From those records, the result.
   That includes the observer:
@@ -173,10 +176,16 @@ setting that acts when a process starts (such as `LD_PRELOAD` on the first bash,
     found no process (`ff1ebfa`'s cleanup sends SIGKILL only to a group still alive after the grace period). A record
     R1's probe prints once for a run of identical ones (`signal (x2)`) counts as often as it says. In both of R3's
     cases the supervisor's signal to the id is SIGKILL. For R1 and R3, every signal record that could reach P or the
-    observer (its target P or R, as a pid or a group) is checked, not only the expected ones: each must be the
-    expected `killpg` of P's group, from the expected function and role, so a record more, by another mechanism,
-    caller or role, is rejected; a broadcast (`kill` of 0 or -1) or a record of the wrong shape is rejected too. Other
-    signals, such as R1's SIGKILL to its own descendant G, are left alone;
+    observer is checked, not only the expected ones. The process groups come from the evidence, not from an
+    assumption that a group's id is a pid: before R was made, no process held P as its pid, group or session (the
+    probe's `before` line, required to say so), and R leads its own group (it calls `setsid()`); every group signal
+    carries the members the recorder read from `/proc` just before it. A record can reach P or R when its target is P
+    or R, as a pid or a group, or when P or R is among the members of the group it signalled, whatever that group's
+    id. Each such record must be the expected `killpg` of P's group, from the expected function and role, so a record
+    more, by another mechanism, caller, role or group, is rejected; a broadcast (`kill` of 0 or -1), a group signal
+    without its members, or a record of the wrong shape is rejected too. Other signals, such as R1's SIGKILL to its
+    own descendant G, are left alone. The function and role are the strings the recorder wrote from the stack and the
+    process it ran in: the check reads the record, it does not authenticate a call stack;
   - for R2's control, that no replacement was signalled and each is alive;
   - for R13, one verdict, the heartbeat and the keeper's signal count; every line after the count is a signal record,
     and there must be exactly that many (up to the eight the probe prints), each a nonzero integer signal (a JSON
@@ -194,7 +203,7 @@ through a wrapper that puts it in a fresh pids cgroup, as the original run did.
 
 Verified on 2026-12-05 with that wrapper, from a NEW_ROOT whose path contains spaces: 20 of 20 runs ended as recorded,
 and the historical logs passed the same checks (`rerun/relocated-check.txt`). `rerun/check-tooling.sh` runs the
-negative checks (211 checks, all PASS; `rerun/tooling-checks.txt`). It was run twice:
+negative checks (229 checks, all PASS; `rerun/tooling-checks.txt`). It was run twice:
 - given the clone as a relative path, and started with `GIT_DIR`, `GIT_TRACE` and `BASH_ENV` pointing into a watched
   directory, which afterwards held only the `BASH_ENV` script it was given: no git directory, no trace, and no sign that
   the script ran;
@@ -250,7 +259,12 @@ file beside its own directory; it records any probe launch and runs nothing.
   `-Infinity`, at its top level and nested; a heartbeat holding `1e999`; in R1 (reuse and control) a SIGKILL to P by
   `kill`, a SIGKILL to P's group by `kill` of -P, a `killpg` of P from another caller, a `kill` of -1, and in the
   control a SIGKILL to R; a signal record with no target; in R3 (both cases) a second `killpg` of P from another
-  caller, a SIGKILL to P by `kill`, and the one `killpg` of P from another function.
+  caller, a SIGKILL to P by `kill`, and the one `killpg` of P from another function. And: a record holding `1e999`
+  (top level) or `-1e999` (nested); in R1 and R3 (both cases each) P held by another process before R, and `/proc/P`
+  existing before R; a SIGKILL to another group (50) whose recorded members include R (R1 and R3, both cases), and a
+  `kill` of -50 likewise (R1); a group signal recorded without its members. `extract-tree.py` rejects an empty
+  directory that is not in the tree, made just before its final check (its final walk patched to make one; the same
+  patch making nothing passes).
 - `CONTAIN` naming a wrapper whose path holds spaces passes through the re-execution under `env -i` as one word: all
   twenty launches go through it. (Unquoted, `env` would run the second half of the path as the command;
   `"${CONTAIN:+...}"` would give `env` an empty command name when `CONTAIN` is not set. The form used,

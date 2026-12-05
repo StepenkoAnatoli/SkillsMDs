@@ -1,4 +1,4 @@
-rerun/check-tooling.sh <holdshort clone> <scratch>/ct13s-<mode> --self-test=<mode>, 2026-12-05, after GPT's round 9.
+rerun/check-tooling.sh <holdshort clone> <scratch>/ct14s-<mode> --self-test=<mode>, 2026-12-05, after GPT's round 10.
 With replace the sentinel's text is replaced, with newline a newline is only appended: either way every check that
 includes the sentinel (25) must fail, and the exit code must be 1; the two runs failed the same 25 checks. With
 fixture, one fixture step is made to fail (a file, written by put, where the fake git's folder is made): that step
@@ -217,6 +217,24 @@ PASS  ff-R3-reuse: a SIGKILL to P by kill, from _keeper_cleanup: rejected
 PASS  ff-R3-control: a second killpg of P, from another caller: rejected
 PASS  ff-R3-control: a SIGKILL to P by kill, from _keeper_cleanup: rejected
 PASS  ff-R3-reuse: the killpg of P from another caller only: rejected
+PASS  R4: a record holding 1e999 at its top level: rejected
+PASS  R4: a record holding -1e999 nested (in a list in a dict): rejected
+PASS  ff-R1-reuse: P held as a group or session by another process before R: rejected
+PASS  ff-R1-reuse: /proc/P existed before R: rejected
+PASS  ff-R1-control: P held as a group or session by another process before R: rejected
+PASS  ff-R1-control: /proc/P existed before R: rejected
+PASS  ff-R3-reuse: P held as a group or session by another process before R: rejected
+PASS  ff-R3-reuse: /proc/P existed before R: rejected
+PASS  ff-R3-control: P held as a group or session by another process before R: rejected
+PASS  ff-R3-control: /proc/P existed before R: rejected
+PASS  ff-R1-reuse: a SIGKILL to another group (50) whose members include R: rejected
+PASS  ff-R1-reuse: a kill of -50, a group whose members include R: rejected
+PASS  ff-R1-control: a SIGKILL to another group (50) whose members include R (pid 8): rejected
+PASS  ff-R3-reuse: a second SIGKILL from _keeper_cleanup, to another group (50) whose members include R: rejected
+PASS  ff-R3-control: a SIGKILL from _keeper_cleanup to another group (50) whose members include R (pid 7): rejected
+PASS  R1: a group signal recorded without its group's members: rejected
+PASS  control: extract-tree.py with its final walk patched to make nothing: exit 0
+PASS  extract-tree.py: an empty directory not in the tree, made just before its final check: exit 2, named
 FAIL  the outside sentinel is unchanged at the end
 checks failed: 25
 exit 1
@@ -434,6 +452,24 @@ PASS  ff-R3-reuse: a SIGKILL to P by kill, from _keeper_cleanup: rejected
 PASS  ff-R3-control: a second killpg of P, from another caller: rejected
 PASS  ff-R3-control: a SIGKILL to P by kill, from _keeper_cleanup: rejected
 PASS  ff-R3-reuse: the killpg of P from another caller only: rejected
+PASS  R4: a record holding 1e999 at its top level: rejected
+PASS  R4: a record holding -1e999 nested (in a list in a dict): rejected
+PASS  ff-R1-reuse: P held as a group or session by another process before R: rejected
+PASS  ff-R1-reuse: /proc/P existed before R: rejected
+PASS  ff-R1-control: P held as a group or session by another process before R: rejected
+PASS  ff-R1-control: /proc/P existed before R: rejected
+PASS  ff-R3-reuse: P held as a group or session by another process before R: rejected
+PASS  ff-R3-reuse: /proc/P existed before R: rejected
+PASS  ff-R3-control: P held as a group or session by another process before R: rejected
+PASS  ff-R3-control: /proc/P existed before R: rejected
+PASS  ff-R1-reuse: a SIGKILL to another group (50) whose members include R: rejected
+PASS  ff-R1-reuse: a kill of -50, a group whose members include R: rejected
+PASS  ff-R1-control: a SIGKILL to another group (50) whose members include R (pid 8): rejected
+PASS  ff-R3-reuse: a second SIGKILL from _keeper_cleanup, to another group (50) whose members include R: rejected
+PASS  ff-R3-control: a SIGKILL from _keeper_cleanup to another group (50) whose members include R (pid 7): rejected
+PASS  R1: a group signal recorded without its group's members: rejected
+PASS  control: extract-tree.py with its final walk patched to make nothing: exit 0
+PASS  extract-tree.py: an empty directory not in the tree, made just before its final check: exit 2, named
 FAIL  the outside sentinel is unchanged at the end
 checks failed: 25
 exit 1
@@ -466,9 +502,9 @@ PASS  a clone without the seven heads: exit 2, NEW_ROOT not created (checked fir
 PASS  tree-check: a tree of regular files passes (exit 0)
 PASS  tree-check: a tree with a symlink to outside is refused (exit 2)
 PASS  tree-check: the seven heads hold regular files only
-mkdir: cannot create directory '<scratch>/ct13s-fixture/fakegit': File exists
-./check-tooling.sh: line 109: <scratch>/ct13s-fixture/fakegit/git.word: Not a directory
-FAIL  setup: fake <scratch>/ct13s-fixture/fakegit git --batch
+mkdir: cannot create directory '<scratch>/ct14s-fixture/fakegit': File exists
+./check-tooling.sh: line 109: <scratch>/ct14s-fixture/fakegit/git.word: Not a directory
+FAIL  setup: fake <scratch>/ct14s-fixture/fakegit git --batch
 FAIL  reading the objects fails (git cat-file --batch): exit 2, no launch (a fixture step before it failed)
 PASS  creating the venv fails: exit 2, no launch
 PASS    ... after all seven heads were extracted (the fake let the rest of python3 run)
@@ -654,6 +690,24 @@ PASS  ff-R3-reuse: a SIGKILL to P by kill, from _keeper_cleanup: rejected
 PASS  ff-R3-control: a second killpg of P, from another caller: rejected
 PASS  ff-R3-control: a SIGKILL to P by kill, from _keeper_cleanup: rejected
 PASS  ff-R3-reuse: the killpg of P from another caller only: rejected
+PASS  R4: a record holding 1e999 at its top level: rejected
+PASS  R4: a record holding -1e999 nested (in a list in a dict): rejected
+PASS  ff-R1-reuse: P held as a group or session by another process before R: rejected
+PASS  ff-R1-reuse: /proc/P existed before R: rejected
+PASS  ff-R1-control: P held as a group or session by another process before R: rejected
+PASS  ff-R1-control: /proc/P existed before R: rejected
+PASS  ff-R3-reuse: P held as a group or session by another process before R: rejected
+PASS  ff-R3-reuse: /proc/P existed before R: rejected
+PASS  ff-R3-control: P held as a group or session by another process before R: rejected
+PASS  ff-R3-control: /proc/P existed before R: rejected
+PASS  ff-R1-reuse: a SIGKILL to another group (50) whose members include R: rejected
+PASS  ff-R1-reuse: a kill of -50, a group whose members include R: rejected
+PASS  ff-R1-control: a SIGKILL to another group (50) whose members include R (pid 8): rejected
+PASS  ff-R3-reuse: a second SIGKILL from _keeper_cleanup, to another group (50) whose members include R: rejected
+PASS  ff-R3-control: a SIGKILL from _keeper_cleanup to another group (50) whose members include R (pid 7): rejected
+PASS  R1: a group signal recorded without its group's members: rejected
+PASS  control: extract-tree.py with its final walk patched to make nothing: exit 0
+PASS  extract-tree.py: an empty directory not in the tree, made just before its final check: exit 2, named
 PASS  the outside sentinel is unchanged at the end
 checks failed: 2
 exit 1

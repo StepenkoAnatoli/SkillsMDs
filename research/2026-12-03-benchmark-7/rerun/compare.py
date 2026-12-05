@@ -51,12 +51,14 @@ def _no_constant(name):
 
 def json_record(body):
     """One JSON object, parsed strictly: an error if it does not parse, is not an object, names a key twice, or holds
-    NaN, Infinity or -Infinity, at any depth."""
+    NaN, Infinity, -Infinity or a number too large to be finite (1e999), at any depth."""
     try:
         obj = json.loads(body, object_pairs_hook=_unique_keys, parse_constant=_no_constant)
     except ValueError:
         raise Bad(f"a JSON record does not parse: {body[:200]!r}")
     need(isinstance(obj, dict), f"a JSON record is not an object: {body[:200]!r}")
+    # a number too large for a float, such as 1e999, parses as inf, which parse_constant never sees (GPT's 10th review)
+    need(_finite(obj), f"a JSON record holds a number that is not finite: {body[:200]!r}")
     return obj
 
 
@@ -182,8 +184,15 @@ def is_int(x):
 
 
 def observer(log, reused):
-    """The skill's observer R: where it was placed, that its check passed, and what reached it. Returns (P, R)."""
+    """The skill's observer R: where it was placed, that its check passed, and what reached it. Returns (P, R).
+
+    The process groups: before R was made, no process held P as its pid, group or session (the probe's "before" line,
+    read from /proc), so no group P existed; R calls setsid() as it starts (probes/lib.py, Observer), so it leads a
+    group and session of its own, R. Which records can reach P or R is then read from each record (to_observed)."""
     p = log["before"][0]["p"]
+    before = log["before"][0]
+    need(before["exists"] == "False" and before["holders"] == [],
+         f"before R: /proc/P exists={before['exists']}, holders of P {before['holders']!r} (none expected)")
     o, after = log["observer"][0], log["after"][0]
     need((o["is_p"] == "True") is reused and (o["r"] == p) is reused, f"R={o['r']}, P={p}, R is P: {o['is_p']}")
     got = (after["pending"], after["status"])
@@ -194,24 +203,42 @@ def observer(log, reused):
     return p, o["r"]
 
 
+def group_members(rec):
+    """The pids the recorder saw in the target group just before a group signal (killpg, or kill of a negative id),
+    from /proc: its group_members, each [pid, ppid, state]. A group signal must carry them; a signal to one pid must
+    not (the recorder records them only for a group)."""
+    m = rec.get("group_members")
+    if rec["mechanism"] == "killpg" or rec["target"] < -1:
+        need(isinstance(m, list) and all(isinstance(x, list) and len(x) == 3 and is_int(x[0]) and is_int(x[1])
+                                         and isinstance(x[2], str) for x in m),
+             f"a group signal record without its group's members: {rec}")
+        return [x[0] for x in m]
+    need(m is None, f"a signal to one pid with group members: {rec}")
+    return []
+
+
 def to_observed(records, p, r):
     """Of the probe's signal records (lib.install_recorder's, for os.kill and os.killpg), the ones that can reach the
     command's id P or the observer R, all of them: every record must have that shape (kill or killpg, an int target and
-    signal, an outcome), none may be a broadcast (kill of 0 or -1), and a record reaches P or R when its target is P or
-    R, as a pid or a group (a negative kill target is a group). The caller then checks every one of them, so a record
-    more, by another mechanism, caller or role, is not passed over as unrelated (GPT's ninth review)."""
+    signal, an outcome; a group signal with its members), and none may be a broadcast (kill of 0 or -1). A record can
+    reach P or R when its target is P or R, as a pid or as a group (a negative kill target is a group), or when P or R
+    was among the members of the group it signalled, whatever that group's id (GPT's tenth review: a process's group
+    is not assumed to be its pid). The caller then checks every one of them, so a record more, by another mechanism,
+    caller, role or group, is not passed over as unrelated (GPT's ninth review)."""
     out = []
     for rec in records:
         need(rec.get("mechanism") in ("kill", "killpg") and is_int(rec.get("target")) and is_int(rec.get("signal"))
              and isinstance(rec.get("outcome"), str), f"a signal record of the wrong shape: {rec}")
         need(rec["target"] not in (0, -1), f"a broadcast signal record: {rec}")
-        if abs(rec["target"]) in (p, r):
+        members = group_members(rec)  # checked for every record, relevant or not
+        if abs(rec["target"]) in (p, r) or {p, r} & set(members):
             out.append(rec)
     return out
 
 
 def calls_from(rec, function):
-    """Whether the record's caller frames include FUNCTION (each frame is file:line:function)."""
+    """Whether the record's caller frames include FUNCTION (each frame is file:line:function). These are the strings
+    the recorder wrote from the Python stack it saw; this checks the record, it does not authenticate a call stack."""
     return isinstance(rec.get("caller"), list) and any(isinstance(c, str) and c.endswith(f":{function}")
                                                         for c in rec["caller"])
 

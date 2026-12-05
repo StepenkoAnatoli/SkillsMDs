@@ -2,7 +2,7 @@
 # check-tooling.sh HOLDSHORT_CLONE SCRATCH [--self-test=replace | --self-test=newline | --self-test=fixture]
 #
 # The negative checks of rerun-anywhere.sh, tree-check.sh, extract-tree.py and compare.py (GPT's reviews of PR #3,
-# rounds 2 to 9). SCRATCH must not exist; its parent must. Each line says what was checked and PASS or FAIL. Every
+# rounds 2 to 10). SCRATCH must not exist; its parent must. Each line says what was checked and PASS or FAIL. Every
 # check counts in "checks failed", and the exit code is 0 only if all pass.
 #
 # SCRATCH/outside is a sentinel directory holding one file, "sentinel", whose bytes are "keep\n". Every hostile
@@ -508,6 +508,50 @@ for f in ff-R3-reuse ff-R3-control; do
     "signal: {$SUP, \"mechanism\": \"kill\", \"target\": 6, \"signal\": 9, \"outcome\": \"sent\", $KC}"
 done
 mut "ff-R3-reuse: the killpg of P from another caller only" ff-R3-reuse.log 't.replace("host_execution.py:498:_keeper_cleanup", "host_execution.py:498:elsewhere", 1)'
+
+# round 10 (GPT's tenth review): a JSON number too large to be finite; the process groups read from the evidence (P
+# held by nothing before R; a group signal whose recorded members include P or R is checked whatever the group's id;
+# a group signal must carry its members); extract-tree.py's final check of the directories
+mut "R4: a record holding 1e999 at its top level" da-R4-reuse.log "t.replace('{\"mode\": \"reuse\"', '{\"extra\": 1e999, \"mode\": \"reuse\"', 1)"
+mut "R4: a record holding -1e999 nested (in a list in a dict)" da-R4-reuse.log "t.replace('\"setup\": {', '\"setup\": {\"extra\": [1, {\"x\": -1e999}], ', 1)"
+for f in ff-R1-reuse ff-R1-control ff-R3-reuse ff-R3-control; do
+  mut "$f: P held as a group or session by another process before R" "$f.log" "__import__('re').sub(r'(P=6; before R: /proc/P exists=False; [^:]*: )\[\]', r'\1[5]', t, count=1)"
+  mut "$f: /proc/P existed before R" "$f.log" 't.replace("/proc/P exists=False", "/proc/P exists=True", 1)'
+done
+RK='"session_members": [], "leader_in_proc": false, "target_in_proc": null'
+mutf "ff-R1-reuse: a SIGKILL to another group (50) whose members include R" ff-R1-reuse.log insert_line after "signal (x1): " \
+  "signal (x1): {\"role\": \"keeper\", \"mechanism\": \"killpg\", \"target\": 50, \"signal\": 9, \"outcome\": \"sent\", \"group_members\": [[6, 1, \"S\"]], $RK, $TP}"
+mutf "ff-R1-reuse: a kill of -50, a group whose members include R" ff-R1-reuse.log insert_line after "signal (x1): " \
+  "signal (x1): {\"role\": \"keeper\", \"mechanism\": \"kill\", \"target\": -50, \"signal\": 9, \"outcome\": \"sent\", \"group_members\": [[6, 1, \"S\"]], $RK, $TP}"
+mutf "ff-R1-control: a SIGKILL to another group (50) whose members include R (pid 8)" ff-R1-control.log insert_line after "signal (x1): " \
+  "signal (x1): {\"role\": \"keeper\", \"mechanism\": \"killpg\", \"target\": 50, \"signal\": 9, \"outcome\": \"sent\", \"group_members\": [[8, 1, \"S\"]], $RK, $TP}"
+mutf "ff-R3-reuse: a second SIGKILL from _keeper_cleanup, to another group (50) whose members include R" ff-R3-reuse.log insert_line after "signal: " \
+  "signal: {\"role\": \"supervisor\", \"pid\": 2, \"mechanism\": \"killpg\", \"target\": 50, \"signal\": 9, \"outcome\": \"sent\", \"group_members\": [[6, 1, \"S\"]], $RK, $KC}"
+mutf "ff-R3-control: a SIGKILL from _keeper_cleanup to another group (50) whose members include R (pid 7)" ff-R3-control.log insert_line after "signal: " \
+  "signal: {\"role\": \"supervisor\", \"pid\": 2, \"mechanism\": \"killpg\", \"target\": 50, \"signal\": 9, \"outcome\": \"sent\", \"group_members\": [[7, 1, \"S\"]], $RK, $KC}"
+mut "R1: a group signal recorded without its group's members" ff-R1-reuse.log 't.replace("\"signal\": 15, \"outcome\": \"sent\", \"group_members\": [[6, 1, \"S\"]]", "\"signal\": 15, \"outcome\": \"sent\", \"group_members\": null", 1)'
+et_wrap() { # et_wrap MAKE DEST: extract-tree.py of the first head from src.git into DEST, its final walk patched to
+  # make an empty directory first (MAKE=yes) or nothing (the control)
+  python3 -I -B - "$HERE/extract-tree.py" "$S/src.git" "${HEADS[0]}" "$2" "$1" << 'EOF'
+import os, runpy, sys
+script, clone, commit, dest, make = sys.argv[1:]
+real = os.walk
+def walk(top, *a, **k):
+    os.walk = real
+    if make == "yes":
+        os.mkdir(os.path.join(dest, "unexpected-empty-dir"))
+    return real(top, *a, **k)
+os.walk = walk
+sys.argv = [script, clone, commit, dest]
+runpy.run_path(script, run_name="__main__")
+EOF
+}
+must mkdir -- "$S/et-ctl" "$S/et-dir"
+et_wrap no "$S/et-ctl" > "$S/et-ctl.out" 2>&1; rc_ctl=$?
+et_wrap yes "$S/et-dir" > "$S/et-dir.out" 2>&1; rc_dir=$?
+check "control: extract-tree.py with its final walk patched to make nothing: exit 0" test "$rc_ctl" = 0
+check "extract-tree.py: an empty directory not in the tree, made just before its final check: exit 2, named" \
+  eval '[ "$rc_dir" = 2 ] && grep -qF "unexpected-empty-dir" "$S/et-dir.out"'
 
 check "the outside sentinel is unchanged at the end" outside_ok
 echo "checks failed: $fails"

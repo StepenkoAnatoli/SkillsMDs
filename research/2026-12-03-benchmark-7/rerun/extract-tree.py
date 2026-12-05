@@ -8,7 +8,12 @@ instead of being fetched. Each blob's bytes are hashed and must match its id; CO
 
 Only regular files (modes 100644 and 100755) are taken; any other entry, and any path that is not plain relative
 components, is refused. Every directory and file is created here, relative to DEST's descriptor and never through a
-symlink; afterwards DEST must hold exactly the tree's files. Exit 0 on success, 2 with a message on any refusal.
+symlink; afterwards DEST must hold exactly the tree: its files, as regular files, and only the directories that hold
+them (no other entry, no empty directory; GPT's tenth review). Exit 0 on success, 2 with a message on any refusal.
+
+DEST must not be changed by another process while this runs: the writes go through descriptors, but the final check
+walks DEST by path, so a concurrent change could pass it or fail it. rerun-anywhere.sh makes DEST itself, inside a
+NEW_ROOT it has just created; nothing else is meant to write there.
 """
 import hashlib
 import os
@@ -100,9 +105,10 @@ if pos != len(batch):
     die("cat-file returned more than was asked for")
 os.close(root)
 
-# DEST holds exactly the tree's files: regular files, no symlink, no other entry
+# DEST holds exactly the tree: its files as regular files, the directories that hold them, no symlink, no other entry
 want = {b"/".join(parts) for _, _, parts in entries}
-found = set()
+want_dirs = {b"/".join(parts[:i]) for _, _, parts in entries for i in range(1, len(parts))}
+found, found_dirs = set(), set()
 base = os.fsencode(dest)
 for top, dirs, files in os.walk(base, followlinks=False):
     for name in dirs + files:
@@ -110,8 +116,10 @@ for top, dirs, files in os.walk(base, followlinks=False):
         st = os.lstat(p)
         if not (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode)):
             die(f"an entry that is neither a directory nor a regular file: {p!r}")
-        if stat.S_ISREG(st.st_mode):
-            found.add(os.path.relpath(p, base))
+        (found_dirs if stat.S_ISDIR(st.st_mode) else found).add(os.path.relpath(p, base))
 if found != want:
     die(f"DEST does not hold exactly the tree: {len(found - want)} extra, {len(want - found)} missing")
+if found_dirs != want_dirs:
+    die(f"DEST does not hold exactly the tree's directories: {sorted(found_dirs - want_dirs)[:5]} extra, "
+        f"{len(want_dirs - found_dirs)} missing")
 print(f"extract-tree: {commit}: {len(entries)} files, each blob's hash checked")
