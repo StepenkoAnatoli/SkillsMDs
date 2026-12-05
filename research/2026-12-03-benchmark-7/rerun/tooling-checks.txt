@@ -1,6 +1,6 @@
-Two runs of rerun/check-tooling.sh, 2026-12-04, after GPT's round 8.
+Two runs of rerun/check-tooling.sh, 2026-12-05, after GPT's round 9.
 
-===== 1. from <home>: env GIT_DIR=<w1>/gitdir GIT_TRACE=<w1>/trace.log BASH_ENV=<w1>/benv.sh rerun/check-tooling.sh holdshort <scratch>/ct11
+===== 1. from <home>: env GIT_DIR=<w1>/gitdir GIT_TRACE=<w1>/trace.log BASH_ENV=<w1>/benv.sh rerun/check-tooling.sh holdshort <scratch>/ct13
 The clone is given as a relative path (holdshort, from its parent folder). <w1> is a watched directory that held
 only benv.sh (whose one command creates <w1>/benv-ran); the last line lists what it held after the run.
 
@@ -47,6 +47,8 @@ PASS    ... each head's files, bytes and exec bits, are the reference's (no attr
 PASS  control: a global configuration's uploadpack.packObjectsHook runs on such a fetch (the marker written, the seven commits fetched)
 PASS  the harness's fetch from a clone whose own configuration sets uploadpack.packObjectsHook (writing into the sentinel directory): the hook does not run, it is unchanged
 PASS    ... and the seven commits were fetched
+PASS  CONTAIN naming a wrapper whose path holds spaces, through the re-execution: exit 0, it is unchanged
+PASS    ... the stub timeout saw all twenty launches, each through that wrapper, its path whole
 PASS  the historical rerun against itself: exit 0
 PASS  an empty summary: rejected
 PASS  a summary missing one run: rejected
@@ -189,18 +191,41 @@ PASS  R1 control: the SIGTERM to P's group recorded twice (x2): rejected
 PASS  R1: the SIGTERM to the reused group recorded twice (x2): rejected
 PASS  R3 control: the supervisor's killpg of P is SIGTERM, not SIGKILL: rejected
 PASS  R13 control: the heartbeat names one key as 1 and as True: rejected
+PASS  R4: a record holding NaN at its top level: rejected
+PASS  R4: a record holding NaN nested (in a list in a dict): rejected
+PASS  R4: a record holding Infinity at its top level: rejected
+PASS  R4: a record holding Infinity nested (in a list in a dict): rejected
+PASS  R4: a record holding -Infinity at its top level: rejected
+PASS  R4: a record holding -Infinity nested (in a list in a dict): rejected
+PASS  R1: a signal record holding NaN: rejected
+PASS  R13 control: the heartbeat holding a float that is not finite (1e999): rejected
+PASS  ff-R1-reuse: a SIGKILL to P by kill, not killpg: rejected
+PASS  ff-R1-reuse: a SIGKILL to P's group by kill of -P: rejected
+PASS  ff-R1-reuse: a killpg of P from another caller: rejected
+PASS  ff-R1-reuse: a broadcast signal (kill of -1): rejected
+PASS  ff-R1-control: a SIGKILL to P by kill, not killpg: rejected
+PASS  ff-R1-control: a SIGKILL to P's group by kill of -P: rejected
+PASS  ff-R1-control: a killpg of P from another caller: rejected
+PASS  ff-R1-control: a broadcast signal (kill of -1): rejected
+PASS  ff-R1-control: a SIGKILL to the observer R (pid 8): rejected
+PASS  R1: a signal record with no target: rejected
+PASS  ff-R3-reuse: a second killpg of P, from another caller: rejected
+PASS  ff-R3-reuse: a SIGKILL to P by kill, from _keeper_cleanup: rejected
+PASS  ff-R3-control: a second killpg of P, from another caller: rejected
+PASS  ff-R3-control: a SIGKILL to P by kill, from _keeper_cleanup: rejected
+PASS  ff-R3-reuse: the killpg of P from another caller only: rejected
 PASS  the outside sentinel is unchanged at the end
 checks failed: 0
 exit 0
 after the run, the watched directory holds: benv.sh 
 
-===== 2. rerun/check-tooling.sh <hostile clone> <scratch>/ct11h
+===== 2. rerun/check-tooling.sh <hostile clone> <scratch>/ct13h
 <hostile clone>: a clone of the Holdshort clone whose .git/info/attributes is '* filter=evil', '*.md export-ignore' and
 '*.py text eol=crlf', whose filter.evil.smudge creates <w2>/smudge-ran, whose uploadpack.packObjectsHook creates
 <w2>/hook-ran and then runs pack-objects, and whose replacement ref swaps ff1ebfa for d301f9d. Controls, before the run:
 control 1: a plain git archive of that clone ran the smudge: smudge-ran 
 control 2: a fetch from that clone with the same hook in a global configuration ran it: [hook-ran ]; the clone's own hook did not: []
-(<w3> is a second watched directory, for the control's hook; the smudge's marker was removed after control 1.) The
+(The control's hook writes into a second watched directory; the smudge's marker was removed after control 1.) The
 last line lists what <w2> held after the run.
 
 PASS  the harness runs with only PATH (and bash's PWD, OLDPWD, SHLVL) in its environment
@@ -246,6 +271,8 @@ PASS    ... each head's files, bytes and exec bits, are the reference's (no attr
 PASS  control: a global configuration's uploadpack.packObjectsHook runs on such a fetch (the marker written, the seven commits fetched)
 PASS  the harness's fetch from a clone whose own configuration sets uploadpack.packObjectsHook (writing into the sentinel directory): the hook does not run, it is unchanged
 PASS    ... and the seven commits were fetched
+PASS  CONTAIN naming a wrapper whose path holds spaces, through the re-execution: exit 0, it is unchanged
+PASS    ... the stub timeout saw all twenty launches, each through that wrapper, its path whole
 PASS  the historical rerun against itself: exit 0
 PASS  an empty summary: rejected
 PASS  a summary missing one run: rejected
@@ -388,6 +415,29 @@ PASS  R1 control: the SIGTERM to P's group recorded twice (x2): rejected
 PASS  R1: the SIGTERM to the reused group recorded twice (x2): rejected
 PASS  R3 control: the supervisor's killpg of P is SIGTERM, not SIGKILL: rejected
 PASS  R13 control: the heartbeat names one key as 1 and as True: rejected
+PASS  R4: a record holding NaN at its top level: rejected
+PASS  R4: a record holding NaN nested (in a list in a dict): rejected
+PASS  R4: a record holding Infinity at its top level: rejected
+PASS  R4: a record holding Infinity nested (in a list in a dict): rejected
+PASS  R4: a record holding -Infinity at its top level: rejected
+PASS  R4: a record holding -Infinity nested (in a list in a dict): rejected
+PASS  R1: a signal record holding NaN: rejected
+PASS  R13 control: the heartbeat holding a float that is not finite (1e999): rejected
+PASS  ff-R1-reuse: a SIGKILL to P by kill, not killpg: rejected
+PASS  ff-R1-reuse: a SIGKILL to P's group by kill of -P: rejected
+PASS  ff-R1-reuse: a killpg of P from another caller: rejected
+PASS  ff-R1-reuse: a broadcast signal (kill of -1): rejected
+PASS  ff-R1-control: a SIGKILL to P by kill, not killpg: rejected
+PASS  ff-R1-control: a SIGKILL to P's group by kill of -P: rejected
+PASS  ff-R1-control: a killpg of P from another caller: rejected
+PASS  ff-R1-control: a broadcast signal (kill of -1): rejected
+PASS  ff-R1-control: a SIGKILL to the observer R (pid 8): rejected
+PASS  R1: a signal record with no target: rejected
+PASS  ff-R3-reuse: a second killpg of P, from another caller: rejected
+PASS  ff-R3-reuse: a SIGKILL to P by kill, from _keeper_cleanup: rejected
+PASS  ff-R3-control: a second killpg of P, from another caller: rejected
+PASS  ff-R3-control: a SIGKILL to P by kill, from _keeper_cleanup: rejected
+PASS  ff-R3-reuse: the killpg of P from another caller only: rejected
 PASS  the outside sentinel is unchanged at the end
 checks failed: 0
 exit 0

@@ -10,6 +10,7 @@ the reason text must be identical between the refused and the sent case, as the 
 per run; exits 0 only if every check passes in both reruns."""
 import ast
 import json
+import math
 import os
 import re
 import sys
@@ -43,20 +44,39 @@ def _unique_keys(pairs):
     return obj
 
 
+def _no_constant(name):
+    """parse_constant: json.loads accepts NaN, Infinity and -Infinity, which JSON does not have (GPT's ninth review)."""
+    raise Bad(f"a JSON record holds {name}, which is not JSON")
+
+
 def json_record(body):
-    """One JSON object, parsed strictly: an error if it does not parse, is not an object, or names a key twice."""
+    """One JSON object, parsed strictly: an error if it does not parse, is not an object, names a key twice, or holds
+    NaN, Infinity or -Infinity, at any depth."""
     try:
-        obj = json.loads(body, object_pairs_hook=_unique_keys)
+        obj = json.loads(body, object_pairs_hook=_unique_keys, parse_constant=_no_constant)
     except ValueError:
         raise Bad(f"a JSON record does not parse: {body[:200]!r}")
     need(isinstance(obj, dict), f"a JSON record is not an object: {body[:200]!r}")
     return obj
 
 
+def _finite(value):
+    """Whether every float in a parsed literal, at any depth, is finite (a literal such as 1e999 is infinite)."""
+    if isinstance(value, float):
+        return math.isfinite(value)
+    if isinstance(value, complex):
+        return math.isfinite(value.real) and math.isfinite(value.imag)
+    if isinstance(value, dict):
+        return all(_finite(k) and _finite(v) for k, v in value.items())
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return all(_finite(v) for v in value)
+    return True
+
+
 def strict_literal(text):
-    """A Python literal (the probes print dicts with repr), with no dict, at any depth, naming a key twice. Keys are
-    compared as a dict compares them, so 1, 1.0 and True are one key (GPT's eighth review), and a dict that unpacks
-    another (**) is an error."""
+    """A Python literal (the probes print dicts with repr), with no dict, at any depth, naming a key twice, and no
+    float that is not finite (as JSON records may hold no NaN or Infinity). Keys are compared as a dict compares them,
+    so 1, 1.0 and True are one key (GPT's eighth review), and a dict that unpacks another (**) is an error."""
     try:
         tree = ast.parse(text, mode="eval")
         for node in ast.walk(tree):
@@ -67,9 +87,11 @@ def strict_literal(text):
                     key = ast.literal_eval(k)
                     need(key not in seen, f"a dict names the key {key!r} twice (as a dict compares keys): {text[:200]!r}")
                     seen[key] = True
-        return ast.literal_eval(tree)
+        value = ast.literal_eval(tree)
     except (SyntaxError, ValueError, TypeError, MemoryError, RecursionError):
         raise Bad(f"not a Python literal: {text[:200]!r}")
+    need(_finite(value), f"a literal holds a float that is not finite: {text[:200]!r}")
+    return value
 
 
 PARSE = {"str": str, "int": int, "json": json_record, "literal": strict_literal}
@@ -172,14 +194,40 @@ def observer(log, reused):
     return p, o["r"]
 
 
+def to_observed(records, p, r):
+    """Of the probe's signal records (lib.install_recorder's, for os.kill and os.killpg), the ones that can reach the
+    command's id P or the observer R, all of them: every record must have that shape (kill or killpg, an int target and
+    signal, an outcome), none may be a broadcast (kill of 0 or -1), and a record reaches P or R when its target is P or
+    R, as a pid or a group (a negative kill target is a group). The caller then checks every one of them, so a record
+    more, by another mechanism, caller or role, is not passed over as unrelated (GPT's ninth review)."""
+    out = []
+    for rec in records:
+        need(rec.get("mechanism") in ("kill", "killpg") and is_int(rec.get("target")) and is_int(rec.get("signal"))
+             and isinstance(rec.get("outcome"), str), f"a signal record of the wrong shape: {rec}")
+        need(rec["target"] not in (0, -1), f"a broadcast signal record: {rec}")
+        if abs(rec["target"]) in (p, r):
+            out.append(rec)
+    return out
+
+
+def calls_from(rec, function):
+    """Whether the record's caller frames include FUNCTION (each frame is file:line:function)."""
+    return isinstance(rec.get("caller"), list) and any(isinstance(c, str) and c.endswith(f":{function}")
+                                                        for c in rec["caller"])
+
+
 def ff_r1(text, reused):
     log = read_log(text, R1)
     p, r = observer(log, reused)
     need(log["pid"][0]["p"] == p, "P differs between lines")
-    group = [s["rec"] for s in log["signals"] for _ in range(s["n"])
-             if s["rec"].get("mechanism") == "killpg" and s["rec"].get("target") == p]
-    sigs = [s.get("signal") for s in group]
-    need(all(is_int(x) for x in sigs), f"killpg signals to {p}: {sigs}")
+    # h1.py prints a run of N identical records once, as (xN): each counts N times
+    group = to_observed([s["rec"] for s in log["signals"] for _ in range(s["n"])], p, r)
+    # every signal that can reach P or R is the keeper's killpg of P's group from _terminate_posix; G's own SIGKILL
+    # (another pid) is not one of them
+    need(all(s.get("role") == "keeper" and s["mechanism"] == "killpg" and s["target"] == p
+             and calls_from(s, "_terminate_posix") for s in group),
+         f"a signal that can reach P={p} or R={r} that is not the keeper's killpg of P's group: {group}")
+    sigs = [s["signal"] for s in group]
     if reused:  # SIGTERM and then SIGKILL went to P's group id, and R, alone in it, received them
         need(sigs == [15, 9], f"killpg signals to {p}, in order: {sigs}")
         need(all(s.get("outcome") == "sent" and [m[0] for m in s["group_members"]] == [r] for s in group),
@@ -196,12 +244,16 @@ def ff_r1(text, reused):
 def ff_r3(text, reused):
     log = read_log(text, R3)
     p, r = observer(log, reused)
-    calls = [x["rec"] for x in log["records"] if x["tag"] == "signal" and x["rec"].get("mechanism") == "killpg"
-             and any("_keeper_cleanup" in c for c in (x["rec"].get("caller") or []))]
-    need(len(calls) == 1 and calls[0].get("target") == p, f"expected one killpg of {p} from _keeper_cleanup, got {calls}")
+    # every signal record that can reach P or R: exactly one, the supervisor's killpg of P's group from
+    # _keeper_cleanup; its other signal (to the keeper's own group) is not one of them
+    calls = to_observed([x["rec"] for x in log["records"] if x["tag"] == "signal"], p, r)
+    need(len(calls) == 1 and calls[0].get("role") == "supervisor" and calls[0]["mechanism"] == "killpg"
+         and calls[0]["target"] == p and calls_from(calls[0], "_keeper_cleanup"),
+         f"expected one signal that can reach P={p} or R={r}, the supervisor's killpg of P from _keeper_cleanup, "
+         f"got {calls}")
     s = calls[0]
     # the supervisor's SIGKILL to the id, in the reuse and in the control alike (GPT's eighth review)
-    need(is_int(s.get("signal")) and s["signal"] == 9, f"the supervisor's killpg of {p} is not SIGKILL: {s}")
+    need(s["signal"] == 9, f"the supervisor's killpg of {p} is not SIGKILL: {s}")
     if reused:  # it reached R, alone in that group
         need(s.get("outcome") == "sent" and [m[0] for m in s["group_members"]] == [r],
              f"the supervisor's killpg did not reach R's group: {s}")

@@ -1,6 +1,6 @@
-rerun/check-tooling.sh <holdshort clone> <scratch>/ct11s-<mode> --self-test=<mode>, 2026-12-04, after GPT's round 8.
+rerun/check-tooling.sh <holdshort clone> <scratch>/ct13s-<mode> --self-test=<mode>, 2026-12-05, after GPT's round 9.
 With replace the sentinel's text is replaced, with newline a newline is only appended: either way every check that
-includes the sentinel (24) must fail, and the exit code must be 1; the two runs failed the same 24 checks. With
+includes the sentinel (25) must fail, and the exit code must be 1; the two runs failed the same 25 checks. With
 fixture, one fixture step is made to fail (a file, written by put, where the fake git's folder is made): that step
 and the check that depends on it must fail, and the exit code must be 1.
 
@@ -50,6 +50,8 @@ PASS    ... each head's files, bytes and exec bits, are the reference's (no attr
 PASS  control: a global configuration's uploadpack.packObjectsHook runs on such a fetch (the marker written, the seven commits fetched)
 FAIL  the harness's fetch from a clone whose own configuration sets uploadpack.packObjectsHook (writing into the sentinel directory): the hook does not run, it is unchanged
 PASS    ... and the seven commits were fetched
+FAIL  CONTAIN naming a wrapper whose path holds spaces, through the re-execution: exit 0, it is unchanged
+PASS    ... the stub timeout saw all twenty launches, each through that wrapper, its path whole
 PASS  the historical rerun against itself: exit 0
 PASS  an empty summary: rejected
 PASS  a summary missing one run: rejected
@@ -192,8 +194,31 @@ PASS  R1 control: the SIGTERM to P's group recorded twice (x2): rejected
 PASS  R1: the SIGTERM to the reused group recorded twice (x2): rejected
 PASS  R3 control: the supervisor's killpg of P is SIGTERM, not SIGKILL: rejected
 PASS  R13 control: the heartbeat names one key as 1 and as True: rejected
+PASS  R4: a record holding NaN at its top level: rejected
+PASS  R4: a record holding NaN nested (in a list in a dict): rejected
+PASS  R4: a record holding Infinity at its top level: rejected
+PASS  R4: a record holding Infinity nested (in a list in a dict): rejected
+PASS  R4: a record holding -Infinity at its top level: rejected
+PASS  R4: a record holding -Infinity nested (in a list in a dict): rejected
+PASS  R1: a signal record holding NaN: rejected
+PASS  R13 control: the heartbeat holding a float that is not finite (1e999): rejected
+PASS  ff-R1-reuse: a SIGKILL to P by kill, not killpg: rejected
+PASS  ff-R1-reuse: a SIGKILL to P's group by kill of -P: rejected
+PASS  ff-R1-reuse: a killpg of P from another caller: rejected
+PASS  ff-R1-reuse: a broadcast signal (kill of -1): rejected
+PASS  ff-R1-control: a SIGKILL to P by kill, not killpg: rejected
+PASS  ff-R1-control: a SIGKILL to P's group by kill of -P: rejected
+PASS  ff-R1-control: a killpg of P from another caller: rejected
+PASS  ff-R1-control: a broadcast signal (kill of -1): rejected
+PASS  ff-R1-control: a SIGKILL to the observer R (pid 8): rejected
+PASS  R1: a signal record with no target: rejected
+PASS  ff-R3-reuse: a second killpg of P, from another caller: rejected
+PASS  ff-R3-reuse: a SIGKILL to P by kill, from _keeper_cleanup: rejected
+PASS  ff-R3-control: a second killpg of P, from another caller: rejected
+PASS  ff-R3-control: a SIGKILL to P by kill, from _keeper_cleanup: rejected
+PASS  ff-R3-reuse: the killpg of P from another caller only: rejected
 FAIL  the outside sentinel is unchanged at the end
-checks failed: 24
+checks failed: 25
 exit 1
 
 ===== --self-test=newline
@@ -242,6 +267,8 @@ PASS    ... each head's files, bytes and exec bits, are the reference's (no attr
 PASS  control: a global configuration's uploadpack.packObjectsHook runs on such a fetch (the marker written, the seven commits fetched)
 FAIL  the harness's fetch from a clone whose own configuration sets uploadpack.packObjectsHook (writing into the sentinel directory): the hook does not run, it is unchanged
 PASS    ... and the seven commits were fetched
+FAIL  CONTAIN naming a wrapper whose path holds spaces, through the re-execution: exit 0, it is unchanged
+PASS    ... the stub timeout saw all twenty launches, each through that wrapper, its path whole
 PASS  the historical rerun against itself: exit 0
 PASS  an empty summary: rejected
 PASS  a summary missing one run: rejected
@@ -384,8 +411,31 @@ PASS  R1 control: the SIGTERM to P's group recorded twice (x2): rejected
 PASS  R1: the SIGTERM to the reused group recorded twice (x2): rejected
 PASS  R3 control: the supervisor's killpg of P is SIGTERM, not SIGKILL: rejected
 PASS  R13 control: the heartbeat names one key as 1 and as True: rejected
+PASS  R4: a record holding NaN at its top level: rejected
+PASS  R4: a record holding NaN nested (in a list in a dict): rejected
+PASS  R4: a record holding Infinity at its top level: rejected
+PASS  R4: a record holding Infinity nested (in a list in a dict): rejected
+PASS  R4: a record holding -Infinity at its top level: rejected
+PASS  R4: a record holding -Infinity nested (in a list in a dict): rejected
+PASS  R1: a signal record holding NaN: rejected
+PASS  R13 control: the heartbeat holding a float that is not finite (1e999): rejected
+PASS  ff-R1-reuse: a SIGKILL to P by kill, not killpg: rejected
+PASS  ff-R1-reuse: a SIGKILL to P's group by kill of -P: rejected
+PASS  ff-R1-reuse: a killpg of P from another caller: rejected
+PASS  ff-R1-reuse: a broadcast signal (kill of -1): rejected
+PASS  ff-R1-control: a SIGKILL to P by kill, not killpg: rejected
+PASS  ff-R1-control: a SIGKILL to P's group by kill of -P: rejected
+PASS  ff-R1-control: a killpg of P from another caller: rejected
+PASS  ff-R1-control: a broadcast signal (kill of -1): rejected
+PASS  ff-R1-control: a SIGKILL to the observer R (pid 8): rejected
+PASS  R1: a signal record with no target: rejected
+PASS  ff-R3-reuse: a second killpg of P, from another caller: rejected
+PASS  ff-R3-reuse: a SIGKILL to P by kill, from _keeper_cleanup: rejected
+PASS  ff-R3-control: a second killpg of P, from another caller: rejected
+PASS  ff-R3-control: a SIGKILL to P by kill, from _keeper_cleanup: rejected
+PASS  ff-R3-reuse: the killpg of P from another caller only: rejected
 FAIL  the outside sentinel is unchanged at the end
-checks failed: 24
+checks failed: 25
 exit 1
 
 ===== --self-test=fixture
@@ -416,9 +466,9 @@ PASS  a clone without the seven heads: exit 2, NEW_ROOT not created (checked fir
 PASS  tree-check: a tree of regular files passes (exit 0)
 PASS  tree-check: a tree with a symlink to outside is refused (exit 2)
 PASS  tree-check: the seven heads hold regular files only
-mkdir: cannot create directory '<scratch>/ct11s-fixture/fakegit': File exists
-./check-tooling.sh: line 109: <scratch>/ct11s-fixture/fakegit/git.word: Not a directory
-FAIL  setup: fake <scratch>/ct11s-fixture/fakegit git --batch
+mkdir: cannot create directory '<scratch>/ct13s-fixture/fakegit': File exists
+./check-tooling.sh: line 109: <scratch>/ct13s-fixture/fakegit/git.word: Not a directory
+FAIL  setup: fake <scratch>/ct13s-fixture/fakegit git --batch
 FAIL  reading the objects fails (git cat-file --batch): exit 2, no launch (a fixture step before it failed)
 PASS  creating the venv fails: exit 2, no launch
 PASS    ... after all seven heads were extracted (the fake let the rest of python3 run)
@@ -437,6 +487,8 @@ PASS    ... each head's files, bytes and exec bits, are the reference's (no attr
 PASS  control: a global configuration's uploadpack.packObjectsHook runs on such a fetch (the marker written, the seven commits fetched)
 PASS  the harness's fetch from a clone whose own configuration sets uploadpack.packObjectsHook (writing into the sentinel directory): the hook does not run, it is unchanged
 PASS    ... and the seven commits were fetched
+PASS  CONTAIN naming a wrapper whose path holds spaces, through the re-execution: exit 0, it is unchanged
+PASS    ... the stub timeout saw all twenty launches, each through that wrapper, its path whole
 PASS  the historical rerun against itself: exit 0
 PASS  an empty summary: rejected
 PASS  a summary missing one run: rejected
@@ -579,6 +631,29 @@ PASS  R1 control: the SIGTERM to P's group recorded twice (x2): rejected
 PASS  R1: the SIGTERM to the reused group recorded twice (x2): rejected
 PASS  R3 control: the supervisor's killpg of P is SIGTERM, not SIGKILL: rejected
 PASS  R13 control: the heartbeat names one key as 1 and as True: rejected
+PASS  R4: a record holding NaN at its top level: rejected
+PASS  R4: a record holding NaN nested (in a list in a dict): rejected
+PASS  R4: a record holding Infinity at its top level: rejected
+PASS  R4: a record holding Infinity nested (in a list in a dict): rejected
+PASS  R4: a record holding -Infinity at its top level: rejected
+PASS  R4: a record holding -Infinity nested (in a list in a dict): rejected
+PASS  R1: a signal record holding NaN: rejected
+PASS  R13 control: the heartbeat holding a float that is not finite (1e999): rejected
+PASS  ff-R1-reuse: a SIGKILL to P by kill, not killpg: rejected
+PASS  ff-R1-reuse: a SIGKILL to P's group by kill of -P: rejected
+PASS  ff-R1-reuse: a killpg of P from another caller: rejected
+PASS  ff-R1-reuse: a broadcast signal (kill of -1): rejected
+PASS  ff-R1-control: a SIGKILL to P by kill, not killpg: rejected
+PASS  ff-R1-control: a SIGKILL to P's group by kill of -P: rejected
+PASS  ff-R1-control: a killpg of P from another caller: rejected
+PASS  ff-R1-control: a broadcast signal (kill of -1): rejected
+PASS  ff-R1-control: a SIGKILL to the observer R (pid 8): rejected
+PASS  R1: a signal record with no target: rejected
+PASS  ff-R3-reuse: a second killpg of P, from another caller: rejected
+PASS  ff-R3-reuse: a SIGKILL to P by kill, from _keeper_cleanup: rejected
+PASS  ff-R3-control: a second killpg of P, from another caller: rejected
+PASS  ff-R3-control: a SIGKILL to P by kill, from _keeper_cleanup: rejected
+PASS  ff-R3-reuse: the killpg of P from another caller only: rejected
 PASS  the outside sentinel is unchanged at the end
 checks failed: 2
 exit 1

@@ -163,14 +163,20 @@ setting that acts when a process starts (such as `LD_PRELOAD` on the first bash,
   line the probe does not print there (a line no probe prints, a second result, a record that is not JSON at all,
   with or without a brace), a missing line, a log cut short (no final newline), or a containment line other than
   `CONTAINMENT: empty, removed` is rejected. Every JSON record is parsed strictly: one that names a key twice, at any
-  depth, is rejected (`json.loads` would keep the last value). The values a probe prints with `repr` (R13's heartbeat,
-  R1's cleanup record and the like) are parsed as Python literals the same way, keys compared as a dict compares them
-  (so `1` and `True` are one key). From those records, the result. That includes the observer:
+  depth, is rejected (`json.loads` would keep the last value), and so is one holding `NaN`, `Infinity` or
+  `-Infinity`, which `json.loads` accepts and JSON does not have. The values a probe prints with `repr` (R13's
+  heartbeat, R1's cleanup record and the like) are parsed as Python literals the same way, keys compared as a dict
+  compares them (so `1` and `True` are one key), and with no float that is not finite. From those records, the result.
+  That includes the observer:
   - for R1, R3 and R4, that it took the reaped id and was killed (in the controls, that it did not and was not). For
     R1 also that SIGTERM and then SIGKILL, in that order, went to its group; in R1's control exactly one SIGTERM, which
     found no process (`ff1ebfa`'s cleanup sends SIGKILL only to a group still alive after the grace period). A record
     R1's probe prints once for a run of identical ones (`signal (x2)`) counts as often as it says. In both of R3's
-    cases the supervisor's signal to the id is SIGKILL;
+    cases the supervisor's signal to the id is SIGKILL. For R1 and R3, every signal record that could reach P or the
+    observer (its target P or R, as a pid or a group) is checked, not only the expected ones: each must be the
+    expected `killpg` of P's group, from the expected function and role, so a record more, by another mechanism,
+    caller or role, is rejected; a broadcast (`kill` of 0 or -1) or a record of the wrong shape is rejected too. Other
+    signals, such as R1's SIGKILL to its own descendant G, are left alone;
   - for R2's control, that no replacement was signalled and each is alive;
   - for R13, one verdict, the heartbeat and the keeper's signal count; every line after the count is a signal record,
     and there must be exactly that many (up to the eight the probe prints), each a nonzero integer signal (a JSON
@@ -186,9 +192,9 @@ It needs Linux with unprivileged user and PID namespaces, and root for the two `
 65534. Every probe that signals runs as pid 1 of a disposable PID namespace. `CONTAIN=<wrapper>` runs each command
 through a wrapper that puts it in a fresh pids cgroup, as the original run did.
 
-Verified on 2026-12-04 with that wrapper, from a NEW_ROOT whose path contains spaces: 20 of 20 runs ended as recorded,
+Verified on 2026-12-05 with that wrapper, from a NEW_ROOT whose path contains spaces: 20 of 20 runs ended as recorded,
 and the historical logs passed the same checks (`rerun/relocated-check.txt`). `rerun/check-tooling.sh` runs the
-negative checks (186 checks, all PASS; `rerun/tooling-checks.txt`). It was run twice:
+negative checks (211 checks, all PASS; `rerun/tooling-checks.txt`). It was run twice:
 - given the clone as a relative path, and started with `GIT_DIR`, `GIT_TRACE` and `BASH_ENV` pointing into a watched
   directory, which afterwards held only the `BASH_ENV` script it was given: no git directory, no trace, and no sign that
   the script ran;
@@ -240,10 +246,18 @@ file beside its own directory; it records any probe launch and runs nothing.
   left; a log cut short. For the controls: R1's one SIGTERM changed to SIGKILL, a SIGKILL added after it, and the
   SIGTERM counted twice (`x2`, also in the reuse case); R3's SIGKILL changed to SIGTERM. In the summary: a run listed
   twice, an unexpected run, the closing line missing, a run line after it, a run line with no space after `===`, and a
-  malformed entry (`rc=0x`) before and after a run's genuine one.
+  malformed entry (`rc=0x`) before and after a run's genuine one. And: a record holding `NaN`, `Infinity` or
+  `-Infinity`, at its top level and nested; a heartbeat holding `1e999`; in R1 (reuse and control) a SIGKILL to P by
+  `kill`, a SIGKILL to P's group by `kill` of -P, a `killpg` of P from another caller, a `kill` of -1, and in the
+  control a SIGKILL to R; a signal record with no target; in R3 (both cases) a second `killpg` of P from another
+  caller, a SIGKILL to P by `kill`, and the one `killpg` of P from another function.
+- `CONTAIN` naming a wrapper whose path holds spaces passes through the re-execution under `env -i` as one word: all
+  twenty launches go through it. (Unquoted, `env` would run the second half of the path as the command;
+  `"${CONTAIN:+...}"` would give `env` an empty command name when `CONTAIN` is not set. The form used,
+  `${CONTAIN+"CONTAIN=$CONTAIN"}`, gives one word when it is set and none when it is not.)
 - Every check counts in the failure count, the sentinel's included, and a final check reads the sentinel again,
   byte for byte. `check-tooling.sh --self-test=replace` changes the sentinel's text and `--self-test=newline` only
-  appends a newline: in each, the 24 checks that include the sentinel fail and the exit code is 1.
+  appends a newline: in each, the 25 checks that include the sentinel fail and the exit code is 1.
   `--self-test=fixture` makes one fixture step fail (a file where the fake git's folder is made): that step and the
   check that depends on it fail, and the exit code is 1
   (`rerun/tooling-selftest.txt`).

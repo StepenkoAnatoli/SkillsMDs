@@ -2,7 +2,7 @@
 # check-tooling.sh HOLDSHORT_CLONE SCRATCH [--self-test=replace | --self-test=newline | --self-test=fixture]
 #
 # The negative checks of rerun-anywhere.sh, tree-check.sh, extract-tree.py and compare.py (GPT's reviews of PR #3,
-# rounds 2 to 8). SCRATCH must not exist; its parent must. Each line says what was checked and PASS or FAIL. Every
+# rounds 2 to 9). SCRATCH must not exist; its parent must. Each line says what was checked and PASS or FAIL. Every
 # check counts in "checks failed", and the exit code is 0 only if all pass.
 #
 # SCRATCH/outside is a sentinel directory holding one file, "sentinel", whose bytes are "keep\n". Every hostile
@@ -306,6 +306,20 @@ fetch_heads "$S/hookfetch.git" "$S/hookclone"
 check "the harness's fetch from a clone whose own configuration sets uploadpack.packObjectsHook (writing into the sentinel directory): the hook does not run, it is unchanged" \
   outside_ok
 check "  ... and the seven commits were fetched" has_heads "$S/hookfetch.git"
+# CONTAIN naming a wrapper whose path holds spaces, through the re-execution under env -i (another variable in the
+# environment makes the script re-execute itself): CONTAIN stays one word, and every launch goes through the wrapper
+# (GPT's ninth review)
+must mkdir -- "$S/con tain dir" && write_from "$S/con tain dir/wrap per" << 'EOF'
+#!/bin/sh
+exit 0
+EOF
+must chmod +x -- "$S/con tain dir/wrap per"
+rm -f -- "$S/canary"
+PATH="$S/stub:$PATH" CONTAIN="$S/con tain dir/wrap per" FORCE_REEXEC=1 "$HERE/rerun-anywhere.sh" "$CLONE" "$S/root12" \
+  > "$S/containspace.out" 2>&1; rc=$?
+check "CONTAIN naming a wrapper whose path holds spaces, through the re-execution: exit 0, it is unchanged" and_outside test "$rc" = 0
+check "  ... the stub timeout saw all twenty launches, each through that wrapper, its path whole" \
+  test "$(grep -cF -- "600 $S/con tain dir/wrap per rr-" "$S/canary" 2> /dev/null)" = 20
 
 # 5. compare.py rejects incomplete or contradicting evidence (copies of the historical rerun, altered)
 cmp_rc() { python3 -I "$HERE/compare.py" "$HERE/summary.txt" "$1" > "$S/cmp.out" 2>&1; echo $?; }
@@ -461,6 +475,39 @@ mut "R1: the SIGTERM to the reused group recorded twice (x2)" ff-R1-reuse.log 't
 mut "R3 control: the supervisor's killpg of P is SIGTERM, not SIGKILL" ff-R3-control.log "t.replace(\"${KPG}9\", \"${KPG}15\")"
 # a dict key named twice as a dict compares keys (1 and True), which repr() would tell apart
 mut "R13 control: the heartbeat names one key as 1 and as True" dc-R13-control.log 't.replace("{\x27before\x27", "{1: 0, True: 1, \x27before\x27", 1)'
+
+# round 9 (GPT's ninth review): JSON has no NaN or Infinity, at any depth; and every signal record that can reach P or
+# R is checked, so a record more, by another mechanism, caller or role, is not passed over
+for c in NaN Infinity -Infinity; do
+  mut "R4: a record holding $c at its top level" da-R4-reuse.log "t.replace('{\"mode\": \"reuse\"', '{\"extra\": $c, \"mode\": \"reuse\"', 1)"
+  mut "R4: a record holding $c nested (in a list in a dict)" da-R4-reuse.log "t.replace('\"setup\": {', '\"setup\": {\"extra\": [1, {\"x\": $c}], ', 1)"
+done
+mut "R1: a signal record holding NaN" ff-R1-reuse.log "t.replace('\"leader_in_proc\": true', '\"leader_in_proc\": NaN', 1)"
+mut "R13 control: the heartbeat holding a float that is not finite (1e999)" dc-R13-control.log "t.replace(\"{'before': (\", \"{'before': (1e999, \", 1)"
+KEEPER='"role": "keeper", "group_members": null, "session_members": null, "leader_in_proc": null, "target_in_proc": null'
+TP='"caller": ["host_execution.py:267:_signal_group", "host_execution.py:279:_terminate_posix"]'
+for f in ff-R1-reuse ff-R1-control; do
+  mutf "$f: a SIGKILL to P by kill, not killpg" "$f.log" insert_line after "signal (x1): " \
+    "signal (x1): {$KEEPER, \"mechanism\": \"kill\", \"target\": 6, \"signal\": 9, \"outcome\": \"sent\", $TP}"
+  mutf "$f: a SIGKILL to P's group by kill of -P" "$f.log" insert_line after "signal (x1): " \
+    "signal (x1): {$KEEPER, \"mechanism\": \"kill\", \"target\": -6, \"signal\": 9, \"outcome\": \"sent\", $TP}"
+  mutf "$f: a killpg of P from another caller" "$f.log" insert_line after "signal (x1): " \
+    "signal (x1): {$KEEPER, \"mechanism\": \"killpg\", \"target\": 6, \"signal\": 15, \"outcome\": \"sent\", \"caller\": [\"host_execution.py:267:_signal_group\", \"host_execution.py:999:elsewhere\"]}"
+  mutf "$f: a broadcast signal (kill of -1)" "$f.log" insert_line after "signal (x1): " \
+    "signal (x1): {$KEEPER, \"mechanism\": \"kill\", \"target\": -1, \"signal\": 9, \"outcome\": \"sent\", $TP}"
+done
+mutf "ff-R1-control: a SIGKILL to the observer R (pid 8)" ff-R1-control.log insert_line after "signal (x1): " \
+  "signal (x1): {$KEEPER, \"mechanism\": \"kill\", \"target\": 8, \"signal\": 9, \"outcome\": \"sent\", $TP}"
+mut "R1: a signal record with no target" ff-R1-reuse.log "t.replace('\"mechanism\": \"kill\", \"target\": 7, ', '\"mechanism\": \"kill\", ', 1)"
+SUP='"role": "supervisor", "pid": 2, "group_members": [], "session_members": [], "leader_in_proc": false, "target_in_proc": null'
+KC='"caller": ["host_execution.py:267:_signal_group", "host_execution.py:498:_keeper_cleanup"]'
+for f in ff-R3-reuse ff-R3-control; do
+  mutf "$f: a second killpg of P, from another caller" "$f.log" insert_line after "signal: " \
+    "signal: {$SUP, \"mechanism\": \"killpg\", \"target\": 6, \"signal\": 15, \"outcome\": \"sent\", \"caller\": [\"host_execution.py:267:_signal_group\", \"host_execution.py:408:finish\"]}"
+  mutf "$f: a SIGKILL to P by kill, from _keeper_cleanup" "$f.log" insert_line after "signal: " \
+    "signal: {$SUP, \"mechanism\": \"kill\", \"target\": 6, \"signal\": 9, \"outcome\": \"sent\", $KC}"
+done
+mut "ff-R3-reuse: the killpg of P from another caller only" ff-R3-reuse.log 't.replace("host_execution.py:498:_keeper_cleanup", "host_execution.py:498:elsewhere", 1)'
 
 check "the outside sentinel is unchanged at the end" outside_ok
 echo "checks failed: $fails"
