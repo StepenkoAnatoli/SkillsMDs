@@ -1,0 +1,4 @@
+{"mode": "daemon", "watchdog_rc": 0, "after_exit_lines": ["host_watchdog: after the command exited \u2014 nothing was left running, verified"], "sleep_pid": 9, "sleep_parent": 2, "daemon_pid": 2, "sleep_alive_after": true}
+== daemon rc=1
+{"mode": "control", "watchdog_rc": 0, "after_exit_lines": ["host_watchdog: after the command exited \u2014 processes left running were killed, cleanup verified (1 descendant(s) were left running)"], "sleep_pid": 8, "sleep_parent": null, "daemon_pid": 2, "sleep_alive_after": false}
+== control rc=0

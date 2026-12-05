@@ -1,0 +1,713 @@
+rerun/check-tooling.sh <holdshort clone> <scratch>/ct14s-<mode> --self-test=<mode>, 2026-12-05, after GPT's round 10.
+With replace the sentinel's text is replaced, with newline a newline is only appended: either way every check that
+includes the sentinel (25) must fail, and the exit code must be 1; the two runs failed the same 25 checks. With
+fixture, one fixture step is made to fail (a file, written by put, where the fake git's folder is made): that step
+and the check that depends on it must fail, and the exit code must be 1.
+
+===== --self-test=replace
+
+SELF-TEST: the sentinel's text was replaced
+PASS  the harness runs with only PATH (and bash's PWD, OLDPWD, SHLVL) in its environment
+FAIL  the stub in a directory named with quotes, $(...), backticks and ;: exit 0, its arguments in its own canary
+PASS    ... the canary's bytes are exactly the arguments
+PASS    ... and no command in that name ran
+FAIL  a clone path that does not exist: exit 2, NEW_ROOT not created, no launch
+FAIL  an empty clone path: exit 2, NEW_ROOT not created, no launch
+FAIL  a NEW_ROOT whose parent does not exist: exit 2, nothing created, no launch
+FAIL  an empty NEW_ROOT: exit 2, no launch
+FAIL  an existing NEW_ROOT: exit 2, its content unchanged, no launch
+PASS    ... it holds only its marker, byte for byte
+FAIL  a NEW_ROOT that is a symlink: exit 2, its target unchanged, no launch
+FAIL  a NEW_ROOT with a trailing newline, beside a directory of that name without it: exit 2, nothing created, no launch
+PASS    ... the directory without the newline is untouched
+FAIL  a NEW_ROOT under a safe-looking symlink to a directory whose name ends in a newline, beside one without it: exit 2, no launch
+PASS    ... the directory without the newline is untouched (no par/new)
+FAIL  check-tooling.sh with SCRATCH under that symlink: exit 2, nothing created on either side
+FAIL  a NEW_ROOT named with $(...) and backticks: exit 2, nothing created, no launch
+PASS    ... and no command in that name ran
+FAIL  a clone path with a quote in it: exit 2, NEW_ROOT not created, no launch
+FAIL  the script itself in a folder named with a quote: exit 2, NEW_ROOT not created, no launch
+FAIL  a clone that is not a git repository: exit 2, NEW_ROOT not created, no launch
+FAIL  a clone without the seven heads: exit 2, NEW_ROOT not created (checked first), no launch
+PASS  tree-check: a tree of regular files passes (exit 0)
+FAIL  tree-check: a tree with a symlink to outside is refused (exit 2)
+PASS  tree-check: the seven heads hold regular files only
+FAIL  reading the objects fails (git cat-file --batch): exit 2, no launch
+FAIL  creating the venv fails: exit 2, no launch
+PASS    ... after all seven heads were extracted (the fake let the rest of python3 run)
+FAIL  a head's probes missing: exit 2, NEW_ROOT not created (checked first), no launch
+FAIL  a full setup with PYTHONPYCACHEPREFIX, PYTHONPATH and PYTHONUSERBASE pointing into the sentinel directory: exit 0, it is unchanged
+PASS    ... the stub timeout saw all twenty launches
+PASS    ... each head's files, bytes and exec bits, are the reference's, and ADR-0006 is gone
+PASS    ... the shim landed in the venv inside NEW_ROOT
+PASS  control: these act on a bare git and bash (no file archived, a trace written, BASH_ENV read, the function imported)
+FAIL  a full setup with GIT_DIR, GIT_TRACE, GIT_TRACE2_EVENT, BASH_ENV and exported mkdir and python3 functions all writing into the sentinel directory, and a git config marking every file export-ignore: exit 0, it is unchanged
+PASS    ... the stub timeout saw all twenty launches
+PASS    ... each head's files, bytes and exec bits, are the reference's
+PASS  control: on a plain git archive each acts: info/attributes drops every .md file, the local core.attributesFile every .json file, the smudge command runs, the replacement swaps the tree
+FAIL  a full setup from that clone (its smudge command writing into the sentinel directory): exit 0, it is unchanged
+PASS    ... each head's files, bytes and exec bits, are the reference's (no attribute and no replacement applied)
+PASS  control: a global configuration's uploadpack.packObjectsHook runs on such a fetch (the marker written, the seven commits fetched)
+FAIL  the harness's fetch from a clone whose own configuration sets uploadpack.packObjectsHook (writing into the sentinel directory): the hook does not run, it is unchanged
+PASS    ... and the seven commits were fetched
+FAIL  CONTAIN naming a wrapper whose path holds spaces, through the re-execution: exit 0, it is unchanged
+PASS    ... the stub timeout saw all twenty launches, each through that wrapper, its path whole
+PASS  the historical rerun against itself: exit 0
+PASS  an empty summary: rejected
+PASS  a summary missing one run: rejected
+PASS  a run listed twice: rejected
+PASS  an unexpected run: rejected
+PASS  a summary without the line that ends the rerun: rejected
+PASS  a run line after the line that ends the rerun: rejected
+PASS  a run line with no space after ===: rejected
+PASS  a missing log of an exit-code probe: rejected
+PASS  an exit code that differs (da-R4): rejected
+PASS  a reuse log that records no harm (dc-R12): rejected
+PASS  R1: the SIGKILL to the reused group missing: rejected
+PASS  R1: SIGKILL recorded before SIGTERM (the order swapped): rejected
+PASS  R1: the observer not at P: rejected
+PASS  R3: the supervisor's killpg found no member: rejected
+PASS  R4: the signal recorded as denied: rejected
+PASS  R4: the observer survived: rejected
+PASS  R2 control: the replacement killed: rejected
+PASS  R13 foreign: both cleanup verdicts in one line: rejected
+PASS  R13 foreign: a second, contradicting stderr line: rejected
+PASS  R13 control: the keeper sent nothing: rejected
+PASS  R9/F10: both reasons say the group was successfully killed (identical, flags false): rejected
+PASS  R9/F10: both reasons speak of the keeper's group (identical, flags false): rejected
+PASS  R9/F10: the control mentions a refusal (flag): rejected
+PASS  R9/F10: the two reasons differ: rejected
+PASS  01-R16-control: a second, contradicting record before the genuine one: rejected
+PASS  01-R16-control: a second, contradicting record after the genuine one: rejected
+PASS  01-R16-eperm: a second, contradicting record before the genuine one: rejected
+PASS  01-R16-eperm: a second, contradicting record after the genuine one: rejected
+PASS  01-R16-real: a second, contradicting record before the genuine one: rejected
+PASS  01-R16-real: a second, contradicting record after the genuine one: rejected
+PASS  01-R16-realctl: a second, contradicting record before the genuine one: rejected
+PASS  01-R16-realctl: a second, contradicting record after the genuine one: rejected
+PASS  3f-R9F10-control: a second, contradicting record before the genuine one: rejected
+PASS  3f-R9F10-control: a second, contradicting record after the genuine one: rejected
+PASS  3f-R9F10-eperm: a second, contradicting record before the genuine one: rejected
+PASS  3f-R9F10-eperm: a second, contradicting record after the genuine one: rejected
+PASS  d3-R5R7-control: a second, contradicting record before the genuine one: rejected
+PASS  d3-R5R7-control: a second, contradicting record after the genuine one: rejected
+PASS  d3-R5R7-reuse: a second, contradicting record before the genuine one: rejected
+PASS  d3-R5R7-reuse: a second, contradicting record after the genuine one: rejected
+PASS  da-R2-control: a second, contradicting record before the genuine one: rejected
+PASS  da-R2-control: a second, contradicting record after the genuine one: rejected
+PASS  da-R2-reuse: a second, contradicting record before the genuine one: rejected
+PASS  da-R2-reuse: a second, contradicting record after the genuine one: rejected
+PASS  da-R4-control: a second, contradicting record before the genuine one: rejected
+PASS  da-R4-control: a second, contradicting record after the genuine one: rejected
+PASS  da-R4-reuse: a second, contradicting record before the genuine one: rejected
+PASS  da-R4-reuse: a second, contradicting record after the genuine one: rejected
+PASS  dc-R12-control: a second, contradicting record before the genuine one: rejected
+PASS  dc-R12-control: a second, contradicting record after the genuine one: rejected
+PASS  dc-R12-reuse: a second, contradicting record before the genuine one: rejected
+PASS  dc-R12-reuse: a second, contradicting record after the genuine one: rejected
+PASS  dc-R13-control: a second, contradicting record before the genuine one: rejected
+PASS  dc-R13-control: a second, contradicting record after the genuine one: rejected
+PASS  01-R16-control: a second, contradicting value for a key in the record, before the genuine one: rejected
+PASS  01-R16-control: a second, contradicting value for a key in the record, after the genuine one: rejected
+PASS  01-R16-eperm: a second, contradicting value for a key in the record, before the genuine one: rejected
+PASS  01-R16-eperm: a second, contradicting value for a key in the record, after the genuine one: rejected
+PASS  01-R16-real: a second, contradicting value for a key in the record, before the genuine one: rejected
+PASS  01-R16-real: a second, contradicting value for a key in the record, after the genuine one: rejected
+PASS  01-R16-realctl: a second, contradicting value for a key in the record, before the genuine one: rejected
+PASS  01-R16-realctl: a second, contradicting value for a key in the record, after the genuine one: rejected
+PASS  3f-R9F10-control: a second, contradicting value for a key in the record, before the genuine one: rejected
+PASS  3f-R9F10-control: a second, contradicting value for a key in the record, after the genuine one: rejected
+PASS  3f-R9F10-eperm: a second, contradicting value for a key in the record, before the genuine one: rejected
+PASS  3f-R9F10-eperm: a second, contradicting value for a key in the record, after the genuine one: rejected
+PASS  d3-R5R7-control: a second, contradicting value for a key in the record, before the genuine one: rejected
+PASS  d3-R5R7-control: a second, contradicting value for a key in the record, after the genuine one: rejected
+PASS  d3-R5R7-reuse: a second, contradicting value for a key in the record, before the genuine one: rejected
+PASS  d3-R5R7-reuse: a second, contradicting value for a key in the record, after the genuine one: rejected
+PASS  da-R2-control: a second, contradicting value for a key in the record, before the genuine one: rejected
+PASS  da-R2-control: a second, contradicting value for a key in the record, after the genuine one: rejected
+PASS  da-R2-reuse: a second, contradicting value for a key in the record, before the genuine one: rejected
+PASS  da-R2-reuse: a second, contradicting value for a key in the record, after the genuine one: rejected
+PASS  da-R4-control: a second, contradicting value for a key in the record, before the genuine one: rejected
+PASS  da-R4-control: a second, contradicting value for a key in the record, after the genuine one: rejected
+PASS  da-R4-reuse: a second, contradicting value for a key in the record, before the genuine one: rejected
+PASS  da-R4-reuse: a second, contradicting value for a key in the record, after the genuine one: rejected
+PASS  dc-R12-control: a second, contradicting value for a key in the record, before the genuine one: rejected
+PASS  dc-R12-control: a second, contradicting value for a key in the record, after the genuine one: rejected
+PASS  dc-R12-reuse: a second, contradicting value for a key in the record, before the genuine one: rejected
+PASS  dc-R12-reuse: a second, contradicting value for a key in the record, after the genuine one: rejected
+PASS  dc-R13-control: a second, contradicting value for a key in the record, before the genuine one: rejected
+PASS  dc-R13-control: a second, contradicting value for a key in the record, after the genuine one: rejected
+PASS  R13 control: the heartbeat names 'advancing' twice (True before the genuine False): rejected
+PASS  R13 control: the heartbeat names 'advancing' twice (True after the genuine False): rejected
+PASS  R13 foreign: the heartbeat names 'advancing' twice (False before the genuine True): rejected
+PASS  R13 foreign: the heartbeat names 'advancing' twice (False after the genuine True): rejected
+PASS  R13 control: a signal record whose signal is true (a bool, not a signal number): rejected
+PASS  R1: a signal record that does not parse (not skipped): rejected
+PASS  R1: a signal record that names a key twice: rejected
+PASS  R3: a signal record that names a key twice: rejected
+PASS  01-R16-control: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  01-R16-control: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  01-R16-eperm: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  01-R16-eperm: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  01-R16-real: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  01-R16-real: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  01-R16-realctl: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  01-R16-realctl: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  3f-R9F10-control: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  3f-R9F10-control: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  3f-R9F10-eperm: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  3f-R9F10-eperm: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  d3-R5R7-control: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  d3-R5R7-control: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  d3-R5R7-reuse: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  d3-R5R7-reuse: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  da-R2-control: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  da-R2-control: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  da-R2-reuse: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  da-R2-reuse: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  da-R4-control: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  da-R4-control: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  da-R4-reuse: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  da-R4-reuse: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  dc-R12-control: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  dc-R12-control: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  dc-R12-reuse: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  dc-R12-reuse: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  dc-R13-control: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  dc-R13-control: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  R1: a signal record that is not JSON, before the genuine ones: rejected
+PASS  R3: a signal record that is not JSON, before the genuine ones: rejected
+PASS  R3: an event record that is not JSON, before the genuine ones: rejected
+PASS  summary: a malformed entry for a run (rc=0x), before its genuine one: rejected
+PASS  R1: a signal record that is not JSON, after the genuine ones: rejected
+PASS  R3: a signal record that is not JSON, after the genuine ones: rejected
+PASS  R3: an event record that is not JSON, after the genuine ones: rejected
+PASS  summary: a malformed entry for a run (rc=0x), after its genuine one: rejected
+PASS  R1: a second Result line, not JSON: rejected
+PASS  R13 foreign: a signal record that is not JSON, where the count says none: rejected
+PASS  R4: a line no probe prints: rejected
+PASS  R4: the containment wrapper found processes left: rejected
+PASS  R12: the log cut short (no final newline): rejected
+PASS  R1 control: its killpg to P is SIGKILL, not SIGTERM: rejected
+PASS  R1 control: a SIGKILL to P's group after the SIGTERM, both finding no process: rejected
+PASS  R1 control: the SIGTERM to P's group recorded twice (x2): rejected
+PASS  R1: the SIGTERM to the reused group recorded twice (x2): rejected
+PASS  R3 control: the supervisor's killpg of P is SIGTERM, not SIGKILL: rejected
+PASS  R13 control: the heartbeat names one key as 1 and as True: rejected
+PASS  R4: a record holding NaN at its top level: rejected
+PASS  R4: a record holding NaN nested (in a list in a dict): rejected
+PASS  R4: a record holding Infinity at its top level: rejected
+PASS  R4: a record holding Infinity nested (in a list in a dict): rejected
+PASS  R4: a record holding -Infinity at its top level: rejected
+PASS  R4: a record holding -Infinity nested (in a list in a dict): rejected
+PASS  R1: a signal record holding NaN: rejected
+PASS  R13 control: the heartbeat holding a float that is not finite (1e999): rejected
+PASS  ff-R1-reuse: a SIGKILL to P by kill, not killpg: rejected
+PASS  ff-R1-reuse: a SIGKILL to P's group by kill of -P: rejected
+PASS  ff-R1-reuse: a killpg of P from another caller: rejected
+PASS  ff-R1-reuse: a broadcast signal (kill of -1): rejected
+PASS  ff-R1-control: a SIGKILL to P by kill, not killpg: rejected
+PASS  ff-R1-control: a SIGKILL to P's group by kill of -P: rejected
+PASS  ff-R1-control: a killpg of P from another caller: rejected
+PASS  ff-R1-control: a broadcast signal (kill of -1): rejected
+PASS  ff-R1-control: a SIGKILL to the observer R (pid 8): rejected
+PASS  R1: a signal record with no target: rejected
+PASS  ff-R3-reuse: a second killpg of P, from another caller: rejected
+PASS  ff-R3-reuse: a SIGKILL to P by kill, from _keeper_cleanup: rejected
+PASS  ff-R3-control: a second killpg of P, from another caller: rejected
+PASS  ff-R3-control: a SIGKILL to P by kill, from _keeper_cleanup: rejected
+PASS  ff-R3-reuse: the killpg of P from another caller only: rejected
+PASS  R4: a record holding 1e999 at its top level: rejected
+PASS  R4: a record holding -1e999 nested (in a list in a dict): rejected
+PASS  ff-R1-reuse: P held as a group or session by another process before R: rejected
+PASS  ff-R1-reuse: /proc/P existed before R: rejected
+PASS  ff-R1-control: P held as a group or session by another process before R: rejected
+PASS  ff-R1-control: /proc/P existed before R: rejected
+PASS  ff-R3-reuse: P held as a group or session by another process before R: rejected
+PASS  ff-R3-reuse: /proc/P existed before R: rejected
+PASS  ff-R3-control: P held as a group or session by another process before R: rejected
+PASS  ff-R3-control: /proc/P existed before R: rejected
+PASS  ff-R1-reuse: a SIGKILL to another group (50) whose members include R: rejected
+PASS  ff-R1-reuse: a kill of -50, a group whose members include R: rejected
+PASS  ff-R1-control: a SIGKILL to another group (50) whose members include R (pid 8): rejected
+PASS  ff-R3-reuse: a second SIGKILL from _keeper_cleanup, to another group (50) whose members include R: rejected
+PASS  ff-R3-control: a SIGKILL from _keeper_cleanup to another group (50) whose members include R (pid 7): rejected
+PASS  R1: a group signal recorded without its group's members: rejected
+PASS  control: extract-tree.py with its final walk patched to make nothing: exit 0
+PASS  extract-tree.py: an empty directory not in the tree, made just before its final check: exit 2, named
+FAIL  the outside sentinel is unchanged at the end
+checks failed: 25
+exit 1
+
+===== --self-test=newline
+
+SELF-TEST: a newline was appended to the sentinel
+PASS  the harness runs with only PATH (and bash's PWD, OLDPWD, SHLVL) in its environment
+FAIL  the stub in a directory named with quotes, $(...), backticks and ;: exit 0, its arguments in its own canary
+PASS    ... the canary's bytes are exactly the arguments
+PASS    ... and no command in that name ran
+FAIL  a clone path that does not exist: exit 2, NEW_ROOT not created, no launch
+FAIL  an empty clone path: exit 2, NEW_ROOT not created, no launch
+FAIL  a NEW_ROOT whose parent does not exist: exit 2, nothing created, no launch
+FAIL  an empty NEW_ROOT: exit 2, no launch
+FAIL  an existing NEW_ROOT: exit 2, its content unchanged, no launch
+PASS    ... it holds only its marker, byte for byte
+FAIL  a NEW_ROOT that is a symlink: exit 2, its target unchanged, no launch
+FAIL  a NEW_ROOT with a trailing newline, beside a directory of that name without it: exit 2, nothing created, no launch
+PASS    ... the directory without the newline is untouched
+FAIL  a NEW_ROOT under a safe-looking symlink to a directory whose name ends in a newline, beside one without it: exit 2, no launch
+PASS    ... the directory without the newline is untouched (no par/new)
+FAIL  check-tooling.sh with SCRATCH under that symlink: exit 2, nothing created on either side
+FAIL  a NEW_ROOT named with $(...) and backticks: exit 2, nothing created, no launch
+PASS    ... and no command in that name ran
+FAIL  a clone path with a quote in it: exit 2, NEW_ROOT not created, no launch
+FAIL  the script itself in a folder named with a quote: exit 2, NEW_ROOT not created, no launch
+FAIL  a clone that is not a git repository: exit 2, NEW_ROOT not created, no launch
+FAIL  a clone without the seven heads: exit 2, NEW_ROOT not created (checked first), no launch
+PASS  tree-check: a tree of regular files passes (exit 0)
+FAIL  tree-check: a tree with a symlink to outside is refused (exit 2)
+PASS  tree-check: the seven heads hold regular files only
+FAIL  reading the objects fails (git cat-file --batch): exit 2, no launch
+FAIL  creating the venv fails: exit 2, no launch
+PASS    ... after all seven heads were extracted (the fake let the rest of python3 run)
+FAIL  a head's probes missing: exit 2, NEW_ROOT not created (checked first), no launch
+FAIL  a full setup with PYTHONPYCACHEPREFIX, PYTHONPATH and PYTHONUSERBASE pointing into the sentinel directory: exit 0, it is unchanged
+PASS    ... the stub timeout saw all twenty launches
+PASS    ... each head's files, bytes and exec bits, are the reference's, and ADR-0006 is gone
+PASS    ... the shim landed in the venv inside NEW_ROOT
+PASS  control: these act on a bare git and bash (no file archived, a trace written, BASH_ENV read, the function imported)
+FAIL  a full setup with GIT_DIR, GIT_TRACE, GIT_TRACE2_EVENT, BASH_ENV and exported mkdir and python3 functions all writing into the sentinel directory, and a git config marking every file export-ignore: exit 0, it is unchanged
+PASS    ... the stub timeout saw all twenty launches
+PASS    ... each head's files, bytes and exec bits, are the reference's
+PASS  control: on a plain git archive each acts: info/attributes drops every .md file, the local core.attributesFile every .json file, the smudge command runs, the replacement swaps the tree
+FAIL  a full setup from that clone (its smudge command writing into the sentinel directory): exit 0, it is unchanged
+PASS    ... each head's files, bytes and exec bits, are the reference's (no attribute and no replacement applied)
+PASS  control: a global configuration's uploadpack.packObjectsHook runs on such a fetch (the marker written, the seven commits fetched)
+FAIL  the harness's fetch from a clone whose own configuration sets uploadpack.packObjectsHook (writing into the sentinel directory): the hook does not run, it is unchanged
+PASS    ... and the seven commits were fetched
+FAIL  CONTAIN naming a wrapper whose path holds spaces, through the re-execution: exit 0, it is unchanged
+PASS    ... the stub timeout saw all twenty launches, each through that wrapper, its path whole
+PASS  the historical rerun against itself: exit 0
+PASS  an empty summary: rejected
+PASS  a summary missing one run: rejected
+PASS  a run listed twice: rejected
+PASS  an unexpected run: rejected
+PASS  a summary without the line that ends the rerun: rejected
+PASS  a run line after the line that ends the rerun: rejected
+PASS  a run line with no space after ===: rejected
+PASS  a missing log of an exit-code probe: rejected
+PASS  an exit code that differs (da-R4): rejected
+PASS  a reuse log that records no harm (dc-R12): rejected
+PASS  R1: the SIGKILL to the reused group missing: rejected
+PASS  R1: SIGKILL recorded before SIGTERM (the order swapped): rejected
+PASS  R1: the observer not at P: rejected
+PASS  R3: the supervisor's killpg found no member: rejected
+PASS  R4: the signal recorded as denied: rejected
+PASS  R4: the observer survived: rejected
+PASS  R2 control: the replacement killed: rejected
+PASS  R13 foreign: both cleanup verdicts in one line: rejected
+PASS  R13 foreign: a second, contradicting stderr line: rejected
+PASS  R13 control: the keeper sent nothing: rejected
+PASS  R9/F10: both reasons say the group was successfully killed (identical, flags false): rejected
+PASS  R9/F10: both reasons speak of the keeper's group (identical, flags false): rejected
+PASS  R9/F10: the control mentions a refusal (flag): rejected
+PASS  R9/F10: the two reasons differ: rejected
+PASS  01-R16-control: a second, contradicting record before the genuine one: rejected
+PASS  01-R16-control: a second, contradicting record after the genuine one: rejected
+PASS  01-R16-eperm: a second, contradicting record before the genuine one: rejected
+PASS  01-R16-eperm: a second, contradicting record after the genuine one: rejected
+PASS  01-R16-real: a second, contradicting record before the genuine one: rejected
+PASS  01-R16-real: a second, contradicting record after the genuine one: rejected
+PASS  01-R16-realctl: a second, contradicting record before the genuine one: rejected
+PASS  01-R16-realctl: a second, contradicting record after the genuine one: rejected
+PASS  3f-R9F10-control: a second, contradicting record before the genuine one: rejected
+PASS  3f-R9F10-control: a second, contradicting record after the genuine one: rejected
+PASS  3f-R9F10-eperm: a second, contradicting record before the genuine one: rejected
+PASS  3f-R9F10-eperm: a second, contradicting record after the genuine one: rejected
+PASS  d3-R5R7-control: a second, contradicting record before the genuine one: rejected
+PASS  d3-R5R7-control: a second, contradicting record after the genuine one: rejected
+PASS  d3-R5R7-reuse: a second, contradicting record before the genuine one: rejected
+PASS  d3-R5R7-reuse: a second, contradicting record after the genuine one: rejected
+PASS  da-R2-control: a second, contradicting record before the genuine one: rejected
+PASS  da-R2-control: a second, contradicting record after the genuine one: rejected
+PASS  da-R2-reuse: a second, contradicting record before the genuine one: rejected
+PASS  da-R2-reuse: a second, contradicting record after the genuine one: rejected
+PASS  da-R4-control: a second, contradicting record before the genuine one: rejected
+PASS  da-R4-control: a second, contradicting record after the genuine one: rejected
+PASS  da-R4-reuse: a second, contradicting record before the genuine one: rejected
+PASS  da-R4-reuse: a second, contradicting record after the genuine one: rejected
+PASS  dc-R12-control: a second, contradicting record before the genuine one: rejected
+PASS  dc-R12-control: a second, contradicting record after the genuine one: rejected
+PASS  dc-R12-reuse: a second, contradicting record before the genuine one: rejected
+PASS  dc-R12-reuse: a second, contradicting record after the genuine one: rejected
+PASS  dc-R13-control: a second, contradicting record before the genuine one: rejected
+PASS  dc-R13-control: a second, contradicting record after the genuine one: rejected
+PASS  01-R16-control: a second, contradicting value for a key in the record, before the genuine one: rejected
+PASS  01-R16-control: a second, contradicting value for a key in the record, after the genuine one: rejected
+PASS  01-R16-eperm: a second, contradicting value for a key in the record, before the genuine one: rejected
+PASS  01-R16-eperm: a second, contradicting value for a key in the record, after the genuine one: rejected
+PASS  01-R16-real: a second, contradicting value for a key in the record, before the genuine one: rejected
+PASS  01-R16-real: a second, contradicting value for a key in the record, after the genuine one: rejected
+PASS  01-R16-realctl: a second, contradicting value for a key in the record, before the genuine one: rejected
+PASS  01-R16-realctl: a second, contradicting value for a key in the record, after the genuine one: rejected
+PASS  3f-R9F10-control: a second, contradicting value for a key in the record, before the genuine one: rejected
+PASS  3f-R9F10-control: a second, contradicting value for a key in the record, after the genuine one: rejected
+PASS  3f-R9F10-eperm: a second, contradicting value for a key in the record, before the genuine one: rejected
+PASS  3f-R9F10-eperm: a second, contradicting value for a key in the record, after the genuine one: rejected
+PASS  d3-R5R7-control: a second, contradicting value for a key in the record, before the genuine one: rejected
+PASS  d3-R5R7-control: a second, contradicting value for a key in the record, after the genuine one: rejected
+PASS  d3-R5R7-reuse: a second, contradicting value for a key in the record, before the genuine one: rejected
+PASS  d3-R5R7-reuse: a second, contradicting value for a key in the record, after the genuine one: rejected
+PASS  da-R2-control: a second, contradicting value for a key in the record, before the genuine one: rejected
+PASS  da-R2-control: a second, contradicting value for a key in the record, after the genuine one: rejected
+PASS  da-R2-reuse: a second, contradicting value for a key in the record, before the genuine one: rejected
+PASS  da-R2-reuse: a second, contradicting value for a key in the record, after the genuine one: rejected
+PASS  da-R4-control: a second, contradicting value for a key in the record, before the genuine one: rejected
+PASS  da-R4-control: a second, contradicting value for a key in the record, after the genuine one: rejected
+PASS  da-R4-reuse: a second, contradicting value for a key in the record, before the genuine one: rejected
+PASS  da-R4-reuse: a second, contradicting value for a key in the record, after the genuine one: rejected
+PASS  dc-R12-control: a second, contradicting value for a key in the record, before the genuine one: rejected
+PASS  dc-R12-control: a second, contradicting value for a key in the record, after the genuine one: rejected
+PASS  dc-R12-reuse: a second, contradicting value for a key in the record, before the genuine one: rejected
+PASS  dc-R12-reuse: a second, contradicting value for a key in the record, after the genuine one: rejected
+PASS  dc-R13-control: a second, contradicting value for a key in the record, before the genuine one: rejected
+PASS  dc-R13-control: a second, contradicting value for a key in the record, after the genuine one: rejected
+PASS  R13 control: the heartbeat names 'advancing' twice (True before the genuine False): rejected
+PASS  R13 control: the heartbeat names 'advancing' twice (True after the genuine False): rejected
+PASS  R13 foreign: the heartbeat names 'advancing' twice (False before the genuine True): rejected
+PASS  R13 foreign: the heartbeat names 'advancing' twice (False after the genuine True): rejected
+PASS  R13 control: a signal record whose signal is true (a bool, not a signal number): rejected
+PASS  R1: a signal record that does not parse (not skipped): rejected
+PASS  R1: a signal record that names a key twice: rejected
+PASS  R3: a signal record that names a key twice: rejected
+PASS  01-R16-control: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  01-R16-control: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  01-R16-eperm: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  01-R16-eperm: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  01-R16-real: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  01-R16-real: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  01-R16-realctl: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  01-R16-realctl: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  3f-R9F10-control: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  3f-R9F10-control: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  3f-R9F10-eperm: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  3f-R9F10-eperm: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  d3-R5R7-control: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  d3-R5R7-control: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  d3-R5R7-reuse: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  d3-R5R7-reuse: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  da-R2-control: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  da-R2-control: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  da-R2-reuse: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  da-R2-reuse: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  da-R4-control: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  da-R4-control: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  da-R4-reuse: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  da-R4-reuse: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  dc-R12-control: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  dc-R12-control: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  dc-R12-reuse: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  dc-R12-reuse: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  dc-R13-control: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  dc-R13-control: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  R1: a signal record that is not JSON, before the genuine ones: rejected
+PASS  R3: a signal record that is not JSON, before the genuine ones: rejected
+PASS  R3: an event record that is not JSON, before the genuine ones: rejected
+PASS  summary: a malformed entry for a run (rc=0x), before its genuine one: rejected
+PASS  R1: a signal record that is not JSON, after the genuine ones: rejected
+PASS  R3: a signal record that is not JSON, after the genuine ones: rejected
+PASS  R3: an event record that is not JSON, after the genuine ones: rejected
+PASS  summary: a malformed entry for a run (rc=0x), after its genuine one: rejected
+PASS  R1: a second Result line, not JSON: rejected
+PASS  R13 foreign: a signal record that is not JSON, where the count says none: rejected
+PASS  R4: a line no probe prints: rejected
+PASS  R4: the containment wrapper found processes left: rejected
+PASS  R12: the log cut short (no final newline): rejected
+PASS  R1 control: its killpg to P is SIGKILL, not SIGTERM: rejected
+PASS  R1 control: a SIGKILL to P's group after the SIGTERM, both finding no process: rejected
+PASS  R1 control: the SIGTERM to P's group recorded twice (x2): rejected
+PASS  R1: the SIGTERM to the reused group recorded twice (x2): rejected
+PASS  R3 control: the supervisor's killpg of P is SIGTERM, not SIGKILL: rejected
+PASS  R13 control: the heartbeat names one key as 1 and as True: rejected
+PASS  R4: a record holding NaN at its top level: rejected
+PASS  R4: a record holding NaN nested (in a list in a dict): rejected
+PASS  R4: a record holding Infinity at its top level: rejected
+PASS  R4: a record holding Infinity nested (in a list in a dict): rejected
+PASS  R4: a record holding -Infinity at its top level: rejected
+PASS  R4: a record holding -Infinity nested (in a list in a dict): rejected
+PASS  R1: a signal record holding NaN: rejected
+PASS  R13 control: the heartbeat holding a float that is not finite (1e999): rejected
+PASS  ff-R1-reuse: a SIGKILL to P by kill, not killpg: rejected
+PASS  ff-R1-reuse: a SIGKILL to P's group by kill of -P: rejected
+PASS  ff-R1-reuse: a killpg of P from another caller: rejected
+PASS  ff-R1-reuse: a broadcast signal (kill of -1): rejected
+PASS  ff-R1-control: a SIGKILL to P by kill, not killpg: rejected
+PASS  ff-R1-control: a SIGKILL to P's group by kill of -P: rejected
+PASS  ff-R1-control: a killpg of P from another caller: rejected
+PASS  ff-R1-control: a broadcast signal (kill of -1): rejected
+PASS  ff-R1-control: a SIGKILL to the observer R (pid 8): rejected
+PASS  R1: a signal record with no target: rejected
+PASS  ff-R3-reuse: a second killpg of P, from another caller: rejected
+PASS  ff-R3-reuse: a SIGKILL to P by kill, from _keeper_cleanup: rejected
+PASS  ff-R3-control: a second killpg of P, from another caller: rejected
+PASS  ff-R3-control: a SIGKILL to P by kill, from _keeper_cleanup: rejected
+PASS  ff-R3-reuse: the killpg of P from another caller only: rejected
+PASS  R4: a record holding 1e999 at its top level: rejected
+PASS  R4: a record holding -1e999 nested (in a list in a dict): rejected
+PASS  ff-R1-reuse: P held as a group or session by another process before R: rejected
+PASS  ff-R1-reuse: /proc/P existed before R: rejected
+PASS  ff-R1-control: P held as a group or session by another process before R: rejected
+PASS  ff-R1-control: /proc/P existed before R: rejected
+PASS  ff-R3-reuse: P held as a group or session by another process before R: rejected
+PASS  ff-R3-reuse: /proc/P existed before R: rejected
+PASS  ff-R3-control: P held as a group or session by another process before R: rejected
+PASS  ff-R3-control: /proc/P existed before R: rejected
+PASS  ff-R1-reuse: a SIGKILL to another group (50) whose members include R: rejected
+PASS  ff-R1-reuse: a kill of -50, a group whose members include R: rejected
+PASS  ff-R1-control: a SIGKILL to another group (50) whose members include R (pid 8): rejected
+PASS  ff-R3-reuse: a second SIGKILL from _keeper_cleanup, to another group (50) whose members include R: rejected
+PASS  ff-R3-control: a SIGKILL from _keeper_cleanup to another group (50) whose members include R (pid 7): rejected
+PASS  R1: a group signal recorded without its group's members: rejected
+PASS  control: extract-tree.py with its final walk patched to make nothing: exit 0
+PASS  extract-tree.py: an empty directory not in the tree, made just before its final check: exit 2, named
+FAIL  the outside sentinel is unchanged at the end
+checks failed: 25
+exit 1
+
+===== --self-test=fixture
+
+SELF-TEST: a fixture step will fail (a file where the fake git's folder is made)
+PASS  the harness runs with only PATH (and bash's PWD, OLDPWD, SHLVL) in its environment
+PASS  the stub in a directory named with quotes, $(...), backticks and ;: exit 0, its arguments in its own canary
+PASS    ... the canary's bytes are exactly the arguments
+PASS    ... and no command in that name ran
+PASS  a clone path that does not exist: exit 2, NEW_ROOT not created, no launch
+PASS  an empty clone path: exit 2, NEW_ROOT not created, no launch
+PASS  a NEW_ROOT whose parent does not exist: exit 2, nothing created, no launch
+PASS  an empty NEW_ROOT: exit 2, no launch
+PASS  an existing NEW_ROOT: exit 2, its content unchanged, no launch
+PASS    ... it holds only its marker, byte for byte
+PASS  a NEW_ROOT that is a symlink: exit 2, its target unchanged, no launch
+PASS  a NEW_ROOT with a trailing newline, beside a directory of that name without it: exit 2, nothing created, no launch
+PASS    ... the directory without the newline is untouched
+PASS  a NEW_ROOT under a safe-looking symlink to a directory whose name ends in a newline, beside one without it: exit 2, no launch
+PASS    ... the directory without the newline is untouched (no par/new)
+PASS  check-tooling.sh with SCRATCH under that symlink: exit 2, nothing created on either side
+PASS  a NEW_ROOT named with $(...) and backticks: exit 2, nothing created, no launch
+PASS    ... and no command in that name ran
+PASS  a clone path with a quote in it: exit 2, NEW_ROOT not created, no launch
+PASS  the script itself in a folder named with a quote: exit 2, NEW_ROOT not created, no launch
+PASS  a clone that is not a git repository: exit 2, NEW_ROOT not created, no launch
+PASS  a clone without the seven heads: exit 2, NEW_ROOT not created (checked first), no launch
+PASS  tree-check: a tree of regular files passes (exit 0)
+PASS  tree-check: a tree with a symlink to outside is refused (exit 2)
+PASS  tree-check: the seven heads hold regular files only
+mkdir: cannot create directory '<scratch>/ct14s-fixture/fakegit': File exists
+./check-tooling.sh: line 109: <scratch>/ct14s-fixture/fakegit/git.word: Not a directory
+FAIL  setup: fake <scratch>/ct14s-fixture/fakegit git --batch
+FAIL  reading the objects fails (git cat-file --batch): exit 2, no launch (a fixture step before it failed)
+PASS  creating the venv fails: exit 2, no launch
+PASS    ... after all seven heads were extracted (the fake let the rest of python3 run)
+PASS  a head's probes missing: exit 2, NEW_ROOT not created (checked first), no launch
+PASS  a full setup with PYTHONPYCACHEPREFIX, PYTHONPATH and PYTHONUSERBASE pointing into the sentinel directory: exit 0, it is unchanged
+PASS    ... the stub timeout saw all twenty launches
+PASS    ... each head's files, bytes and exec bits, are the reference's, and ADR-0006 is gone
+PASS    ... the shim landed in the venv inside NEW_ROOT
+PASS  control: these act on a bare git and bash (no file archived, a trace written, BASH_ENV read, the function imported)
+PASS  a full setup with GIT_DIR, GIT_TRACE, GIT_TRACE2_EVENT, BASH_ENV and exported mkdir and python3 functions all writing into the sentinel directory, and a git config marking every file export-ignore: exit 0, it is unchanged
+PASS    ... the stub timeout saw all twenty launches
+PASS    ... each head's files, bytes and exec bits, are the reference's
+PASS  control: on a plain git archive each acts: info/attributes drops every .md file, the local core.attributesFile every .json file, the smudge command runs, the replacement swaps the tree
+PASS  a full setup from that clone (its smudge command writing into the sentinel directory): exit 0, it is unchanged
+PASS    ... each head's files, bytes and exec bits, are the reference's (no attribute and no replacement applied)
+PASS  control: a global configuration's uploadpack.packObjectsHook runs on such a fetch (the marker written, the seven commits fetched)
+PASS  the harness's fetch from a clone whose own configuration sets uploadpack.packObjectsHook (writing into the sentinel directory): the hook does not run, it is unchanged
+PASS    ... and the seven commits were fetched
+PASS  CONTAIN naming a wrapper whose path holds spaces, through the re-execution: exit 0, it is unchanged
+PASS    ... the stub timeout saw all twenty launches, each through that wrapper, its path whole
+PASS  the historical rerun against itself: exit 0
+PASS  an empty summary: rejected
+PASS  a summary missing one run: rejected
+PASS  a run listed twice: rejected
+PASS  an unexpected run: rejected
+PASS  a summary without the line that ends the rerun: rejected
+PASS  a run line after the line that ends the rerun: rejected
+PASS  a run line with no space after ===: rejected
+PASS  a missing log of an exit-code probe: rejected
+PASS  an exit code that differs (da-R4): rejected
+PASS  a reuse log that records no harm (dc-R12): rejected
+PASS  R1: the SIGKILL to the reused group missing: rejected
+PASS  R1: SIGKILL recorded before SIGTERM (the order swapped): rejected
+PASS  R1: the observer not at P: rejected
+PASS  R3: the supervisor's killpg found no member: rejected
+PASS  R4: the signal recorded as denied: rejected
+PASS  R4: the observer survived: rejected
+PASS  R2 control: the replacement killed: rejected
+PASS  R13 foreign: both cleanup verdicts in one line: rejected
+PASS  R13 foreign: a second, contradicting stderr line: rejected
+PASS  R13 control: the keeper sent nothing: rejected
+PASS  R9/F10: both reasons say the group was successfully killed (identical, flags false): rejected
+PASS  R9/F10: both reasons speak of the keeper's group (identical, flags false): rejected
+PASS  R9/F10: the control mentions a refusal (flag): rejected
+PASS  R9/F10: the two reasons differ: rejected
+PASS  01-R16-control: a second, contradicting record before the genuine one: rejected
+PASS  01-R16-control: a second, contradicting record after the genuine one: rejected
+PASS  01-R16-eperm: a second, contradicting record before the genuine one: rejected
+PASS  01-R16-eperm: a second, contradicting record after the genuine one: rejected
+PASS  01-R16-real: a second, contradicting record before the genuine one: rejected
+PASS  01-R16-real: a second, contradicting record after the genuine one: rejected
+PASS  01-R16-realctl: a second, contradicting record before the genuine one: rejected
+PASS  01-R16-realctl: a second, contradicting record after the genuine one: rejected
+PASS  3f-R9F10-control: a second, contradicting record before the genuine one: rejected
+PASS  3f-R9F10-control: a second, contradicting record after the genuine one: rejected
+PASS  3f-R9F10-eperm: a second, contradicting record before the genuine one: rejected
+PASS  3f-R9F10-eperm: a second, contradicting record after the genuine one: rejected
+PASS  d3-R5R7-control: a second, contradicting record before the genuine one: rejected
+PASS  d3-R5R7-control: a second, contradicting record after the genuine one: rejected
+PASS  d3-R5R7-reuse: a second, contradicting record before the genuine one: rejected
+PASS  d3-R5R7-reuse: a second, contradicting record after the genuine one: rejected
+PASS  da-R2-control: a second, contradicting record before the genuine one: rejected
+PASS  da-R2-control: a second, contradicting record after the genuine one: rejected
+PASS  da-R2-reuse: a second, contradicting record before the genuine one: rejected
+PASS  da-R2-reuse: a second, contradicting record after the genuine one: rejected
+PASS  da-R4-control: a second, contradicting record before the genuine one: rejected
+PASS  da-R4-control: a second, contradicting record after the genuine one: rejected
+PASS  da-R4-reuse: a second, contradicting record before the genuine one: rejected
+PASS  da-R4-reuse: a second, contradicting record after the genuine one: rejected
+PASS  dc-R12-control: a second, contradicting record before the genuine one: rejected
+PASS  dc-R12-control: a second, contradicting record after the genuine one: rejected
+PASS  dc-R12-reuse: a second, contradicting record before the genuine one: rejected
+PASS  dc-R12-reuse: a second, contradicting record after the genuine one: rejected
+PASS  dc-R13-control: a second, contradicting record before the genuine one: rejected
+PASS  dc-R13-control: a second, contradicting record after the genuine one: rejected
+PASS  01-R16-control: a second, contradicting value for a key in the record, before the genuine one: rejected
+PASS  01-R16-control: a second, contradicting value for a key in the record, after the genuine one: rejected
+PASS  01-R16-eperm: a second, contradicting value for a key in the record, before the genuine one: rejected
+PASS  01-R16-eperm: a second, contradicting value for a key in the record, after the genuine one: rejected
+PASS  01-R16-real: a second, contradicting value for a key in the record, before the genuine one: rejected
+PASS  01-R16-real: a second, contradicting value for a key in the record, after the genuine one: rejected
+PASS  01-R16-realctl: a second, contradicting value for a key in the record, before the genuine one: rejected
+PASS  01-R16-realctl: a second, contradicting value for a key in the record, after the genuine one: rejected
+PASS  3f-R9F10-control: a second, contradicting value for a key in the record, before the genuine one: rejected
+PASS  3f-R9F10-control: a second, contradicting value for a key in the record, after the genuine one: rejected
+PASS  3f-R9F10-eperm: a second, contradicting value for a key in the record, before the genuine one: rejected
+PASS  3f-R9F10-eperm: a second, contradicting value for a key in the record, after the genuine one: rejected
+PASS  d3-R5R7-control: a second, contradicting value for a key in the record, before the genuine one: rejected
+PASS  d3-R5R7-control: a second, contradicting value for a key in the record, after the genuine one: rejected
+PASS  d3-R5R7-reuse: a second, contradicting value for a key in the record, before the genuine one: rejected
+PASS  d3-R5R7-reuse: a second, contradicting value for a key in the record, after the genuine one: rejected
+PASS  da-R2-control: a second, contradicting value for a key in the record, before the genuine one: rejected
+PASS  da-R2-control: a second, contradicting value for a key in the record, after the genuine one: rejected
+PASS  da-R2-reuse: a second, contradicting value for a key in the record, before the genuine one: rejected
+PASS  da-R2-reuse: a second, contradicting value for a key in the record, after the genuine one: rejected
+PASS  da-R4-control: a second, contradicting value for a key in the record, before the genuine one: rejected
+PASS  da-R4-control: a second, contradicting value for a key in the record, after the genuine one: rejected
+PASS  da-R4-reuse: a second, contradicting value for a key in the record, before the genuine one: rejected
+PASS  da-R4-reuse: a second, contradicting value for a key in the record, after the genuine one: rejected
+PASS  dc-R12-control: a second, contradicting value for a key in the record, before the genuine one: rejected
+PASS  dc-R12-control: a second, contradicting value for a key in the record, after the genuine one: rejected
+PASS  dc-R12-reuse: a second, contradicting value for a key in the record, before the genuine one: rejected
+PASS  dc-R12-reuse: a second, contradicting value for a key in the record, after the genuine one: rejected
+PASS  dc-R13-control: a second, contradicting value for a key in the record, before the genuine one: rejected
+PASS  dc-R13-control: a second, contradicting value for a key in the record, after the genuine one: rejected
+PASS  R13 control: the heartbeat names 'advancing' twice (True before the genuine False): rejected
+PASS  R13 control: the heartbeat names 'advancing' twice (True after the genuine False): rejected
+PASS  R13 foreign: the heartbeat names 'advancing' twice (False before the genuine True): rejected
+PASS  R13 foreign: the heartbeat names 'advancing' twice (False after the genuine True): rejected
+PASS  R13 control: a signal record whose signal is true (a bool, not a signal number): rejected
+PASS  R1: a signal record that does not parse (not skipped): rejected
+PASS  R1: a signal record that names a key twice: rejected
+PASS  R3: a signal record that names a key twice: rejected
+PASS  01-R16-control: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  01-R16-control: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  01-R16-eperm: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  01-R16-eperm: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  01-R16-real: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  01-R16-real: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  01-R16-realctl: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  01-R16-realctl: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  3f-R9F10-control: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  3f-R9F10-control: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  3f-R9F10-eperm: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  3f-R9F10-eperm: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  d3-R5R7-control: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  d3-R5R7-control: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  d3-R5R7-reuse: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  d3-R5R7-reuse: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  da-R2-control: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  da-R2-control: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  da-R2-reuse: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  da-R2-reuse: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  da-R4-control: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  da-R4-control: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  da-R4-reuse: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  da-R4-reuse: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  dc-R12-control: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  dc-R12-control: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  dc-R12-reuse: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  dc-R12-reuse: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  dc-R13-control: a record that is not JSON (no brace) before the genuine one: rejected
+PASS  dc-R13-control: a record that is not JSON (no brace) after the genuine one: rejected
+PASS  R1: a signal record that is not JSON, before the genuine ones: rejected
+PASS  R3: a signal record that is not JSON, before the genuine ones: rejected
+PASS  R3: an event record that is not JSON, before the genuine ones: rejected
+PASS  summary: a malformed entry for a run (rc=0x), before its genuine one: rejected
+PASS  R1: a signal record that is not JSON, after the genuine ones: rejected
+PASS  R3: a signal record that is not JSON, after the genuine ones: rejected
+PASS  R3: an event record that is not JSON, after the genuine ones: rejected
+PASS  summary: a malformed entry for a run (rc=0x), after its genuine one: rejected
+PASS  R1: a second Result line, not JSON: rejected
+PASS  R13 foreign: a signal record that is not JSON, where the count says none: rejected
+PASS  R4: a line no probe prints: rejected
+PASS  R4: the containment wrapper found processes left: rejected
+PASS  R12: the log cut short (no final newline): rejected
+PASS  R1 control: its killpg to P is SIGKILL, not SIGTERM: rejected
+PASS  R1 control: a SIGKILL to P's group after the SIGTERM, both finding no process: rejected
+PASS  R1 control: the SIGTERM to P's group recorded twice (x2): rejected
+PASS  R1: the SIGTERM to the reused group recorded twice (x2): rejected
+PASS  R3 control: the supervisor's killpg of P is SIGTERM, not SIGKILL: rejected
+PASS  R13 control: the heartbeat names one key as 1 and as True: rejected
+PASS  R4: a record holding NaN at its top level: rejected
+PASS  R4: a record holding NaN nested (in a list in a dict): rejected
+PASS  R4: a record holding Infinity at its top level: rejected
+PASS  R4: a record holding Infinity nested (in a list in a dict): rejected
+PASS  R4: a record holding -Infinity at its top level: rejected
+PASS  R4: a record holding -Infinity nested (in a list in a dict): rejected
+PASS  R1: a signal record holding NaN: rejected
+PASS  R13 control: the heartbeat holding a float that is not finite (1e999): rejected
+PASS  ff-R1-reuse: a SIGKILL to P by kill, not killpg: rejected
+PASS  ff-R1-reuse: a SIGKILL to P's group by kill of -P: rejected
+PASS  ff-R1-reuse: a killpg of P from another caller: rejected
+PASS  ff-R1-reuse: a broadcast signal (kill of -1): rejected
+PASS  ff-R1-control: a SIGKILL to P by kill, not killpg: rejected
+PASS  ff-R1-control: a SIGKILL to P's group by kill of -P: rejected
+PASS  ff-R1-control: a killpg of P from another caller: rejected
+PASS  ff-R1-control: a broadcast signal (kill of -1): rejected
+PASS  ff-R1-control: a SIGKILL to the observer R (pid 8): rejected
+PASS  R1: a signal record with no target: rejected
+PASS  ff-R3-reuse: a second killpg of P, from another caller: rejected
+PASS  ff-R3-reuse: a SIGKILL to P by kill, from _keeper_cleanup: rejected
+PASS  ff-R3-control: a second killpg of P, from another caller: rejected
+PASS  ff-R3-control: a SIGKILL to P by kill, from _keeper_cleanup: rejected
+PASS  ff-R3-reuse: the killpg of P from another caller only: rejected
+PASS  R4: a record holding 1e999 at its top level: rejected
+PASS  R4: a record holding -1e999 nested (in a list in a dict): rejected
+PASS  ff-R1-reuse: P held as a group or session by another process before R: rejected
+PASS  ff-R1-reuse: /proc/P existed before R: rejected
+PASS  ff-R1-control: P held as a group or session by another process before R: rejected
+PASS  ff-R1-control: /proc/P existed before R: rejected
+PASS  ff-R3-reuse: P held as a group or session by another process before R: rejected
+PASS  ff-R3-reuse: /proc/P existed before R: rejected
+PASS  ff-R3-control: P held as a group or session by another process before R: rejected
+PASS  ff-R3-control: /proc/P existed before R: rejected
+PASS  ff-R1-reuse: a SIGKILL to another group (50) whose members include R: rejected
+PASS  ff-R1-reuse: a kill of -50, a group whose members include R: rejected
+PASS  ff-R1-control: a SIGKILL to another group (50) whose members include R (pid 8): rejected
+PASS  ff-R3-reuse: a second SIGKILL from _keeper_cleanup, to another group (50) whose members include R: rejected
+PASS  ff-R3-control: a SIGKILL from _keeper_cleanup to another group (50) whose members include R (pid 7): rejected
+PASS  R1: a group signal recorded without its group's members: rejected
+PASS  control: extract-tree.py with its final walk patched to make nothing: exit 0
+PASS  extract-tree.py: an empty directory not in the tree, made just before its final check: exit 2, named
+PASS  the outside sentinel is unchanged at the end
+checks failed: 2
+exit 1

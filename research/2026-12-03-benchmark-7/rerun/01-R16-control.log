@@ -1,0 +1,2 @@
+{"mode": "pass", "pidfd_valid_names": ["2"], "command_pid": 2, "outcome": "sent", "text": "SIGKILL was sent to the command's process group 2 through the command's pidfd; that every member died was not checked, and a descendant that left the group may still run", "calls": [{"sig": 9, "flags": 4}], "command_alive_after": false}
+CONTAINMENT: empty, removed

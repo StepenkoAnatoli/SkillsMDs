@@ -1,0 +1,4 @@
+{"uid": 65534, "outcome": "unavailable", "calls": [[9, 4, "PermissionError errno=1"]], "mode": "drop", "command_pid": 2, "command_alive_after": true, "text": "nothing was signalled: without a pidfd for the command, which the keeper sends with its pi"}
+rc=0
+{"uid": 0, "outcome": "sent", "calls": [[9, 4, "ok"]], "mode": "keep", "command_pid": 2, "command_alive_after": false, "text": "SIGKILL was sent to the command's process group 2 through the command's pidfd; that every "}
+rc=0

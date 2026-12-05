@@ -1,0 +1,8 @@
+{"case": "live-exits", "subreaper": true, "bg": 3, "bg_before": ["S", 1], "status": "verified", "detail": "1 descendant(s) were left running", "summary": "processes left running were killed, cleanup verified (1 descendant(s) were left running)", "events": [{"cleanup_after_exit_scan_live": [3]}, {"bg_exited_by_itself": ["Z", 1]}, {"reaped": [3, 0]}], "signals_sent": [], "bg_after": null}
+== live-exits rc=0
+{"case": "unlisted", "subreaper": true, "bg": 3, "bg_before": ["S", 1], "status": "verified", "detail": "a descendant was ending as the check ran", "summary": "processes left running were killed, cleanup verified (a descendant was ending as the check ran)", "events": [{"cleanup_after_exit_scan_without": 3}, {"bg_exited_by_itself": ["Z", 1]}, {"reaped": [3, 0]}], "signals_sent": [], "bg_after": null}
+== unlisted rc=0
+{"case": "control-kept", "subreaper": true, "bg": 3, "bg_before": ["S", 1], "status": "verified", "detail": "1 descendant(s) were left running", "summary": "processes left running were killed, cleanup verified (1 descendant(s) were left running)", "events": [{"cleanup_after_exit_scan_live": [3]}, {"pidfd_send_signal": [15, 0]}, {"_signal_process": [3, 15, true]}, {"reaped": [3, -15]}], "signals_sent": [{"_signal_process": [3, 15, true]}, {"pidfd_send_signal": [15, 0]}], "bg_after": null}
+== control-kept rc=0
+{"case": "control-none", "subreaper": true, "bg": null, "bg_before": null, "status": "none-left", "detail": "", "summary": "nothing was left running, verified", "events": [{"cleanup_after_exit_scan_live": []}], "signals_sent": [], "bg_after": null}
+== control-none rc=0

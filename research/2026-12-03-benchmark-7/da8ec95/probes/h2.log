@@ -1,0 +1,12 @@
+{"part": "direct", "variant": "pthread_exit", "subreaper": true, "before": {"leader": "Z", "threads": {"2": "Z", "3": "S"}}, "cleanup": "failed", "detail": "the keeper still has children after SIGKILL; the scan sees 0 live: none (one it cannot see)", "command_pid": 2, "after": {"leader": "Z", "threads": {"2": "Z", "3": "S"}}, "command_alive_after": true, "signal_process_calls": [], "signal_process_calls_for_command": []}
+== direct pthread_exit rc=1
+{"part": "direct", "variant": "control", "subreaper": true, "before": {"leader": "S", "threads": {"2": "S", "3": "S"}}, "cleanup": "verified", "detail": "", "command_pid": 2, "after": null, "command_alive_after": false, "signal_process_calls": [{"pid": 2, "sig": 15, "sent": true}], "signal_process_calls_for_command": [{"pid": 2, "sig": 15, "sent": true}]}
+== direct control rc=0
+{"part": "run", "variant": "pthread_exit", "timed_out": true, "cleanup": "failed", "detail": "the keeper still has children after SIGKILL; the scan sees 0 live: none (one it cannot see)", "returncode": null, "command_pid": 5, "after": {"leader": "Z", "threads": {"5": "Z", "6": "S"}}, "command_alive_after": true, "signal_process_calls": [], "signal_process_calls_for_command": []}
+== run pthread_exit rc=1
+{"part": "run", "variant": "control", "timed_out": true, "cleanup": "verified", "detail": "", "returncode": -15, "command_pid": 5, "after": null, "command_alive_after": false, "signal_process_calls": [{"pid": 5, "sig": 15, "sent": true}], "signal_process_calls_for_command": [{"pid": 5, "sig": 15, "sent": true}]}
+== run control rc=0
+{"part": "watchdog", "variant": "pthread_exit", "before_kill": {"leader": "Z", "threads": {"6": "Z", "7": "S"}}, "watchdog_output_tail": "", "command_pid": 6, "after": {"leader": "Z", "threads": {"6": "Z", "7": "S"}}, "command_alive_after": true, "signal_process_calls": [], "signal_process_calls_for_command": []}
+== watchdog pthread_exit rc=1
+{"part": "watchdog", "variant": "control", "before_kill": {"leader": "S", "threads": {"6": "S", "7": "S"}}, "watchdog_output_tail": "", "command_pid": 6, "after": null, "command_alive_after": false, "signal_process_calls": [{"pid": 6, "sig": 9, "sent": true}], "signal_process_calls_for_command": [{"pid": 6, "sig": 9, "sent": true}]}
+== watchdog control rc=0
