@@ -24,3 +24,11 @@ Adopted on 2026-12-03, condensed, in `break-test/SKILL.md` (principle 9, two def
 - deterministic pid reuse in a PID namespace through `ns_last_pid`.
 
 The benchmark's pilot (`ff1ebfa`, `01384eb`) is in `2026-12-03-pilot-benchmark/`.
+
+## 2026-12-03: a blind A/B of section 3A's wording on MoonAliza
+
+- `2026-12-03-moonaliza-ab/`: two fresh reviewers with section 3A as it stands and two with a draft that names two
+  families the seven-head benchmark missed (an id turned into a handle with nothing keeping it bound; state the code
+  inherits and does not set), on MoonAliza's process-ownership code. No measurable gain, with two reviewers per arm;
+  the wording was not adopted (the owner's decision, 2026-12-05) and is kept there as `wording-tested.diff`. The
+  hypotheses that could run on Linux were run once each (`executor-results.md`).
