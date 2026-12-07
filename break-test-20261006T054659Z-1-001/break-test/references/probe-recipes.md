@@ -481,8 +481,8 @@ Say which interfaces were wrapped and which starts were listed.
 
 ## Contract probes
 
-Section 3A of SKILL.md. Each recipe here was run as written in a Linux container on 2026-12-03 (Python 3.13, a
-throwaway project), as a smoke test.
+Section 3A of SKILL.md. Each recipe here was run as written in a Linux container (Python 3.13, a throwaway project),
+as a smoke test: on 2026-12-03, and those added on 2026-12-07 on that day.
 
 **The reviewer's hand-off.** Snapshot the commit under test from its files alone: `git archive` writes the tree without
 the history, so later commit messages (which can name the very defects the review should find) do not come along.
@@ -769,6 +769,125 @@ needs a completion event of its own before the harness asks for the pending set.
 NOT PROBED with that reason. Exit 3 means the reuse was not established, and exit 4 means the probe failed; neither is
 a pass.
 
+**An outer policy's answer, at the call (step 2).** A policy outside the process (a container runtime's seccomp
+profile, a sandbox's) can answer a call with an errno, or with success without making it. Give that answer where the
+code makes the call. In Python, wrap the object the code calls, in a startup shim that acts only in the one process the
+hypothesis names. Here `prctl(PR_SET_DUMPABLE, ...)` answers 0 and is not made:
+
+```python
+import ctypes
+_Real = ctypes.CDLL
+class _CDLL:  # prctl(PR_SET_DUMPABLE, ...) answers 0 and is not made; every other call goes through
+    def __init__(self, *a, **k):
+        self._l = _Real(*a, **k)
+    def __getattr__(self, name):
+        f = getattr(self._l, name)
+        return (lambda opt, *a: 0 if opt == 4 else f(opt, *a)) if name == "prctl" else f
+ctypes.CDLL = _CDLL
+```
+
+This models the answer, not the mechanism. Where the mechanism matters, install a real filter. A filter binds every
+process the filtered one starts afterwards, so match it on the call's arguments, or install it once those processes
+have started. Here `getdents64` answers 0 (an empty listing, no error) on descriptors 6 and up only (x86_64):
+
+```python
+# $S/errno0.py: SECCOMP_RET_ERRNO with data 0 for one system call (x86_64) whose first argument is at least MIN: the
+# call returns 0 and is not made. Every process this one starts afterwards inherits the filter.
+import ctypes, struct
+
+
+def errno0(nr, minimum=0):
+    ins = [(0x20, 0, 0, 4), (0x15, 0, 5, 0xC000003E),  # arch is x86_64, else allow
+           (0x20, 0, 0, 0), (0x15, 0, 3, nr),           # this call, else allow
+           (0x20, 0, 0, 16), (0x35, 0, 1, minimum),     # its first argument (low half) >= MINIMUM, else allow
+           (0x06, 0, 0, 0x00050000), (0x06, 0, 0, 0x7FFF0000)]  # SECCOMP_RET_ERRNO | 0; SECCOMP_RET_ALLOW
+
+    class Prog(ctypes.Structure):
+        _fields_ = [("len", ctypes.c_ushort), ("filter", ctypes.c_void_p)]
+    code = ctypes.create_string_buffer(b"".join(struct.pack("HBBI", *i) for i in ins))
+    prog = Prog(len(ins), ctypes.addressof(code))
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.prctl(38, 1, 0, 0, 0) or libc.prctl(22, 2, ctypes.byref(prog), 0, 0):  # NO_NEW_PRIVS; SECCOMP_MODE_FILTER
+        raise OSError(ctypes.get_errno(), "the filter was not installed")
+    errno0.keep = (code, prog)
+```
+
+```sh
+cd "$S" && python3 -I -c '
+import os, sys; sys.path.insert(0, sys.argv[1]); from errno0 import errno0
+held = [os.open("/", os.O_RDONLY) for _ in range(3)]  # descriptors 3 to 5 taken
+errno0(217, 6)                                        # getdents64 on descriptor 6 and up answers 0
+print("listing on fd 6:", len(os.listdir("/proc")), "entries, no error")
+os.close(held[0])                                     # the next listing gets descriptor 3
+print("listing on fd 3:", len(os.listdir("/proc")) > 0)' "$S"
+```
+
+It prints `0 entries, no error`, then `True`. Each such answer is worth a hypothesis wherever code observes its own
+state through a call: a readback, its own pid, a directory listing, its uid. Look for an observation the kernel makes
+without an answer the policy picks, such as a path through `/proc/self`, or an entry the code knows must be listed.
+
+**An unprivileged run inside a disposable namespace.** Many claims hold only for an ordinary user: what a child of the
+same uid may trace, signal or read. Run as root in a PID and mount namespace of the run's own, bind the scratch
+directory to `/mnt` (another uid may not be able to reach `$S`), and drop to the uid for the command alone. Keep a
+command after it, so the shell, not the code under test, is the namespace's first process:
+
+```sh
+mkdir -p "$S/u/tree" "$S/u/tmp" && chown -R 1000:1000 "$S/u"
+unshare -pf --mount-proc --kill-child=SIGKILL bash -c '
+  mount --bind "$0" /mnt && cd /mnt/tree || exit 3
+  setpriv --reuid=1000 --regid=1000 --clear-groups env -i PATH=/usr/bin:/bin HOME=/mnt/tmp \
+    python3 -c "import os; print(\"uid\", os.getuid(), \"pid\", os.getpid(), \"cwd\", os.getcwd())"
+  echo "rc=$?"' "$S/u"
+```
+
+Against the host's `/proc`, as an ordinary user and as CI runs one, use a mount namespace alone (`unshare -m`). In a
+user namespace that maps only that uid (`unshare --user --map-current-user`, util-linux 2.38 or later), a check that
+reads ownership can refuse where it should pass. Files the uid writes to must be its own: an events file created by
+root cannot be appended to by uid 1000.
+
+**Kept counterexamples, rerun on every head (step 5).** Record each run as one tab-separated line: its name, its
+outcome (passed, skipped, failed), the reason's first words, and what it left running. Compare the last run's lines
+with this run's:
+
+```python
+# $S/compare_runs.py OLD NEW: each file has one tab-separated line per run: its name, its outcome (passed, skipped,
+# failed), the reason's first words, and what it left running. Prints each run whose line changed, and the runs OLD
+# had that NEW lacks; exit 1 if any.
+import sys
+
+
+def load(path):
+    return {f[0]: f[1:] for f in (line.rstrip("\n").split("\t") for line in open(path)) if f[0]}
+
+
+old, new = load(sys.argv[1]), load(sys.argv[2])
+changed = [n for n in sorted(new) if n in old and old[n] != new[n]]
+missing = sorted(old.keys() - new.keys())
+for n in changed:
+    print(f"{n}: was {old[n]}, now {new[n]}")
+for n in missing:
+    print(f"{n}: not rerun")
+print(f"{len(new.keys() & old.keys())} compared, {len(changed)} changed, {len(new.keys() - old.keys())} new")
+sys.exit(1 if changed or missing else 0)
+```
+
+A changed line is not a failure by itself: a fix can change a reason's text. Each one is read and explained in the
+report.
+
+**Probe defects to avoid.** Each of these made a probe report something its condition did not cause:
+- a helper ended before it was in place (a group kill reached it before its interpreter started): wait on a file it
+  writes once it is ready, never on a fixed delay;
+- a target found by its command line before it became the target: a launcher (`setpriv`, `env`) carries the command
+  line of the program it will exec, and still runs as root. Match on the process's own state (its uid, its
+  executable);
+- a register compared at its full width: a 32-bit argument (a C `int` or `pid_t`) sits in a 64-bit register whose upper
+  half is not defined. Mask it to the argument's type;
+- a marker matched in the wrong data: a tracer looking for a result line in what its target reads also saw the
+  target's own source, which holds the same key;
+- a filter, a signal disposition or a limit set in one process and inherited by children the probe did not mean to
+  reach (see the filter above);
+- a check after the run that met the very race the probe exercised, and read a live process as dead.
+
 ## What the first run taught
 
 Each rule added to SKILL.md on 2026-10-03, and the observation behind it.
@@ -820,3 +939,17 @@ ADR-0006).
 | The recorder's `LOGPATH` fallback and `child_state` | A #175 test starts a process with an environment of its own. The recorder read its log path only from `SIGNAL_LOG`, so that process would have gone unrecorded (found, and fixed with a path file, before that run). `child_state` showed whether each pid target was the sender's unreaped child immediately before the call. GPT's review of this revision found that the first version also read a group id as a pid, so groups now get their own fields. |
 | Snapshots from `git archive` for a blind reviewer | A clone carries later commits whose messages cite the reviews' findings. |
 | Failure 1's stable-handle trace; observers for claims that something did not happen | The pilot of section 3A (`research/2026-12-03-pilot-benchmark/` in the skills repository) missed two findings in which a pidfd was opened by pid after the pid could have been reused. GPT's review of the pilot asked the method to say when a handle is acquired, and to test negative guarantees with an observer. The trace was added after the pilot, so a later benchmark run is not blind to it for those two findings. |
+
+## What #179's break tests taught
+
+Each rule added to SKILL.md on 2026-12-07, and the observation behind it (Holdshort pull request #179: eleven break
+tests from 2026-12-03 to -07, each on the head about to be merged. The first found a defect in the production
+change; the other ten found 39 in the pull request's own tests).
+
+| Rule | Observation (Holdshort #179, 2026-12-03 to -07) |
+|------|-------------------------------------|
+| Section 0 item 9: the run after a void one repeats section 3A on the change since | All eleven runs found something, so each one's fixes moved the head and made it void for the new one, and each next run, with a new fresh reviewer, found defects again. |
+| Step 2: an outer policy's answer, given at the call | Five false passes came from a call whose answer a policy made up: `PR_SET_DUMPABLE`, `PR_GET_DUMPABLE` and `geteuid()` answered 0 without being made (GPT's rounds 30 to 32), then `getdents64` answered 0, which emptied the `/proc` listing, and `getpid()` answered 1, which pointed an ownership check at pid 1 (the run on 4c109ee). Four were reproduced by answering at the `ctypes` or `os` call the test made. The `getdents64` case used a real filter: installed without matching an argument, it first also emptied the next child's startup listings, and the probe failed for that reason (a probe defect). |
+| Step 4: a limit wider than stated is a finding, fixed by stating it | In the run on 4c109ee, three counterexamples passed the test through limits its comments understated: a tracer attached before the runner became non-dumpable, a root service the run's uid could ask to start processes, and a user namespace that does not map root. No change to the test could close them; each fix was the comment. |
+| Step 5: keep the counterexamples and rerun them on every later head | Later runs reran the earlier counterexamples (72 compared after the fixes of the run on 4c109ee). After the fixes of the run on 1cd1d18, one outcome changed: a fix made a planted thread's import fail, and the test then failed instead of skipping. That was a failure, not a pass, and only the comparison showed it. |
+| Recipes: unprivileged runs in a disposable namespace; probe defects to avoid | From the run on e7eff8b on, several defects reproduced only as an ordinary user under a real-root PID namespace: a child of the same uid that traced the case or the runner, or a setuid helper's child that hid from a scan. The probe defects listed above occurred in the runs on e7eff8b to 4c109ee, each corrected before its result was read. |
