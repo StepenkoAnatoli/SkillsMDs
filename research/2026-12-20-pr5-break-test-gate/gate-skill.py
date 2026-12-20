@@ -4,6 +4,7 @@
 # line is "GATE: <passed> PASS, <failed> FAIL, <n> NOT PROBED, <run> run". Exit 1 on any FAIL. The recipes' python3 is
 # the first on PATH; the validator runs under /usr/bin/python3 (it needs yaml). BT_VALIDATE names the validator.
 import hashlib, os, re, shlex, subprocess, sys, time, zipfile
+import shutil
 from shutil import which as shutil_which
 
 os.environ.setdefault("PATH", os.defpath)  # R71-F1: started with no PATH at all (env -i), the search path a shell uses
@@ -149,7 +150,19 @@ for name, mark in marks.items():
     if len(hits) == 1:
         found[name] = hits[0]
         open(os.path.join(WORK, name), "w").write(hits[0])
-check("recipes: each found once", len(found) == len(marks), ", ".join(sorted(set(marks) - set(found))) or "7 of 7")
+missing = sorted(set(marks) - set(found))
+check("recipes: each found once", not missing,
+      ", ".join(f"{n} ({sum(marks[n] in b for _, b in blocks)} found)" for n in missing) or "7 of 7")
+
+
+def finish(note=""):  # the summary line, always: one place, so an early stop prints it as a full run does
+    passed, failed, notp = results.count(True), results.count(False), results.count(None)
+    print(f"GATE: {passed} PASS, {failed} FAIL, {notp} NOT PROBED, {len(results)} run{note}")
+    sys.exit(1 if failed else 0)
+
+
+if missing:  # R72-F1: every check below runs a recipe it extracted: none of them can say anything without it
+    finish(" (stopped: a recipe not found once)")
 
 # prctl shim
 rc, out = shell("sh", "sh prctl_check.sh", env=envw())
@@ -1288,9 +1301,27 @@ else:
           rc8 == 9 and "NOT RUN CONTAINED" in out8 and not os.path.exists(once), f"rc {rc8}: {out8!r}")
     check("run-contained.sh: a cgroup in use is refused, its limit left as it was (R58-F1)", rc4 == 9
           and "holds processes already" in out4 and open(os.path.join(f4, "pids.max")).read() == "42\n", f"rc {rc4}: {out4!r}")
+# --- round 72: a recipe not found, or found twice, stops the gate with its summary, exit 1
+got72 = []
+for case, edit in (("missing", lambda s: s.replace("import prctl_shim as shim", "import prctl_shim  as shim")),
+                   ("twice", lambda s: s + "\n```sh\n# $S/hide.sh [-n] \n```\n")):
+    mt = os.path.join(WORK, f"tree72-{case}")
+    msk = os.path.join(mt, "break-test-20261006T054659Z-1-001", "break-test")
+    if not os.path.exists(msk):
+        shutil.copytree(SK, msk)
+    pr = os.path.join(msk, "references", "probe-recipes.md")
+    with open(pr, encoding="utf-8") as f:
+        body = f.read()
+    with open(pr, "w", encoding="utf-8") as f:
+        f.write(edit(body))
+    rc, out = run(["/usr/bin/python3", "-I", os.path.abspath(sys.argv[0]), mt, os.path.join(WORK, f"work72-{case}")],
+                  timeout=300)
+    last = out.splitlines()[-1] if out else ""
+    got72.append((case, rc, last, "Traceback" in out))
+check("gate: a recipe not found once stops it, its summary printed, exit 1 (R72-F1)",
+      all(rc == 1 and last.startswith("GATE: ") and last.endswith("(stopped: a recipe not found once)") and not tb
+          for _, rc, last, tb in got72), str(got72))
 check("hide.sh: nothing left mounted here", open("/proc/self/mountinfo").read().count(" overlay ") == overlays_before
       and os.stat("/usr/bin").st_dev == HOST_DEV and run(["factor", "6"])[1] == "6: 2 3")
 
-passed, failed, notp = results.count(True), results.count(False), results.count(None)
-print(f"GATE: {passed} PASS, {failed} FAIL, {notp} NOT PROBED, {len(results)} run")
-sys.exit(1 if failed else 0)
+finish()
