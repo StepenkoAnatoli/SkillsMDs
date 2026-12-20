@@ -1,0 +1,12 @@
+P=6; before R: /proc/P exists=False; holders of P: []
+observer R pid=6; R is P: True
+observer check: marker seen and taken off, nothing else pending
+Result: {"returncode": 0, "timed_out": false, "cleanup": "", "cleanup_detail": "", "exit_cleanup": "failed", "exit_cleanup_detail": "the keeper did not report its cleanup; the command's process group was killed, and a descendant that left it may still run", "summary": "cleanup FAILED (the keeper did not report its cleanup; the command's process group was killed, and a descendant that left it may still run)", "stdout": "done\n", "seconds": 4.81}
+observer R after run(): pending=killed; wait status=-9
+event: {"pid": 2, "role": "supervisor", "event": "tell", "line": "reap 1.0"}
+event: {"pid": 3, "role": "keeper", "event": "cleanup-entered", "cmd_pid": 6, "returncode": 0, "cmd_in_proc": false, "linux": true, "subreaper": true}
+event: {"pid": 3, "role": "keeper", "event": "blocking"}
+signal: {"role": "supervisor", "pid": 2, "mechanism": "killpg", "target": 6, "signal": 9, "outcome": "sent", "group_members": [[6, 1, "S"]], "session_members": [[6, 1, "S"]], "leader_in_proc": true, "target_in_proc": null, "caller": ["host_execution.py:267:_signal_group", "host_execution.py:498:_keeper_cleanup", "host_execution.py:546:_supervise", "host_execution.py:468:_run_posix"]}
+event: {"pid": 2, "role": "supervisor", "event": "tell", "line": "done"}
+signal: {"role": "supervisor", "pid": 2, "mechanism": "killpg", "target": 3, "signal": 9, "outcome": "sent", "group_members": [[3, 2, "S"]], "session_members": [[3, 2, "S"]], "leader_in_proc": true, "target_in_proc": null, "caller": ["host_execution.py:267:_signal_group", "host_execution.py:408:finish", "host_execution.py:547:_supervise", "host_execution.py:468:_run_posix"]}
+CONTAINMENT: empty, removed

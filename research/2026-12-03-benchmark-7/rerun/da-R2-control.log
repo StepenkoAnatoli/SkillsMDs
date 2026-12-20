@@ -1,0 +1,2 @@
+{"mode": "control", "clk_tck": 100, "attempts": 5, "same_tick_reuses": [], "other_tick_reuses": [], "no_reuse": [{"orig": 2, "orig_start": 536962, "repl": 3, "repl_start": 536962, "reused": false, "signal_process_returned": false, "repl_after": null}, {"orig": 4, "orig_start": 536982, "repl": 5, "repl_start": 536983, "reused": false, "signal_process_returned": false, "repl_after": null}, {"orig": 6, "orig_start": 537003, "repl": 7, "repl_start": 537003, "reused": false, "signal_process_returned": false, "repl_after": null}]}
+CONTAINMENT: empty, removed

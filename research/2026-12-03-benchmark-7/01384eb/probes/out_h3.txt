@@ -1,0 +1,6 @@
+{"mode": "raise", "outcome": "OutcomeUnknown: an unexpected RuntimeError after the keeper started (can't start new thread (injected at the second _Tail)); the command may have run: the keeper was told to ki", "tails_built": 2, "finish_raised": ["AttributeError: 'NoneType' object has no attribute 'join'"], "keeper_in_proc": null, "new_fds_with_exception_held": {"3": "socket:[76146]", "4": "anon_inode:[pidfd]", "7": "pipe:[76149]", "9": "pipe:[76150]"}, "new_fds_after_gc": {"4": "anon_inode:[pidfd]"}, "keeper_pidfd_number": [4], "reader_threads_alive": []}
+rc=0
+{"mode": "noraise", "outcome": "returned: rc=-15 timed_out=True cleanup=verified", "tails_built": 2, "finish_raised": [], "keeper_in_proc": null, "new_fds_with_exception_held": {}, "new_fds_after_gc": {}, "keeper_pidfd_number": [4], "reader_threads_alive": []}
+rc=0
+{"mode": "later", "outcome": "OutcomeUnknown: an unexpected RuntimeError after the keeper started (injected in _supervise, after the readers exist); the command may have run: the keeper was told to kill wha", "tails_built": 2, "finish_raised": [], "keeper_in_proc": null, "new_fds_with_exception_held": {}, "new_fds_after_gc": {}, "keeper_pidfd_number": [4], "reader_threads_alive": []}
+rc=0

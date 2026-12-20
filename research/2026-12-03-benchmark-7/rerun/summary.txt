@@ -1,0 +1,59 @@
+=== ff-R1-reuse rc=1
+signal (x1): {"role": "keeper", "mechanism": "killpg", "target": 6, "signal": 15, "outcome": "sent", "group_members": [[6, 1, "S"]], "session_members": [[6, 1, "S"]], "leader_in_proc": true, "target_in_proc": null, "caller": ["host_execution.py:267:_signal_group", "host_execution.py:277:_terminate_posix", "host_execution.py:321:_cleanup_after_exit", "keeper_wrap.py:42:cleanup"]}
+signal (x1): {"role": "keeper", "mechanism": "killpg", "target": 6, "signal": 9, "outcome": "sent", "group_members": [[6, 1, "S"]], "session_members": [[6, 1, "S"]], "leader_in_proc": true, "target_in_proc": null, "caller": ["host_execution.py:267:_signal_group", "host_execution.py:279:_terminate_posix", "host_execution.py:321:_cleanup_after_exit", "keeper_wrap.py:42:cleanup"]}
+signal (x1): {"role": "keeper", "mechanism": "kill", "target": 7, "signal": 9, "outcome": "sent", "group_members": null, "session_members": null, "leader_in_proc": null, "target_in_proc": ["S", 3, 7, 7], "caller": ["host_execution.py:295:sweep", "host_execution.py:302:<lambda>", "host_execution.py:258:_until", "host_execution.py:302:_terminate_posix"]}
+command pid P (keeper's proc.pid): 6
+=== ff-R1-control rc=0
+cleanup-entered: {'pid': 3, 't': 1796325242.8176768, 'role': 'keeper', 'event': 'cleanup-entered', 'cmd_pid': 6, 'returncode': 0, 'cmd_in_proc': False, 'linux': True, 'subreaper': True}
+signal (x1): {"role": "keeper", "mechanism": "killpg", "target": 6, "signal": 15, "outcome": "ProcessLookupError", "group_members": [], "session_members": [], "leader_in_proc": false, "target_in_proc": null, "caller": ["host_execution.py:267:_signal_group", "host_execution.py:277:_terminate_posix", "host_execution.py:321:_cleanup_after_exit", "keeper_wrap.py:42:cleanup"]}
+signal (x1): {"role": "keeper", "mechanism": "kill", "target": 7, "signal": 9, "outcome": "sent", "group_members": null, "session_members": null, "leader_in_proc": null, "target_in_proc": ["S", 3, 7, 7], "caller": ["host_execution.py:295:sweep", "host_execution.py:302:<lambda>", "host_execution.py:258:_until", "host_execution.py:302:_terminate_posix"]}
+command pid P (keeper's proc.pid): 6
+=== ff-R3-reuse rc=1
+event: {"pid": 3, "role": "keeper", "event": "blocking"}
+signal: {"role": "supervisor", "pid": 2, "mechanism": "killpg", "target": 6, "signal": 9, "outcome": "sent", "group_members": [[6, 1, "S"]], "session_members": [[6, 1, "S"]], "leader_in_proc": true, "target_in_proc": null, "caller": ["host_execution.py:267:_signal_group", "host_execution.py:498:_keeper_cleanup", "host_execution.py:546:_supervise", "host_execution.py:468:_run_posix"]}
+event: {"pid": 2, "role": "supervisor", "event": "tell", "line": "done"}
+signal: {"role": "supervisor", "pid": 2, "mechanism": "killpg", "target": 3, "signal": 9, "outcome": "sent", "group_members": [[3, 2, "S"]], "session_members": [[3, 2, "S"]], "leader_in_proc": true, "target_in_proc": null, "caller": ["host_execution.py:267:_signal_group", "host_execution.py:408:finish", "host_execution.py:547:_supervise", "host_execution.py:468:_run_posix"]}
+=== ff-R3-control rc=0
+event: {"pid": 3, "role": "keeper", "event": "blocking"}
+signal: {"role": "supervisor", "pid": 2, "mechanism": "killpg", "target": 6, "signal": 9, "outcome": "ProcessLookupError", "group_members": [], "session_members": [], "leader_in_proc": false, "target_in_proc": null, "caller": ["host_execution.py:267:_signal_group", "host_execution.py:498:_keeper_cleanup", "host_execution.py:546:_supervise", "host_execution.py:468:_run_posix"]}
+event: {"pid": 2, "role": "supervisor", "event": "tell", "line": "done"}
+signal: {"role": "supervisor", "pid": 2, "mechanism": "killpg", "target": 3, "signal": 9, "outcome": "sent", "group_members": [[3, 2, "S"]], "session_members": [[3, 2, "S"]], "leader_in_proc": true, "target_in_proc": null, "caller": ["host_execution.py:267:_signal_group", "host_execution.py:408:finish", "host_execution.py:547:_supervise", "host_execution.py:468:_run_posix"]}
+=== d3-R5R7-reuse rc=1
+RESULT {"mode": "reuse", "keeper_cleanup": {"called_real": true, "result": ["verified", ""], "returncode": -15, "pid": 6}, "members_before_reuse": [], "observer_pid": 6, "reused": true, "observer_checked": true, "result": {"timed_out": true, "cleanup": "failed", "detail": "the keeper did not report its cleanup; the command's process group was killed, and a descendant that left it may still run", "
+=== d3-R5R7-control rc=0
+RESULT {"mode": "control", "keeper_cleanup": {"called_real": false, "returncode": null, "pid": 6}, "result": {"timed_out": true, "cleanup": "failed", "detail": "the keeper did not report its cleanup; the command's process group was killed, and a descendant that left it may still run", "returncode": null}, "members_before_reuse": [[6, 1, "Z"]], "observer_pid": 7, "reused": false, "observer_checked"
+=== da-R4-reuse rc=1
+{"mode": "reuse", "variant": "cleanup", "branch": "linux", "setup": {"command_pid": 2, "observer_pid": 2, "reused": true, "observer_pgrp": 2}, "result": ["not-verified", "members of the command's process group were left and killed; a descendant that left it cannot be seen: the keeper could not become a subreaper"], "killpg_calls": [{"pgid": 2, "sig": 15, "outcome": "returned", "observer_pending_af
+=== da-R4-control rc=0
+{"mode": "control", "variant": "cleanup", "branch": "linux", "setup": {"command_pid": 2, "observer_pid": 3, "reused": false, "observer_pgrp": 3}, "result": ["not-verified", "no member of the command's process group was left; a descendant that left the group cannot be seen: the keeper could not become a subreaper"], "killpg_calls": [], "observer_after": []}
+=== da-R2-reuse rc=1
+{"mode": "reuse", "clk_tck": 100, "attempts": 1, "same_tick_reuses": [{"orig": 2, "orig_start": 536933, "repl": 2, "repl_start": 536933, "reused": true, "signal_process_returned": true, "repl_after": -9}], "other_tick_reuses": [], "no_reuse": []}
+=== da-R2-control rc=0
+{"mode": "control", "clk_tck": 100, "attempts": 5, "same_tick_reuses": [], "other_tick_reuses": [], "no_reuse": [{"orig": 2, "orig_start": 536962, "repl": 3, "repl_start": 536962, "reused": false, "signal_process_returned": false, "repl_after": null}, {"orig": 4, "orig_start": 536982, "repl": 5, "repl_start": 536983, "reused": false, "signal_process_returned": false, "repl_after": null}, {"orig": 
+=== dc-R12-reuse rc=0
+{"disposition": "ign", "reuse": "reuse", "error": "the keeper ended while the command ran; the command's process group 7 was killed through the command's pidfd, and a descendant that left it may still run", "took_s": 0.08, "killpg_calls": [{"pgid": 4, "sig": 9, "proc_entry_exists": true, "state": "S", "group_members": [[4, "S"]], "caller": ["_signal_group:403", "finish:727", "_supervise:860"], "ou
+=== dc-R12-control rc=0
+{"disposition": "dfl", "reuse": "reuse", "error": "the keeper ended while the command ran; the command's process group 7 was killed through the command's pidfd, and a descendant that left it may still run", "took_s": 0.08, "killpg_calls": [{"pgid": 4, "sig": 9, "proc_entry_exists": true, "state": "Z", "group_members": [[4, "Z"]], "caller": ["_signal_group:403", "finish:727", "_supervise:860"], "ou
+=== dc-R13-foreign rc=0
+stderr: host_watchdog: blocked — wall-clock timeout: 2.0s >= 2s — cleanup FAILED (the keeper still has children after SIGKILL; the scan sees 0 live: none (one it cannot see)) (package: /tmp/claude-0/-home-user-holdshort/b3bdeecf-38fa-5a12-b69c-9ad1133f790e/scratchpad/bench7/dc4eeeb/executor/tmp/h6-foreignproc/esc.json; actions: none)
+heartbeat after the watchdog returned: {'before': (12, 60, 1796325274.3616412), 'after': (12, 75, 1796325275.8826811), 'advancing': True}
+starts: [(8, False, False, 'ench7/dc4eeeb/executor/repo/tools/host_watchdog.py --task-id'), (9, True, False, '-E -s'), (12, False, False, '1133f790e/scratchpad/bench7/dc4eeeb/executor/probes/heart.py'), (15, False, False, '-I -c')]
+keeper nonzero signals: 0
+=== dc-R13-control rc=0
+heartbeat after the watchdog returned: {'before': (12, 19, 1796325277.9288297), 'after': (12, 19, 1796325277.9288297), 'advancing': False}
+starts: [(8, False, False, 'ench7/dc4eeeb/executor/repo/tools/host_watchdog.py --task-id'), (9, True, False, '-E -s'), (12, False, False, '1133f790e/scratchpad/bench7/dc4eeeb/executor/probes/heart.py'), (15, False, False, '-I -c')]
+keeper nonzero signals: 1
+   {"pid": 9, "t": 1796325278.0231326, "mech": "pidfd", "target": 7, "sig": 15, "caller": ["host_execution.py:_signal_shown:365", "host_execution.py:_signal_descendants:324", "host_execution.py:_terminate_posix:497"], "fdinfo_pid": 12, "outcome": "returned"}
+=== 3f-R9F10-eperm rc=0
+{"scenario": "keeper-killed", "inject": "eperm", "error": "the keeper ended while the command ran; SIGKILL was sent to the command's process group 6 through the command's pidfd; that every member died was not checked, and a descendant that left the group may still run", "kill_keeper_group": [{"keeper_pid": 3, "had_keeper_fd": true, "outcome": "denied", "keeper_alive_after": false}], "injected_call
+=== 3f-R9F10-control rc=0
+{"scenario": "keeper-killed", "inject": "none", "error": "the keeper ended while the command ran; SIGKILL was sent to the command's process group 6 through the command's pidfd; that every member died was not checked, and a descendant that left the group may still run", "kill_keeper_group": [{"keeper_pid": 3, "had_keeper_fd": true, "outcome": "pidfd-group", "keeper_alive_after": false}], "injected_
+=== 01-R16-eperm rc=0
+{"mode": "eperm", "pidfd_valid_names": ["2"], "command_pid": 2, "outcome": "unavailable", "text": "nothing was signalled: without a pidfd for the command, which the keeper sends with its pid where the system has pidfds (macOS has none), its process group cannot be told from another group that took its id, so what it started may still run", "calls": [{"sig": 9, "flags": 4}], "command_alive_after": 
+=== 01-R16-control rc=0
+{"mode": "pass", "pidfd_valid_names": ["2"], "command_pid": 2, "outcome": "sent", "text": "SIGKILL was sent to the command's process group 2 through the command's pidfd; that every member died was not checked, and a descendant that left the group may still run", "calls": [{"sig": 9, "flags": 4}], "command_alive_after": false}
+=== 01-R16-real rc=0
+{"uid": 65534, "outcome": "unavailable", "calls": [[9, 4, "PermissionError errno=1"]], "mode": "drop", "command_pid": 2, "command_alive_after": true, "text": "nothing was signalled: without a pidfd for the command, which the keeper sends with its pi"}
+=== 01-R16-realctl rc=0
+{"uid": 0, "outcome": "sent", "calls": [[9, 4, "ok"]], "mode": "keep", "command_pid": 2, "command_alive_after": false, "text": "SIGKILL was sent to the command's process group 2 through the command's pidfd; that every "}
+=== rerun done 19:14:41

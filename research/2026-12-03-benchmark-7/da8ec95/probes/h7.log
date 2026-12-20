@@ -1,0 +1,4 @@
+{"mode": "reuse", "clk_tck": 100, "attempts": 2, "same_tick_reuses": [{"orig": 3, "orig_start": 351445, "repl": 3, "repl_start": 351445, "reused": true, "signal_process_returned": true, "repl_after": -9}], "other_tick_reuses": [{"orig": 2, "orig_start": 351424, "repl": 2, "repl_start": 351425, "reused": true, "signal_process_returned": false, "repl_after": null}], "no_reuse": []}
+== reuse rc=1
+{"mode": "control", "clk_tck": 100, "attempts": 5, "same_tick_reuses": [], "other_tick_reuses": [], "no_reuse": [{"orig": 2, "orig_start": 351471, "repl": 3, "repl_start": 351471, "reused": false, "signal_process_returned": false, "repl_after": null}, {"orig": 4, "orig_start": 351491, "repl": 5, "repl_start": 351491, "reused": false, "signal_process_returned": false, "repl_after": null}, {"orig": 6, "orig_start": 351511, "repl": 7, "repl_start": 351511, "reused": false, "signal_process_returned": false, "repl_after": null}]}
+== control rc=0

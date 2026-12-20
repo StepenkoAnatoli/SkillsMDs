@@ -1,0 +1,2 @@
+{"scenario": "keeper-killed", "inject": "none", "error": "the keeper ended while the command ran; SIGKILL was sent to the command's process group 6 through the command's pidfd; that every member died was not checked, and a descendant that left the group may still run", "kill_keeper_group": [{"keeper_pid": 3, "had_keeper_fd": true, "outcome": "pidfd-group", "keeper_alive_after": false}], "injected_calls": [["pidfd", 9, 4, "sent"]], "text_mentions_refusal": false}
+CONTAINMENT: empty, removed

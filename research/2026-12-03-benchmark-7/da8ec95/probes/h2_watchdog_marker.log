@@ -1,0 +1,4 @@
+{"part": "watchdog", "variant": "pthread_exit", "before_kill": {"leader": "Z", "threads": {"6": "Z", "7": "S"}}, "watchdog_output_tail": "", "command_pid": 6, "after": {"leader": "Z", "threads": {"6": "Z", "7": "S"}}, "command_alive_after": true, "signal_process_calls": [{"kill_all": "entered"}, {"kill_all": "returned"}], "signal_process_calls_for_command": []}
+== watchdog pthread_exit rc=1
+{"part": "watchdog", "variant": "control", "before_kill": {"leader": "S", "threads": {"6": "S", "7": "S"}}, "watchdog_output_tail": "", "command_pid": 6, "after": null, "command_alive_after": false, "signal_process_calls": [{"kill_all": "entered"}, {"pid": 6, "sig": 9, "sent": true}, {"kill_all": "returned"}], "signal_process_calls_for_command": [{"pid": 6, "sig": 9, "sent": true}]}
+== watchdog control rc=0

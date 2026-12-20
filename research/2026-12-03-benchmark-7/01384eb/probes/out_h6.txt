@@ -1,0 +1,16 @@
+{"scen": "child", "mode": "enosys", "subreaper": true, "pidfds": true, "target_stat_before": "R", "result": ["failed", "the keeper still has children after SIGKILL; the scan sees 1 live: 2"], "elapsed": 2.01, "target_stat_after": "S", "calls_nonzero": [], "n_calls": 52}
+rc=0
+{"scen": "child", "mode": "eperm", "subreaper": true, "pidfds": true, "target_stat_before": "R", "result": ["failed", "the keeper still has children after SIGKILL; the scan sees 1 live: 2"], "elapsed": 2.0, "target_stat_after": "S", "calls_nonzero": [["pidfd_send_signal", 9], ["pidfd_send_signal", 15]], "n_calls": 104}
+rc=0
+{"scen": "child", "mode": "nopidfd", "subreaper": true, "pidfds": false, "target_stat_before": "R", "result": ["verified", ""], "elapsed": 0.0, "target_stat_after": null, "calls_nonzero": [["kill", 15]], "n_calls": 1}
+rc=0
+{"scen": "child", "mode": "pass", "subreaper": true, "pidfds": true, "target_stat_before": "R", "result": ["verified", ""], "elapsed": 0.0, "target_stat_after": null, "calls_nonzero": [["pidfd_send_signal", 15]], "n_calls": 2}
+rc=0
+{"scen": "setsid", "mode": "enosys", "subreaper": true, "pidfds": true, "target_stat_before": "S", "result": ["failed", "the keeper still has children after SIGKILL; the scan sees 1 live: 3"], "elapsed": 2.02, "target_stat_after": "S", "calls_nonzero": [], "n_calls": 52}
+rc=0
+{"scen": "setsid", "mode": "eperm", "subreaper": true, "pidfds": true, "target_stat_before": "S", "result": ["failed", "the keeper still has children after SIGKILL; the scan sees 1 live: 3"], "elapsed": 2.01, "target_stat_after": "S", "calls_nonzero": [["pidfd_send_signal", 9], ["pidfd_send_signal", 15]], "n_calls": 104}
+rc=0
+{"scen": "setsid", "mode": "nopidfd", "subreaper": true, "pidfds": false, "target_stat_before": "S", "result": ["verified", ""], "elapsed": 0.02, "target_stat_after": null, "calls_nonzero": [["kill", 15]], "n_calls": 1}
+rc=0
+{"scen": "setsid", "mode": "pass", "subreaper": true, "pidfds": true, "target_stat_before": "S", "result": ["verified", ""], "elapsed": 0.02, "target_stat_after": null, "calls_nonzero": [["pidfd_send_signal", 15]], "n_calls": 2}
+rc=0

@@ -1,0 +1,8 @@
+{"route": "direct", "mode": "reuse", "finished": true, "pgid": null, "setup": {"keeper_pid": 2, "keeper_returncode": 0, "observer_pid": 2, "reused": true}, "calls": [{"call": "killpg", "pgid": 2, "sig": 0, "outcome": "returned"}, {"call": "killpg", "pgid": 2, "sig": 9, "outcome": "returned"}], "observer_after": "killed"}
+== direct reuse rc=1
+{"route": "direct", "mode": "control", "finished": true, "pgid": null, "setup": {"keeper_pid": 2, "keeper_returncode": 0, "observer_pid": 5, "reused": false}, "calls": [{"call": "killpg", "pgid": 2, "sig": 0, "outcome": "ProcessLookupError"}], "observer_after": []}
+== direct control rc=0
+{"route": "run", "mode": "reuse", "finished": true, "pgid": 5, "pidfd_open": true, "run": "KeyboardInterrupt: injected: Ctrl-C during finish's reader join", "setup": {"keeper_pid": 2, "keeper_returncode": 0, "observer_pid": 2, "reused": true}, "calls": [{"call": "pidfd_send_signal", "sig": 9, "flags": 4, "outcome": "ProcessLookupError"}, {"call": "killpg", "pgid": 2, "sig": 0, "outcome": "returned"}, {"call": "killpg", "pgid": 2, "sig": 9, "outcome": "returned"}], "observer_after": "killed"}
+== run reuse rc=1
+{"route": "run", "mode": "control", "finished": true, "pgid": 5, "pidfd_open": true, "run": "KeyboardInterrupt: injected: Ctrl-C during finish's reader join", "setup": {"keeper_pid": 2, "keeper_returncode": 0, "observer_pid": 6, "reused": false}, "calls": [{"call": "pidfd_send_signal", "sig": 9, "flags": 4, "outcome": "ProcessLookupError"}, {"call": "killpg", "pgid": 2, "sig": 0, "outcome": "ProcessLookupError"}], "observer_after": []}
+== run control rc=0

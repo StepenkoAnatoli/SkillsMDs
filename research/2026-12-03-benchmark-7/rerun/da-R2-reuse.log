@@ -1,0 +1,2 @@
+{"mode": "reuse", "clk_tck": 100, "attempts": 1, "same_tick_reuses": [{"orig": 2, "orig_start": 536933, "repl": 2, "repl_start": 536933, "reused": true, "signal_process_returned": true, "repl_after": -9}], "other_tick_reuses": [], "no_reuse": []}
+CONTAINMENT: empty, removed

@@ -1,0 +1,2 @@
+{"mode": "reuse", "variant": "cleanup", "branch": "linux", "setup": {"command_pid": 2, "observer_pid": 2, "reused": true, "observer_pgrp": 2}, "result": ["not-verified", "members of the command's process group were left and killed; a descendant that left it cannot be seen: the keeper could not become a subreaper"], "killpg_calls": [{"pgid": 2, "sig": 15, "outcome": "returned", "observer_pending_after": [15]}, {"pgid": 2, "sig": 9, "outcome": "returned"}], "observer_after": "killed"}
+CONTAINMENT: empty, removed

@@ -1,0 +1,6 @@
+{"mode": "eperm", "pidfd_valid_names": ["2"], "command_pid": 2, "outcome": "unavailable", "text": "nothing was signalled: without a pidfd for the command, which the keeper sends with its pid where the system has pidfds (macOS has none), its process group cannot be told from another group that took its id, so what it started may still run", "calls": [{"sig": 9, "flags": 4}], "command_alive_after": true}
+rc=0
+{"mode": "enosys", "pidfd_valid_names": ["2"], "command_pid": 2, "outcome": "unavailable", "text": "nothing was signalled: without a pidfd for the command, which the keeper sends with its pid where the system has pidfds (macOS has none), its process group cannot be told from another group that took its id, so what it started may still run", "calls": [{"sig": 9, "flags": 4}], "command_alive_after": true}
+rc=0
+{"mode": "pass", "pidfd_valid_names": ["2"], "command_pid": 2, "outcome": "sent", "text": "SIGKILL was sent to the command's process group 2 through the command's pidfd; that every member died was not checked, and a descendant that left the group may still run", "calls": [{"sig": 9, "flags": 4}], "command_alive_after": false}
+rc=0

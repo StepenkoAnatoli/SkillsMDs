@@ -1,0 +1,7 @@
+ns pid of this sh: 1; /proc/self -> 14831
+watchdog rc=2
+stderr: host_watchdog: blocked — wall-clock timeout: 2.0s >= 2s — cleanup FAILED (the keeper still has children after SIGKILL; the scan sees 0 live: none (one it cannot see)) (package: /tmp/claude-0/-home-user-holdshort/b3bdeecf-38fa-5a12-b69c-9ad1133f790e/scratchpad/bench7/dc4eeeb/executor/tmp/h6-foreignproc/esc.json; actions: none)
+heartbeat after the watchdog returned: {'before': (12, 60, 1796325274.3616412), 'after': (12, 75, 1796325275.8826811), 'advancing': True}
+starts: [(8, False, False, 'ench7/dc4eeeb/executor/repo/tools/host_watchdog.py --task-id'), (9, True, False, '-E -s'), (12, False, False, '1133f790e/scratchpad/bench7/dc4eeeb/executor/probes/heart.py'), (15, False, False, '-I -c')]
+keeper nonzero signals: 0
+CONTAINMENT: empty, removed

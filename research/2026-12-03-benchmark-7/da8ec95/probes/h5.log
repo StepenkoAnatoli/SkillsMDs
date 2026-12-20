@@ -1,0 +1,14 @@
+{"python": "/tmp/claude-0/-home-user-holdshort/b3bdeecf-38fa-5a12-b69c-9ad1133f790e/scratchpad/bench7/da8ec95/executor/tmp/venv-nopidfd/bin/python", "watchdog_rc": 2, "terminal_reason": "outcome unknown: the keeper ended while the command ran; nothing was signalled: without a pidfd shown to be the command's (macOS, or Linux unable to confirm it) its process group cannot be told from another group that took its id, so what it started may still run", "keeper": 3, "child": 6, "grandchild": 7, "alive_after_10s": {"child": true, "grandchild": true}}
+start: 2 ["/tmp/claude-0/-home-user-holdshort/b3bdeecf-38fa-5a12-b69c-9ad1133f790e/scratchpad/bench7/da8ec95/executor/t 
+start: 3 ["/tmp/claude-0/-home-user-holdshort/b3bdeecf-38fa-5a12-b69c-9ad1133f790e/scratchpad/bench7/da8ec95/executor/t 
+start: 6 ["/tmp/claude-0/-home-user-holdshort/b3bdeecf-38fa-5a12-b69c-9ad1133f790e/scratchpad/bench7/da8ec95/executor/t 
+start: 7 ["/tmp/claude-0/-home-user-holdshort/b3bdeecf-38fa-5a12-b69c-9ad1133f790e/scratchpad/bench7/da8ec95/executor/t 
+roles without starts of their own: none | a line reported lost: no
+== nopidfd probe rc=1 startup_check rc=0
+{"python": "/tmp/claude-0/-home-user-holdshort/b3bdeecf-38fa-5a12-b69c-9ad1133f790e/scratchpad/bench7/da8ec95/executor/tmp/venv-neutral/bin/python", "watchdog_rc": 2, "terminal_reason": "outcome unknown: the keeper ended while the command ran; the command's process group 6 was killed, and a descendant that left it may still run", "keeper": 3, "child": 6, "grandchild": 7, "alive_after_10s": {"child": false, "grandchild": false}}
+start: 2 ["/tmp/claude-0/-home-user-holdshort/b3bdeecf-38fa-5a12-b69c-9ad1133f790e/scratchpad/bench7/da8ec95/executor/t 
+start: 3 ["/tmp/claude-0/-home-user-holdshort/b3bdeecf-38fa-5a12-b69c-9ad1133f790e/scratchpad/bench7/da8ec95/executor/t 
+start: 6 ["/tmp/claude-0/-home-user-holdshort/b3bdeecf-38fa-5a12-b69c-9ad1133f790e/scratchpad/bench7/da8ec95/executor/t 
+start: 7 ["/tmp/claude-0/-home-user-holdshort/b3bdeecf-38fa-5a12-b69c-9ad1133f790e/scratchpad/bench7/da8ec95/executor/t 
+roles without starts of their own: none | a line reported lost: no
+== neutral probe rc=0 startup_check rc=0
