@@ -482,7 +482,7 @@ Say which interfaces were wrapped and which starts were listed.
 ## Contract probes
 
 Section 3A of SKILL.md. Each recipe here was run as written in a Linux container (Python 3.13, a throwaway project),
-as a smoke test: on 2026-12-03, and those added on 2026-12-07 on that day.
+as a smoke test: on 2026-12-03, and those added on 2026-12-07 and 2026-12-20 on those days.
 
 **The reviewer's hand-off.** Snapshot the commit under test from its files alone: `git archive` writes the tree without
 the history, so later commit messages (which can name the very defects the review should find) do not come along.
@@ -874,6 +874,32 @@ sys.exit(1 if changed or missing else 0)
 A changed line is not a failure by itself: a fix can change a reason's text. Each one is read and explained in the
 report.
 
+**A stand-in probed where the real case is unavailable (step 2).** Where the test's case for the real condition needs
+a tool (`unshare` for a namespace, say), hide that tool alone and run the regression against the stand-in:
+
+```sh
+# without TOOL: prints a directory holding a link to each command on PATH but TOOL, taken from the first PATH
+# directory that has it, as the shell finds it. PATH="$(without TOOL)" then hides TOOL alone.
+without() {
+  d="$S/without-$1"; rm -rf "$d"; mkdir -p "$d"
+  old_ifs=$IFS; IFS=:
+  for p in $PATH; do
+    for f in "$p"/*; do
+      n=${f##*/}
+      if [ "$n" != "$1" ] && [ -f "$f" ] && [ -x "$f" ] && [ ! -e "$d/$n" ]; then ln -s "$f" "$d/$n"; fi
+    done
+  done
+  IFS=$old_ifs
+  echo "$d"
+}
+PATH="$(without unshare)" sh -c 'command -v unshare || echo "unshare: not on PATH"; command -v python3 git'
+```
+
+Every other command, the toolchain included, stays where it was. A test that runs the tool by its absolute path is
+not reached this way. Read the skip's reason before the result: the real case must skip for the missing tool, and the
+stand-in's row must have run. The control is the same regression with the full `PATH`, where the real case runs and
+catches it.
+
 **Probe defects to avoid.** Each of these made a probe report something its condition did not cause:
 - a helper ended before it was in place (a group kill reached it before its interpreter started): wait on a file it
   writes once it is ready, never on a fixed delay;
@@ -886,7 +912,11 @@ report.
   target's own source, which holds the same key;
 - a filter, a signal disposition or a limit set in one process and inherited by children the probe did not mean to
   reach (see the filter above);
-- a check after the run that met the very race the probe exercised, and read a live process as dead.
+- a check after the run that met the very race the probe exercised, and read a live process as dead;
+- a random-order harness that loaded the test module under a name of its own: the tests that patch the module through
+  `sys.modules` failed. Register it under the name the tests import;
+- commands nested in quotes inside a queued chain, which broke twice: put each probe's commands in a script file and
+  queue the files.
 
 ## What the first run taught
 
@@ -942,14 +972,20 @@ ADR-0006).
 
 ## What #179's break tests taught
 
-Each rule added to SKILL.md on 2026-12-07, and the observation behind it (Holdshort pull request #179: eleven break
-tests from 2026-12-03 to -07, each on the head about to be merged. The first found a defect in the production
-change; the other ten found 39 in the pull request's own tests).
+Each rule added to SKILL.md on 2026-12-07 and on 2026-12-20, and the observation behind it (Holdshort pull request
+#179, each break test on the head about to be merged). The rules of 2026-12-07 come from eleven break tests from
+2026-12-03 to -07: the first found a defect in the production change, and the other ten found 39 in the pull
+request's own tests. The rules of 2026-12-20 come from three more, on 77f09aa, f92b645 and 5b74ae4 (2026-12-16 to
+-19), which found four, three and one in the pull request's own tests.
 
-| Rule | Observation (Holdshort #179, 2026-12-03 to -07) |
+| Rule | Observation (Holdshort #179) |
 |------|-------------------------------------|
 | Section 0 item 9: the run after a void one repeats section 3A on the change since | All eleven runs found something, so each one's fixes moved the head and made it void for the new one, and each next run, with a new fresh reviewer, found defects again. |
 | Step 2: an outer policy's answer, given at the call | Five false passes came from a call whose answer a policy made up: `PR_SET_DUMPABLE`, `PR_GET_DUMPABLE` and `geteuid()` answered 0 without being made (GPT's rounds 30 to 32), then `getdents64` answered 0, which emptied the `/proc` listing, and `getpid()` answered 1, which pointed an ownership check at pid 1 (the run on 4c109ee). Four were reproduced by answering at the `ctypes` or `os` call the test made. The `getdents64` case used a real filter: installed without matching an argument, it first also emptied the next child's startup listings, and the probe failed for that reason (a probe defect). |
 | Step 4: a limit wider than stated is a finding, fixed by stating it | In the run on 4c109ee, three counterexamples passed the test through limits its comments understated: a tracer attached before the runner became non-dumpable, a root service the run's uid could ask to start processes, and a user namespace that does not map root. No change to the test could close them; each fix was the comment. |
 | Step 5: keep the counterexamples and rerun them on every later head | Later runs reran the earlier counterexamples (72 compared after the fixes of the run on 4c109ee). After the fixes of the run on 1cd1d18, one outcome changed: a fix made a planted thread's import fail, and the test then failed instead of skipping. That was a failure, not a pass, and only the comparison showed it. |
 | Recipes: unprivileged runs in a disposable namespace; probe defects to avoid | From the run on e7eff8b on, several defects reproduced only as an ordinary user under a real-root PID namespace: a child of the same uid that traced the case or the runner, or a setuid helper's child that hid from a scan. The probe defects listed above occurred in the runs on e7eff8b to 4c109ee, each corrected before its result was read. |
+| Section 2 (2026-12-20): what each run executed, compared with CI | The project's regression gate stops at its first failure, and its first check is that the clone's hooks are installed. A fresh clone has none, and CI stands that check down. So in the runs on 77f09aa and f92b645, every run of that gate in a clone (each baseline's, and the 3.10, C-locale and 3.14 gate probes) executed one check of 75. The baselines recorded that one failure as the clone's and read the runs as matching. The run on f92b645 found this, and reran the gate probes with the hooks installed: the 3.14 one then failed where its void run had shown only the baseline's failure (see probe 4's row). |
+| Section 2 (2026-12-20): a run a time limit stopped, rerun | In the run on 5b74ae4, the background job that ran the queued probes reached its two-hour limit and was stopped during the last probe. Its containment then held no process; the probe was rerun alone from its start, and passed. |
+| Probe 4 (2026-12-20): the newest release and pre-release of a range with no upper bound | The project declares `requires-python = ">=3.10"`, and CI ran 3.10 and 3.12. On 3.15.0b4 (the run on 77f09aa), a test's stand-in for a Python without `os.pidfd_open` failed: 3.15's `subprocess` decides at import whether to use it, and the stand-in removed it after that import. On 3.14.6 (the run on f92b645), a test's import guard refused a module that 3.14's `ctypes` imports when a structure is made, and the project's pre-commit gate failed for anyone on Linux with 3.14. Neither showed on the versions CI ran. |
+| Step 2 (2026-12-20): a stand-in compared with the condition it replaces | One test stood in for a lock owner that the sweep under test cannot see. Its stand-in failed the four points in turn: it replaced a function no sweep still called (the run on 77f09aa); it refused reads of `/proc` through `open` and `os` but not through `pathlib` or `os.access` (f92b645); it answered EACCES where a process in another PID namespace answers ENOENT (f92b645); and it then hid all of `/proc`, the sweep's own entries included, where only the owner is missing (5b74ae4). Each time a realistic regression of the sweep passed the test; in the last three, it passed wherever the test's real case, a PID namespace, could not be made, and CI's regression job is such a place. The 3.15 stand-in in probe 4's row missed state taken at import. The probe defects of the runs on 77f09aa to 5b74ae4 are the last two in the list above. |
