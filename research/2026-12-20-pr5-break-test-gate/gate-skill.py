@@ -81,11 +81,16 @@ crlf = os.path.join(WORK, "crlf-self-test.md")
 with open(crlf, "wb") as f:
     f.write(b"a\r\n")
 check("line endings: the check sees a CRLF file (R56-F2)", not lf_only(crlf))
-def attr_mismatches(tree, env=None):  # the files git must keep LF; each attribute git applies that is not text, eol=lf
-    roots = [os.path.join(tree, "break-test-20261006T054659Z-1-001", "break-test"),
+
+
+def attr_mismatches(tree, env=None, walk=os.walk):  # the files git must keep LF; each attribute git applies that is
+    roots = [os.path.join(tree, "break-test-20261006T054659Z-1-001", "break-test"),  # not text, eol=lf
              os.path.join(tree, "research", "2026-12-20-pr5-break-test-gate")]  # the kept gate too (autocrlf)
+    errors = []  # R75-F1: a directory it cannot read is a mismatch, not a part left out
     files = sorted(os.path.relpath(os.path.join(d, f), tree) for r in roots if os.path.isdir(r)
-                   for d, _, fs in os.walk(r) for f in fs)  # R67-F1: every file below, not one level
+                   for d, _, fs in walk(r, onerror=errors.append) for f in fs)  # R67-F1: every file below
+    if errors:
+        return [("cannot read", getattr(e, "filename", "") or "", str(e)) for e in errors]
     p = subprocess.run(["git", "-C", tree, "check-attr", "-z", "text", "eol", "--"] + files,
                        capture_output=True, stdin=subprocess.DEVNULL, env=env)  # R65-F1: what git applies; R66-F1: -z: a
     fields = p.stdout.decode("utf-8", "surrogateescape").split("\0")[:-1]  # name is not quoted
@@ -138,13 +143,49 @@ with open(envattrs, "w") as f:
 fix_envcfg = attr_fixture("envcfg", "# " + GATE_RULE, [("run.sh", "echo x\n")],  # R70-F1: config from the environment
                           {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.attributesFile",
                            "GIT_CONFIG_VALUE_0": envattrs, "GIT_CONFIG_PARAMETERS": f"'core.attributesFile={envattrs}'"})
+
+
+def failing_walk(top, onerror=None):  # R75-F1 stand-in for root, who can read any directory: sub cannot be read
+    for d, ds, fs in os.walk(top):
+        if os.path.basename(d) == "sub":
+            onerror(PermissionError(13, "Permission denied", d))
+            ds[:] = []
+            continue
+        yield d, ds, fs
+
+
+fix_unread = attr_mismatches(os.path.join(WORK, "attr-nested"), walk=failing_walk)
+check("attributes: a directory it cannot read is a mismatch, not left out (R75-F1, a stand-in)",
+      any(m[0] == "cannot read" and m[1].endswith("/sub") for m in fix_unread), str(fix_unread))
+if ROOT:
+    check("attributes: a directory it cannot read, for real (R75-F1)", None, "root reads every directory")
+else:
+    rd = os.path.join(WORK, "attr-nested", "research", "2026-12-20-pr5-break-test-gate", "sub")
+    os.chmod(rd, 0)
+    try:
+        fix_real = attr_mismatches(os.path.join(WORK, "attr-nested"))
+    finally:
+        os.chmod(rd, 0o755)
+    check("attributes: a directory it cannot read, for real (R75-F1)",
+          any(m[0] == "cannot read" for m in fix_real), str(fix_real))
 check("attributes: git config given in the environment does not reach the fixtures (R70-F1)",
       ("research/2026-12-20-pr5-break-test-gate/run.sh", "eol", "unspecified") in fix_envcfg, str(fix_envcfg))
 check("code fences balanced", all(t.count("```") % 2 == 0 for t in text.values()))
 _, hsep, hist = text["references/probe-recipes.md"].partition("## What #179's break tests taught")  # R73-F1: may be gone
-rows = [l for l in hist.splitlines() if l.startswith("|")]
-check("history table: there, two columns per row", bool(hsep) and bool(rows) and all(l.count("|") == 3 for l in rows),
-      f"{len(rows)} rows" if hsep else "no heading \"What #179's break tests taught\"")
+
+
+def table_ok(section):  # R75-F2: a header, its separator, then at least one row, each with two columns
+    rows = [l for l in section.splitlines() if l.startswith("|")]
+    return (len(rows) >= 3 and all(l.count("|") == 3 for l in rows)
+            and re.fullmatch(r"\|\s*:?-{3,}:?\s*\|\s*:?-{3,}:?\s*\|", rows[1]) is not None), len(rows)
+
+
+hist_ok, nrows = table_ok(hist)
+check("history table: there, a header, its separator and rows, two columns each", bool(hsep) and hist_ok,
+      f"{nrows} rows" if hsep else "no heading \"What #179's break tests taught\"")
+check("history table: one row alone, or no separator, is not a table (R75-F2)",
+      not table_ok("| a | b |\n")[0] and not table_ok("| a | b |\n| c | d |\n| e | f |\n")[0]
+      and table_ok("| a | b |\n|---|---|\n| e | f |\n")[0])
 zpath, unz = os.path.join(WORK, "break-test.zip"), os.path.join(WORK, "unzipped")
 with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
     for n in text:
@@ -1346,7 +1387,7 @@ for case, name, edit in (  # R73-F1: no history heading (and a broken marker, to
                   timeout=300)
     got73.append((case, rc, out.splitlines()[-1] if out else "", out))
 check("gate: no history heading is a FAIL, not an error, and the summary follows (R73-F1)",
-      got73[0][1] == 1 and "CHECK history table: there, two columns per row: FAIL" in got73[0][3]
+      got73[0][1] == 1 and "CHECK history table: there, a header, its separator and rows, two columns each: FAIL" in got73[0][3]
       and got73[0][2].startswith("GATE: ") and "Traceback" not in got73[0][3], str(got73[0][:3]))
 check("gate: an error it did not expect is a FAIL, with the summary, exit 1 (R73-F1)",
       got73[1][1] == 1 and "CHECK gate: ran to its end: FAIL" in got73[1][3]

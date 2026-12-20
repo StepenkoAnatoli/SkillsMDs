@@ -1,8 +1,8 @@
 # Kept counterexamples: inventory
 
-Each row is one check in `gate-skill.py`, named by the identifier of the finding it keeps. The identifier says where the finding came from: `R<n>-F<m>`, a GPT review round on the head it reviewed; `BT<k>-H<m>` (and `H<m>`, `BT-1` for the first), a break test's hypothesis or finding on the head it tested. Command, for every row: `python3 -I gate-skill.py TREE WORK` (see README.md). Expected on PR #5's fixed head: `PASS`, or `NOT PROBED` with the reason the check gives: not root; uid 1000 cannot reach the interpreter; no relocatable interpreter given (BT_RELOC_PY); `python3.11` and `python3.12` not both in `/usr/bin` (BT2-H8); no cgroup of its own could be made for the wrapper's self-test (R56-F1). Checks without an identifier in their name (the skill's form, the recipes' own runs) are not listed.
+Each row is one check in `gate-skill.py`, named by the identifier of the finding it keeps. The identifier says where the finding came from: `R<n>-F<m>`, a GPT review round on the head it reviewed; `BT<k>-H<m>` (and `H<m>`, `BT-1` for the first), a break test's hypothesis or finding on the head it tested. Command, for every row: `python3 -I gate-skill.py TREE WORK` (see README.md). Expected on PR #5's fixed head: `PASS`, or `NOT PROBED` with the reason the check gives: not root; uid 1000 cannot reach the interpreter; no relocatable interpreter given (BT_RELOC_PY); `python3.11` and `python3.12` not both in `/usr/bin` (BT2-H8); no cgroup of its own could be made for the wrapper's self-test (R56-F1); root reads every directory (R75-F1, the real case: the stand-in covers root). Checks without an identifier in their name (the skill's form, the recipes' own runs) are not listed.
 
-91 checks.
+94 checks.
 
 | Check | Found |
 |---|---|
@@ -97,3 +97,6 @@ Each row is one check in `gate-skill.py`, named by the identifier of the finding
 | gate: no history heading is a FAIL, not an error, and the summary follows (R73-F1) | R73-F1: GPT round 73, on c857307 |
 | gate: an error it did not expect is a FAIL, with the summary, exit 1 (R73-F1) | R73-F1: GPT round 73, on c857307 |
 | gate: an error in its own setup is a FAIL, with the summary, exit 1 (R74-F1) | R74-F1: GPT round 74, on b3b8b70 |
+| attributes: a directory it cannot read is a mismatch, not left out (R75-F1, a stand-in) | R75-F1: GPT round 75, on e0038de |
+| attributes: a directory it cannot read, for real (R75-F1) | R75-F1: GPT round 75, on e0038de |
+| history table: one row alone, or no separator, is not a table (R75-F2) | R75-F2: GPT round 75, on e0038de |
