@@ -2,7 +2,7 @@
 
 Each row is one check in `gate-skill.py`, named by the identifier of the finding it keeps. The identifier says where the finding came from: `R<n>-F<m>`, a GPT review round on the head it reviewed; `BT<k>-H<m>` (and `H<m>`, `BT-1` for the first), a break test's hypothesis or finding on the head it tested. Command, for every row: `python3 -I gate-skill.py TREE WORK` (see README.md). Expected on PR #5's fixed head: `PASS`, or `NOT PROBED` with the reason the check gives (not root; uid 1000 cannot reach the interpreter; no relocatable interpreter given). Checks without an identifier in their name (the skill's form, the recipes' own runs) are not listed.
 
-78 checks.
+79 checks.
 
 | Check | Found |
 |---|---|
@@ -78,9 +78,10 @@ Each row is one check in `gate-skill.py`, named by the identifier of the finding
 | hide.sh: bash refusing its environment leaves no hide: line, read as NOT PROBED, as the text says (BT7-H2) | BT7-H2: break test 7, on 602084b |
 | shim: children in PID namespaces of their own log the same pid, as the text says (BT7-H3) | BT7-H3: break test 7, on 602084b |
 | line endings: the check sees a CRLF file (R56-F2) | R56-F2: GPT round 56, on a84a523 |
-| run-contained.sh: the command's status, 9 for a process left (R56-F1) | R56-F1: GPT round 56, on a84a523 |
+| run-contained.sh: the command's status, 9 for a process left, the command having run (R56-F1, R60-F1) | R56-F1: GPT round 56, on a84a523; R60-F1: GPT round 60, on b05dbac |
 | run-contained.sh: a process list it cannot read after the run is 9 (R57-F2) | R57-F2: GPT round 57, on 043c432 |
 | run-contained.sh: a command that cannot join the cgroup is 9, and never runs (R57-F3) | R57-F3: GPT round 57, on 043c432 |
 | run-contained.sh: a cgroup in use is refused, its limit left as it was (R58-F1) | R58-F1: GPT round 58, on 2596573 |
 | run-contained.sh: a cgroup in use only below it is refused, its limit left as it was (R59-F1) | R59-F1: GPT round 59, on 9ee320c |
 | run-contained.sh: a process left only below it is 9 (R59-F1) | R59-F1: GPT round 59, on 9ee320c |
+| run-contained.sh: a refusal before the run is not taken for a process left (R60-F1) | R60-F1: GPT round 60, on b05dbac |

@@ -1105,6 +1105,17 @@ else:
           pids == ["1", "1", "1"] and "children each in a PID namespace of its own, `unshare -p`, can log the same pid" in flat7, str(pids))
 # --- round 56: the kept wrapper passes on the command's status
 rcw = os.path.join(TREE, "research", "2026-12-20-pr5-break-test-gate", "run-contained.sh")
+
+
+def left_behind(rc, out, mark):  # R60-F1: a 9 for a process left, not a refusal before the command ran
+    m = re.search(r"^rc=0 left=(\d+) ", out, re.M)
+    return (rc == 9 and m is not None and int(m.group(1)) > 0 and "LEFT RUNNING" in out
+            and "NOT RUN CONTAINED" not in out and os.path.exists(mark))
+
+
+check("run-contained.sh: a refusal before the run is not taken for a process left (R60-F1)",
+      not left_behind(9, "NOT RUN CONTAINED: /x holds 1 processes already, in it or in a cgroup below it", "/")
+      and left_behind(9, "rc=0 left=1 peak=3\nLEFT RUNNING (in /x itself; the rest are in cgroups below it):\nsleep 30", "/"))
 if not os.path.exists(rcw):
     check("run-contained.sh: the command's status, 9 for a process left (R56-F1)", False, "not in this tree")
 elif "BT_CGROUP" not in open(rcw).read():  # one that ignores it would run these in the cgroup the gate runs in
@@ -1118,8 +1129,17 @@ else:
     except OSError as error:
         check("run-contained.sh: the command's status, 9 for a process left (R56-F1)", None, f"no cgroup of its own: {error}")
     else:
-        got = [run(["sh", rcw, os.devnull, "sh", "-c", c], env=envw(BT_CGROUP=cg))[0]  # argv, no shell: paths as they are
-               for c in ("exit 0", "exit 1", "exit 7", "sleep 30 & exit 0")]
+        def settled():  # pids.current drops a moment after a process is reaped: wait for 0 before each run
+            for _ in range(50):
+                if open(os.path.join(cg, "pids.current")).read().strip() == "0":
+                    return
+                time.sleep(0.1)
+        mark = os.path.join(WORK, "left-ran")
+        outs = []
+        for c in ("exit 0", "exit 1", "exit 7", 'echo ran > "$0"; sleep 30 & exit 0'):
+            settled()
+            outs.append(run(["sh", rcw, os.devnull, "sh", "-c", c, mark], env=envw(BT_CGROUP=cg)))  # argv: paths as they are
+        got = [rc for rc, _ in outs[:3]] + [left_behind(*outs[3], mark)]
         try:
             for p in open(os.path.join(cg, "cgroup.procs")).read().split():
                 os.kill(int(p), 9)  # the sleep this check started, in the cgroup it made
@@ -1130,7 +1150,8 @@ else:
             os.rmdir(cg)
         except OSError as error:
             got.append(f"cleanup: {error}")
-        check("run-contained.sh: the command's status, 9 for a process left (R56-F1)", got == [0, 1, 7, 9], str(got))
+        check("run-contained.sh: the command's status, 9 for a process left, the command having run (R56-F1, R60-F1)",
+              got == [0, 1, 7, True], f"{got} {outs[3]!r}")
     fake = os.path.join(WORK, "fakecg")  # R57-F2, R57-F3, R58-F1: a directory standing in for the cgroup files
     for sub in ("f2", "f3", "f4", "f5", "f6"):
         os.makedirs(os.path.join(fake, sub), exist_ok=True)
