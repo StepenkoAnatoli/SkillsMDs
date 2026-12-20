@@ -25,6 +25,22 @@ def check(name, ok, detail=""):
     print(f"CHECK {name}: {word} {detail}".rstrip(), flush=True)
 
 
+def finish(note=""):  # the summary line, always: one place, so an early stop prints it as a full run does
+    passed, failed, notp = results.count(True), results.count(False), results.count(None)
+    print(f"GATE: {passed} PASS, {failed} FAIL, {notp} NOT PROBED, {len(results)} run{note}", flush=True)
+    sys.exit(1 if failed else 0)
+
+
+def crashed(kind, value, tb):  # R73-F1, the class: any error the gate did not expect is a FAIL, with the summary
+    import traceback
+    traceback.print_exception(kind, value, tb, file=sys.stdout)
+    check("gate: ran to its end", False, f"{kind.__name__}: {value}")
+    finish(" (stopped: the gate itself failed)")
+
+
+sys.excepthook = crashed
+
+
 def run(argv, env=None, cwd=None, timeout=90):
     try:
         p = subprocess.run(argv, capture_output=True, text=True, env=env, cwd=cwd or WORK, timeout=timeout,
@@ -125,9 +141,10 @@ fix_envcfg = attr_fixture("envcfg", "# " + GATE_RULE, [("run.sh", "echo x\n")], 
 check("attributes: git config given in the environment does not reach the fixtures (R70-F1)",
       ("research/2026-12-20-pr5-break-test-gate/run.sh", "eol", "unspecified") in fix_envcfg, str(fix_envcfg))
 check("code fences balanced", all(t.count("```") % 2 == 0 for t in text.values()))
-hist = text["references/probe-recipes.md"].split("## What #179's break tests taught")[1]
+_, hsep, hist = text["references/probe-recipes.md"].partition("## What #179's break tests taught")  # R73-F1: may be gone
 rows = [l for l in hist.splitlines() if l.startswith("|")]
-check("history table: two columns per row", bool(rows) and all(l.count("|") == 3 for l in rows), f"{len(rows)} rows")
+check("history table: there, two columns per row", bool(hsep) and bool(rows) and all(l.count("|") == 3 for l in rows),
+      f"{len(rows)} rows" if hsep else "no heading \"What #179's break tests taught\"")
 zpath, unz = os.path.join(WORK, "break-test.zip"), os.path.join(WORK, "unzipped")
 with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
     for n in text:
@@ -153,12 +170,6 @@ for name, mark in marks.items():
 missing = sorted(set(marks) - set(found))
 check("recipes: each found once", not missing,
       ", ".join(f"{n} ({sum(marks[n] in b for _, b in blocks)} found)" for n in missing) or "7 of 7")
-
-
-def finish(note=""):  # the summary line, always: one place, so an early stop prints it as a full run does
-    passed, failed, notp = results.count(True), results.count(False), results.count(None)
-    print(f"GATE: {passed} PASS, {failed} FAIL, {notp} NOT PROBED, {len(results)} run{note}")
-    sys.exit(1 if failed else 0)
 
 
 if missing:  # R72-F1: every check below runs a recipe it extracted: none of them can say anything without it
@@ -1318,6 +1329,28 @@ for case, edit in (("missing", lambda s: s.replace("import prctl_shim as shim", 
                   timeout=300)
     last = out.splitlines()[-1] if out else ""
     got72.append((case, rc, last, "Traceback" in out))
+got73 = []
+for case, name, edit in (  # R73-F1: no history heading (and a broken marker, to stop early); no frontmatter (the class)
+        ("nohist", "references/probe-recipes.md",
+         lambda s: s.replace("## What #179's break tests taught", "## Gone").replace("import prctl_shim as shim", "x")),
+        ("nofm", "SKILL.md", lambda s: s.replace("---", "", 2))):
+    mt = os.path.join(WORK, f"tree73-{case}")
+    msk = os.path.join(mt, "break-test-20261006T054659Z-1-001", "break-test")
+    if not os.path.exists(msk):
+        shutil.copytree(SK, msk)
+    with open(os.path.join(msk, name), encoding="utf-8") as f:
+        body = f.read()
+    with open(os.path.join(msk, name), "w", encoding="utf-8") as f:
+        f.write(edit(body))
+    rc, out = run(["/usr/bin/python3", "-I", os.path.abspath(sys.argv[0]), mt, os.path.join(WORK, f"work73-{case}")],
+                  timeout=300)
+    got73.append((case, rc, out.splitlines()[-1] if out else "", out))
+check("gate: no history heading is a FAIL, not an error, and the summary follows (R73-F1)",
+      got73[0][1] == 1 and "CHECK history table: there, two columns per row: FAIL" in got73[0][3]
+      and got73[0][2].startswith("GATE: ") and "Traceback" not in got73[0][3], str(got73[0][:3]))
+check("gate: an error it did not expect is a FAIL, with the summary, exit 1 (R73-F1)",
+      got73[1][1] == 1 and "CHECK gate: ran to its end: FAIL" in got73[1][3]
+      and got73[1][2].endswith("(stopped: the gate itself failed)"), str(got73[1][:3]))
 check("gate: a recipe not found once stops it, its summary printed, exit 1 (R72-F1)",
       all(rc == 1 and last.startswith("GATE: ") and last.endswith("(stopped: a recipe not found once)") and not tb
           for _, rc, last, tb in got72), str(got72))

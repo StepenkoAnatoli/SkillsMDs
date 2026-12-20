@@ -2,7 +2,7 @@
 
 Each row is one check in `gate-skill.py`, named by the identifier of the finding it keeps. The identifier says where the finding came from: `R<n>-F<m>`, a GPT review round on the head it reviewed; `BT<k>-H<m>` (and `H<m>`, `BT-1` for the first), a break test's hypothesis or finding on the head it tested. Command, for every row: `python3 -I gate-skill.py TREE WORK` (see README.md). Expected on PR #5's fixed head: `PASS`, or `NOT PROBED` with the reason the check gives: not root; uid 1000 cannot reach the interpreter; no relocatable interpreter given (BT_RELOC_PY); `python3.11` and `python3.12` not both in `/usr/bin` (BT2-H8); no cgroup of its own could be made for the wrapper's self-test (R56-F1). Checks without an identifier in their name (the skill's form, the recipes' own runs) are not listed.
 
-88 checks.
+90 checks.
 
 | Check | Found |
 |---|---|
@@ -94,3 +94,5 @@ Each row is one check in `gate-skill.py`, named by the identifier of the finding
 | attributes: git config given in the environment does not reach the fixtures (R70-F1) | R70-F1: GPT round 70, on 10170b1 |
 | namespace run: the command's status passes through (R70-F2) | R70-F2: GPT round 70, on 10170b1 |
 | gate: a recipe not found once stops it, its summary printed, exit 1 (R72-F1) | R72-F1: GPT round 72, on 00f175b |
+| gate: no history heading is a FAIL, not an error, and the summary follows (R73-F1) | R73-F1: GPT round 73, on c857307 |
+| gate: an error it did not expect is a FAIL, with the summary, exit 1 (R73-F1) | R73-F1: GPT round 73, on c857307 |
