@@ -67,10 +67,14 @@ skill_files = sorted(os.path.relpath(os.path.join(d, f), TREE) for d, _, fs in o
 GATE_DIR = os.path.join(TREE, "research", "2026-12-20-pr5-break-test-gate")  # the kept gate too: an autocrlf
 if os.path.isdir(GATE_DIR):                                                # checkout must not break its scripts
     skill_files += sorted(os.path.relpath(os.path.join(GATE_DIR, f), TREE) for f in os.listdir(GATE_DIR))
-rc, attrs = run(["git", "-C", TREE, "check-attr", "text", "eol", "--"] + skill_files)  # R65-F1: what git applies,
-want_attrs = sorted(f"{f}: {a}" for f in skill_files for a in ("text: set", "eol: lf"))  # not a line that names it
-check(".gitattributes keeps the skill and the kept gate LF, as git applies it to each file (R65-F1)", rc == 0
-      and sorted(attrs.splitlines()) == want_attrs, f"rc {rc}: {[l for l in attrs.splitlines() if l not in want_attrs][:4]}")
+attr_run = subprocess.run(["git", "-C", TREE, "check-attr", "-z", "text", "eol", "--"] + skill_files,
+                          capture_output=True, stdin=subprocess.DEVNULL)  # R65-F1: what git applies; R66-F1: -z, so
+fields = attr_run.stdout.decode("utf-8", "surrogateescape").split("\0")[:-1]  # a name is not quoted
+got_attrs = sorted(tuple(fields[i:i + 3]) for i in range(0, len(fields), 3))
+want_attrs = sorted((f, a, v) for f in skill_files for a, v in (("text", "set"), ("eol", "lf")))
+check(".gitattributes keeps the skill and the kept gate LF, as git applies it to each file (R65-F1, R66-F1)",
+      attr_run.returncode == 0 and len(fields) % 3 == 0 and got_attrs == want_attrs,
+      f"rc {attr_run.returncode}: {[g for g in got_attrs if g not in want_attrs][:4]}")
 check("code fences balanced", all(t.count("```") % 2 == 0 for t in text.values()))
 hist = text["references/probe-recipes.md"].split("## What #179's break tests taught")[1]
 rows = [l for l in hist.splitlines() if l.startswith("|")]

@@ -87,4 +87,4 @@ Each row is one check in `gate-skill.py`, named by the identifier of the finding
 | run-contained.sh: a refusal before the run is not taken for a process left (R60-F1) | R60-F1: GPT round 60, on b05dbac |
 | run-contained.sh: a count that drops within the grace period gives the command's status (R61-F1, R64-F1) | R61-F1: GPT round 61, on 8635a88; R64-F1: GPT round 64, on a8e35be |
 | run-contained.sh: a process list it cannot read while it waits is 9 (R62-F1, R63-F1) | R62-F1: GPT round 62, on 012c7e5; R63-F1: GPT round 63, on 7c38a71 |
-| .gitattributes keeps the skill and the kept gate LF, as git applies it to each file (R65-F1) | R65-F1: GPT round 65, on c0d10d9 |
+| .gitattributes keeps the skill and the kept gate LF, as git applies it to each file (R65-F1, R66-F1) | R65-F1: GPT round 65, on c0d10d9; R66-F1: GPT round 66, on a394204 |
