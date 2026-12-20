@@ -810,7 +810,7 @@ def _c_int(a):  # the C int a native int parameter receives from A, where that i
 _LOG_NAMED = os.environ.get("BT_PRCTL_LOG") or ""
 try:  # a relative name anchored where the shim was imported (link/.. left to the kernel); an absolute one as it is
     _LOG_RESOLVED = os.path.join(os.getcwd(), _LOG_NAMED) if _LOG_NAMED and not os.path.isabs(_LOG_NAMED) else ""
-except OSError:  # no working directory at import: the first line's directory fixes it, written or not
+except OSError:  # none at import: fixed by the first line that finds a working directory, written or not
     _LOG_RESOLVED = ""
 
 
@@ -895,13 +895,14 @@ refusal raises `TypeError`, which the code under test may catch (`except Excepti
 name a file in `BT_PRCTL_LOG` and read it after the run (one the shim cannot write is counted in `shim.LOG_LOST` and
 said on standard error where it can be, each line it lost with it, and the answer or refusal is given all the same; read
 `LOG_LOST` too, since a log with lines missing reads as fewer refusals. Name the log by an absolute path: a relative one
-is read as it was where the shim was imported, or, with no working directory then, in the working directory of its first
-line, whether or not that line could be written there; it stays that file, and each line it cannot take is counted in
-`LOG_LOST`. `LOG_LOST` counts what this process lost; a child that cannot write the log (another uid: make the file
-writable by it) says so only on its own standard error, and a child started without `BT_PRCTL_LOG` (`env={}`, `env -i`)
-is answered and not logged at all, so count the answers the run must have made): a `refused` line means the run did not
-model the policy, whatever its outcome, and the `answered` lines count answers in every process the shim acted in. The
-neutral control is the same shim with `MATCH = None`, under which every call is made and the state changes:
+is read as it was where the shim was imported, or, with no working directory then, in the first working directory a line
+finds (a line before any is lost), whether or not that line could be written there; it stays that file, and each line it
+cannot take is counted in `LOG_LOST`. `LOG_LOST` counts what this process lost; a child that cannot write the log
+(another uid: make the file writable by it) says so only on its own standard error, and a child started without
+`BT_PRCTL_LOG` (`env={}`, `env -i`) is answered and not logged at all, so count the answers the run must have made): a
+`refused` line means the run did not model the policy, whatever its outcome, and the `answered` lines count answers in
+every process the shim acted in. The neutral control is the same shim with `MATCH = None`, under which every call is
+made and the state changes:
 
 ```sh
 cd "$S" && : > prctl.log && BT_PRCTL_LOG="$S/prctl.log" python3 -I -c '
