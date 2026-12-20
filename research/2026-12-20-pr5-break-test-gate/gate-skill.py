@@ -1192,12 +1192,21 @@ else:
                     env=envw(BT_CGROUP=f6))
     check("run-contained.sh: a process left only below it is 9 (R59-F1)", rc6 == 9 and "left=1" in out6, f"rc {rc6}: {out6!r}")
     f7 = os.path.join(fake, "f7")  # R61-F1: a count that drops a moment after the run is not a process left
-    rc7, out7 = run(["sh", rcw, os.devnull, "sh", "-c",
-                     'echo 1 > "$0/pids.current"; : > "$0/cgroup.procs"; (sleep 0.1; echo 0 > "$0/pids.current") & exit 7', f7],
-                    env=envw(BT_CGROUP=f7))
-    time.sleep(0.5)  # its (sleep 0.1; ...) is a real process of this run: let it end before the gate goes on
-    check("run-contained.sh: a count that drops within the grace period gives the command's status (R61-F1)",
-          rc7 == 7 and "left=0" in out7 and "LEFT RUNNING" not in out7, f"rc {rc7}: {out7!r}")
+    shim7 = os.path.join(fake, "countshim")  # R64-F1: no timing; once the command has run, the first count read is
+    os.makedirs(shim7, exist_ok=True)       # 1 and every later one 0, and each is counted
+    with open(os.path.join(shim7, "cat"), "w") as f:
+        f.write('#!/bin/sh\n'
+                'case $1 in */pids.current) if [ -e "$BT_RAN" ]; then\n'
+                '  echo x >> "$BT_READS"; if [ "$(/bin/cat "$BT_READS" | /usr/bin/wc -l)" -eq 1 ]; then echo 1; else echo 0; fi\n'
+                '  exit 0; fi ;; esac\n'
+                'exec /bin/cat "$@"\n')
+    os.chmod(os.path.join(shim7, "cat"), 0o755)
+    ran7, reads7 = os.path.join(fake, "ran7"), os.path.join(fake, "reads7")
+    rc7, out7 = run(["sh", rcw, os.devnull, "sh", "-c", ': > "$0"; : > "$1/cgroup.procs"; exit 7', ran7, f7],  # as the
+                    env=envw(BT_CGROUP=f7, BT_RAN=ran7, BT_READS=reads7, PATH=f"{shim7}:/usr/bin:/bin"))
+    nreads7 = len(open(reads7).read().splitlines()) if os.path.exists(reads7) else 0
+    check("run-contained.sh: a count that drops within the grace period gives the command's status (R61-F1, R64-F1)",
+          rc7 == 7 and "left=0" in out7 and "LEFT RUNNING" not in out7 and nreads7 >= 2, f"rc {rc7}, {nreads7} reads: {out7!r}")
     f8 = os.path.join(fake, "f8")  # R62-F1: a process list it cannot read while it waits for the count is 9
     shim8 = os.path.join(fake, "catshim")  # R63-F1: no timing; a cat that fails exactly one read, the one meant
     os.makedirs(shim8, exist_ok=True)
