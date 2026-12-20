@@ -899,19 +899,22 @@ thread that installs it and every thread and process that thread starts afterwar
 match it on the call's arguments, or install it once those processes have started. Here `getdents64` answers 0 (an
 empty listing, no error) on descriptors 6 and up only (x86_64). A descriptor is a C `int`: the filter reads the
 argument's low 32 bits, lets a negative one through, and compares the rest unsigned. Every listing it matches answers
-empty, not only the one the probe means: CPython's `os.listdir(fd)` lists a duplicate of the descriptor (a new,
-higher one), and the interpreter's own module search lists directories. So import every module the run needs before
-installing it, and show that the answer reached the call meant. As root it is installed alone; without
-`CAP_SYS_ADMIN` the kernel requires `NO_NEW_PRIVS` as well, which every descendant inherits (`errno0.nnp` says
-which, and the report says so):
+empty, not only the one the probe means: CPython's `os.listdir(fd)` lists a duplicate of the descriptor, which takes the
+lowest free number, higher or lower than the one given: occupy every descriptor below the minimum (as the check below
+does), or confirm which descriptor the call received. The interpreter's own module search lists directories too. So
+import every module the run needs before installing it, and show that the answer reached the call meant. As root it is
+installed alone; without `CAP_SYS_ADMIN` the kernel requires `NO_NEW_PRIVS` as well, which every descendant inherits.
+`errno0.nnp` says whether it is in effect, set here or inherited from the parent, and `errno0.nnp_set` whether the
+helper set it; the report says both:
 
 ```python
 # $S/errno0.py: SECCOMP_RET_ERRNO with data 0 for one system call (x86_64) whose first argument, a C int such as a
 # descriptor, is at least MIN: the call returns 0 and is not made. The low 32 bits are read as the int; a negative one
 # (sign bit set) is let through, and the rest are compared unsigned. The filter binds the calling thread and every
 # thread and process it starts afterwards; threads already running are not filtered (no SECCOMP_FILTER_FLAG_TSYNC). With
-# CAP_SYS_ADMIN (root) it is installed alone; without, the kernel asks for NO_NEW_PRIVS too (errno0.nnp is then True),
-# which every descendant inherits: a setuid or file-capability program then runs without its privileges.
+# CAP_SYS_ADMIN (root) it is installed alone; without, the kernel asks for NO_NEW_PRIVS too, which every descendant
+# inherits: a setuid or file-capability program then runs without its privileges. errno0.nnp_set is True when it had
+# to set NO_NEW_PRIVS; errno0.nnp is whether NO_NEW_PRIVS is in effect afterwards, set here or inherited.
 import ctypes, struct
 
 
@@ -927,11 +930,12 @@ def errno0(nr, minimum=0):
     code = ctypes.create_string_buffer(b"".join(struct.pack("HBBI", *i) for i in ins))
     prog = Prog(len(ins), ctypes.addressof(code))
     libc = ctypes.CDLL(None, use_errno=True)
-    errno0.nnp = False
+    errno0.nnp_set = False
     if libc.prctl(22, 2, ctypes.byref(prog), 0, 0):  # SECCOMP_MODE_FILTER, as root with no NO_NEW_PRIVS
         if ctypes.get_errno() != 13 or libc.prctl(38, 1, 0, 0, 0) or libc.prctl(22, 2, ctypes.byref(prog), 0, 0):
             raise OSError(ctypes.get_errno(), "the filter was not installed")
-        errno0.nnp = True  # EACCES: no CAP_SYS_ADMIN, so NO_NEW_PRIVS first
+        errno0.nnp_set = True  # EACCES: no CAP_SYS_ADMIN, so NO_NEW_PRIVS first
+    errno0.nnp = libc.prctl(39, 0, 0, 0, 0) == 1  # PR_GET_NO_NEW_PRIVS: in effect now, set here or inherited
     errno0.keep = (code, prog)
 ```
 
@@ -944,11 +948,13 @@ print("listing on fd 6:", len(os.listdir("/proc")), "entries, no error")
 os.close(held[0])                                     # the next listing gets descriptor 3
 print("listing on fd 3:", len(os.listdir("/proc")) > 0)
 libc, buf = ctypes.CDLL(None, use_errno=True), ctypes.create_string_buffer(4096)
-print("fd -1:", libc.syscall(217, -1, buf, 4096), "errno", ctypes.get_errno(), "| no_new_privs:", errno0.nnp)' "$S"
+print("fd -1:", libc.syscall(217, -1, buf, 4096), "errno", ctypes.get_errno(),
+      "| no_new_privs:", errno0.nnp, "set here:", errno0.nnp_set)' "$S"
 ```
 
-It prints `0 entries, no error`, then `True`, then `fd -1: -1 errno 9 | no_new_privs: False` as root: a negative
-descriptor is let through. Each such answer is worth a hypothesis wherever code observes its own
+It prints `0 entries, no error`, then `True`, then `fd -1: -1 errno 9 | no_new_privs: False set here: False` as
+root: a negative descriptor is let through; under `setpriv --no-new-privs` the last line ends `no_new_privs: True set
+here: False`. Each such answer is worth a hypothesis wherever code observes its own
 state through a call: a readback, its own pid, a directory listing, its uid. Look for an observation the kernel makes
 without an answer the policy picks, such as a path through `/proc/self`, or an entry the code knows must be listed.
 
@@ -1035,7 +1041,8 @@ plus a whiteout for the tool, in a mount namespace of the run's own:
 # neutral control: the same namespace and the same overlays, with no whiteout, so TOOL is still there. A write into an
 # overlaid directory goes to the namespace's own tmpfs, and is gone when CMD ends. The script's own commands come from
 # the system's directories, never from PATH, which CMD gets back as it was; S, the scratch directory, must be exported.
-# Needs root where it starts (the namespace, the mounts, the whiteout). Its verdict is a line on standard error that
+# Needs root where it starts (the namespace, the mounts, the whiteout), and directory names without a space, tab,
+# newline, backslash or comma. Its verdict is a line on standard error that
 # starts "hide:": NOT PROBED (exit 4) or "could not" (exit 3) when CMD did not run; "running CMD" just before CMD runs,
 # after which the exit status is CMD's own.
 neutral=; [ "$1" = -n ] && { neutral=1; shift; }
@@ -1066,6 +1073,12 @@ exec "$u" -m /bin/sh -c '
     esac
     if [ -e "${p:-.}/$tool" ]; then
       dir=$(cd "${p:-.}" && pwd -P) || exit 3
+      case $dir in *[" ""	"\\,]* | *"
+"*)  # mountinfo writes these escaped (\040), and the overlay options cannot carry a comma
+        printf "hide: NOT PROBED: the directory %s has a space, tab, newline, backslash or comma in its name\n" \
+          "$dir" >&2
+        exit 4 ;;
+      esac
       case $hidden in *"
 $dir
 "*) ;;  # overlaid already, through another entry (/bin and /usr/bin): once, in the control as well
@@ -1108,11 +1121,13 @@ empty directory under `$S` (its mount point, inside the namespace only). Read th
 real case must skip for the missing tool, and the stand-in's row must have run. The neutral control is `sh
 "$S/hide.sh" -n unshare ...`: the same namespace and the same overlays, with no whiteout, so the real case runs and
 catches the regression, and what the overlays alone change (a directory's device number, a rename across directories
-answering EXDEV) shows in both runs. A write into an overlaid directory goes to the namespace's tmpfs and is gone
-when the run ends. A leading `~` in a PATH entry is read as bash reads it, as HOME. The script's verdict is a line on
-standard error that starts `hide:`. `NOT PROBED` (exit 4: not root, no namespace or overlayfs, S not exported, a
-mount inside a directory it would overlay, a `~user` entry) and `could not` (exit 3) mean the command did not run;
-after `hide: ... running CMD`, the exit status is the command's own (pytest's 4 for a usage error stays pytest's).
+answering EXDEV) shows in both runs. A write into an overlaid directory goes to the namespace's tmpfs and is gone when
+the run ends. A leading `~` in a PATH entry is read as bash reads it, as HOME. The script's verdict is a line on
+standard error that starts `hide:`. `NOT PROBED` (exit 4: not root, no namespace or overlayfs, S not exported, a mount
+inside a directory it would overlay, a `~user` entry, a directory to overlay whose name has a space, tab, newline,
+backslash or comma, which `/proc/self/mountinfo` writes escaped or the overlay's options cannot carry) and `could not`
+(exit 3) mean the command did not run; after `hide: ... running CMD`, the exit status is the command's own (pytest's 4
+for a usage error stays pytest's).
 
 **Probe defects to avoid.** Each of these made a probe report something its condition did not cause:
 - a helper ended before it was in place (a group kill reached it before its interpreter started): wait on a file it
