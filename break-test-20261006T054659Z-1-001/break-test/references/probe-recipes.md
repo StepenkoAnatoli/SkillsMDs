@@ -901,11 +901,12 @@ file: each line opens the name again, so the directory and the file must keep th
 replaced sends later lines to whatever has the name then, with nothing lost or said, an absolute name too), and each
 line it cannot take is counted in `LOG_LOST`. That holds in each process: a child started in another working directory
 (`cwd=`) reads a relative name there and writes a whole log of its own, with nothing lost or said. `LOG_LOST` counts
-what this process lost; a child that cannot write the log (another uid: make the file writable by it) says so only on
-its own standard error, and a child started without `BT_PRCTL_LOG` (`env={}`, `env -i`) is answered and not logged at
-all, so count the answers the run must have made): a `refused` line means the run did not model the policy, whatever its
-outcome, and the `answered` lines count answers in every process the shim acted in. The neutral control is the same shim
-with `MATCH = None`, under which every call is made and the state changes:
+what this process lost, a forked child starting from its parent's count; a child that cannot write the log (another uid:
+make the file writable by it) says so only on its own standard error, and a child started without `BT_PRCTL_LOG`
+(`env={}`, `env -i`) is answered and not logged at all, so count the answers the run must have made): a `refused` line
+means the run did not model the policy, whatever its outcome, and the `answered` lines count answers in every process
+the shim acted in. The neutral control is the same shim with `MATCH = None`, under which every call is made and the
+state changes:
 
 ```sh
 cd "$S" && : > prctl.log && BT_PRCTL_LOG="$S/prctl.log" python3 -I -c '
@@ -1174,19 +1175,19 @@ plus a whiteout for the tool, in a mount namespace of the run's own:
 ```sh
 # $S/hide.sh [-n] TOOL CMD...: CMD run with TOOL absent. In a mount namespace of CMD's own, each PATH directory that
 # holds TOOL is overlaid with itself plus a whiteout for TOOL, and the working directory is taken again through the
-# overlays: TOOL is then not there in those directories (a lookup, a run by name, by a path in one of them or as ./TOOL
-# from one: ENOENT, as for a missing command), while PATH, and every other file at its own path, stay as they were. A
-# copy of TOOL outside them, or the target of a link to it, still runs by its own path. -n is its neutral control: the
-# same namespace and the same overlays, with no whiteout, so TOOL is still there. A write into an overlaid directory
-# goes to the namespace's own tmpfs, and is gone when CMD ends. The script's own commands come from the system's
-# directories, never from PATH; CMD gets the environment it was given (PATH and OLDPWD as they were; IFS, SHLVL, _ and
-# PWD as a shell sets them, and under dash no entry whose name is not a shell name), since every name the script sets
-# starts _hide_ (one of those in the environment is NOT PROBED). S, the scratch directory, must be exported. Needs root
-# where it starts (the namespace, the mounts, the whiteout), and directory names without a space, tab, newline,
-# backslash, comma or colon. Its verdict is a line on standard error that starts "hide:": NOT PROBED (exit 4) or
-# "could not" (exit 3) when CMD did not run; "running CMD" just before the shell execs CMD: tried, not started, for a
-# CMD that cannot start (not found, not executable) exits 127 or 126 from that shell, its message after the line;
-# otherwise the exit status is CMD's own.
+# overlays: TOOL is then not there in those directories (a lookup, a run by name, by a path in one of them or as
+# ./TOOL from one: ENOENT, as for a missing command), while PATH, and every other file at its own path, stay as they
+# were. A copy of TOOL outside them, or the target of a link to it, still runs by its own path. -n is its neutral
+# control: the same namespace and the same overlays, with no whiteout, so TOOL is still there. A write into an
+# overlaid directory goes to the namespace's own tmpfs, and is gone when CMD ends. The script's own commands come from
+# the system's directories, never from PATH; CMD gets the environment it was given (PATH and OLDPWD as they were; IFS,
+# SHLVL, _ and PWD as a shell sets them, and under dash no entry whose name is not a shell name), since every name the
+# script sets starts _hide_ (one of those in the environment is NOT PROBED). S, the scratch directory, must be
+# exported. Needs root where it starts (the namespace, the mounts, the whiteout), and directory names, S's too,
+# without a space, tab, newline, backslash, comma, colon or double quote. Its verdict is a line on standard error that
+# starts "hide:": NOT PROBED (exit 4) or "could not" (exit 3) when CMD did not run; "running CMD" just before the
+# shell execs CMD: tried, not started, for a CMD that cannot start (not found, not executable) exits 127 or 126 from
+# that shell, its message after the line; otherwise the exit status is CMD's own.
 _hide_neutral=; [ "$1" = -n ] && { _hide_neutral=1; shift; }
 [ $# -ge 2 ] || { echo "hide: NOT PROBED: usage: hide.sh [-n] TOOL CMD..., with a command to run" >&2; exit 4; }
 _hide_tool=$1; shift
@@ -1206,6 +1207,11 @@ _hide_u=$(command -v unshare) && _hide_m=$(command -v mount) && _hide_k=$(comman
   { echo "hide: NOT PROBED: no unshare, mount, mknod, mkdir, chown or chmod" >&2; exit 4; }
 "$_hide_u" -m /bin/true 2> /dev/null || { echo "hide: NOT PROBED: no mount namespace here" >&2; exit 4; }
 grep -qw overlay /proc/filesystems || { echo "hide: NOT PROBED: no overlayfs here" >&2; exit 4; }
+case $S in *[" ""	"\\,:\"]* | *"
+"*)  # the overlay's upper and work directories are under it, in the same options
+  echo "hide: NOT PROBED: S has a space, tab, newline, backslash, comma, colon or double quote in its name" >&2
+  exit 4 ;;
+esac
 _hide_t=$(mktemp -d "$S/hide.XXXXXX") || { echo "hide: could not make a directory under S" >&2; exit 3; }
 exec "$_hide_u" -m /bin/sh -c '
   _hide_m=$1 _hide_k=$2 _hide_d=$3 _hide_t=$4 _hide_tool=$5 _hide_orig=$6 _hide_neutral=$7 _hide_co=$8 _hide_cm=$9
@@ -1230,10 +1236,10 @@ exec "$_hide_u" -m /bin/sh -c '
       case $_hide_dir in //*) _hide_dir=/${_hide_dir#"${_hide_dir%%[!/]*}"} ;; esac  # bash keeps a leading //
       [ "$_hide_dir" != / ] ||  # every mount is inside it, and an overlay of / would hide them all
         { echo "hide: NOT PROBED: the PATH entry $_hide_p is /, which this script will not overlay" >&2; exit 4; }
-      case $_hide_dir in *[" ""	"\\,:]* | *"
-"*)  # mountinfo writes these escaped (\040); the overlay options cannot carry a comma, and lowerdir splits at a colon
-        printf "hide: NOT PROBED: the directory %s has a space, tab, newline, backslash, comma or colon in its name\n" \
-          "$_hide_dir" >&2
+      case $_hide_dir in *[" ""	"\\,:\"]* | *"
+"*)  # mountinfo writes these escaped (\040); the options cannot carry a comma or a double quote; lowerdir splits at :
+        printf "hide: NOT PROBED: the directory %s has a %s in its name\n" "$_hide_dir" \
+          "space, tab, newline, backslash, comma, colon or double quote" >&2
         exit 4 ;;
       esac
       case $_hide_list in *"
@@ -1291,7 +1297,7 @@ $_hide_dir
     done < /proc/self/mountinfo
     [ -n "$_hide_got" ] || _hide_fail "find the mount $_hide_dir is on"
     _hide_fl=
-    for _hide_x in ro nosuid nodev noexec; do
+    for _hide_x in ro nosuid nodev noexec nosymfollow; do
       case ,$_hide_mo, in *,$_hide_x,*) _hide_fl=$_hide_fl,$_hide_x ;; esac
     done
     case ,$_hide_so, in *,ro,*)  # a read-only filesystem under a rw mount: ro as well
@@ -1346,30 +1352,32 @@ run leaves an empty directory under `$S` (its mount point, inside the namespace 
 result: the real case must skip for the missing tool, and the stand-in's row must have run. The neutral control is `sh
 "$S/hide.sh" -n unshare ...`: the same namespace and the same overlays, with no whiteout, so the real case runs and
 catches the regression, and what the overlays alone change (a directory's device number, a rename across directories
-answering EXDEV) shows in both runs. Each overlay keeps the `ro`, `nosuid`, `nodev` and `noexec` of the mount the kernel
-resolves its directory to (found by the mount id of the directory, opened: the one on top where mounts are stacked, or
-the one covering an older mount below it), and `ro` too where the filesystem itself is read-only under a `rw` mount, so
-a read-only or noexec directory stays so. It keeps the directory's owner and mode (setgid included), copied with GNU
-`chown` and `chmod --reference`; its ACLs, extended attributes and times are the overlay's own, in both runs. The
-directories are listed before any is overlaid, so a whiteout cannot change which entries qualify (a link, later on PATH,
-to the tool it hides), and the control overlays the same ones. A write into an overlaid directory goes to the
-namespace's tmpfs and is gone when the run ends. The command gets the environment it was given, in both runs, apart from
-what a shell changes on the way, as for any command a shell starts: `IFS` reset to its default, `SHLVL`, `_`, `PWD` set
-to the working directory when it was unset or named another, and, where `/bin/sh` is dash, entries whose names are not
-shell names dropped (exported bash functions, `BASH_FUNC_f%%`, among them). Its own inner shell is `/bin/sh`, so running
-hide.sh from bash does not keep them: where the command needs one, pass it another way (a file the command reads, or a
-wrapper that defines it); the script's own names all start `_hide_`, and it puts PATH, PWD and OLDPWD back. A PATH entry
-with a leading `~` is read both ways: as bash reads it, as HOME, and as other programs (`execvp`, Python's `subprocess`)
-do, as a directory named `~`. The script's verdict is a line on standard error that starts `hide:`. `NOT PROBED` (exit
-4: not root, no namespace or overlayfs, S not exported, a mount inside a directory it would overlay, `/` as a directory
-to overlay, a name starting `_hide_` in the environment, a `~user` entry, a `~` entry with HOME unset or empty, an entry
-that cannot be searched, no PATH directory holding the tool, an entry of the tool's name that is a directory, a
-directory to overlay whose name has a space, tab, newline, backslash, comma or colon, which `/proc/self/mountinfo`
-writes escaped, the overlay's options cannot carry, or `lowerdir` reads as a separator) and `could not` (exit 3) mean
-the command did not run; `hide: ... running CMD` is printed just before the shell execs the command, so it says the
-command was tried, not that it started: one that cannot start exits from that shell (not found: 127, not executable:
-126), with the shell's message after the line, so show that the test itself ran (its own output) before reading its
-result. Otherwise the exit status is the command's own (pytest's 4 for a usage error stays pytest's).
+answering EXDEV) shows in both runs. Each overlay keeps the `ro`, `nosuid`, `nodev`, `noexec` and `nosymfollow` of the
+mount the kernel resolves its directory to (found by the mount id of the directory, opened: the one on top where mounts
+are stacked, or the one covering an older mount below it), and `ro` too where the filesystem itself is read-only under a
+`rw` mount, so a read-only or noexec directory stays so. It keeps the directory's owner and mode (setgid included),
+copied with GNU `chown` and `chmod --reference`; its ACLs, extended attributes and times, and the mount's other
+attributes (`noatime`, an idmapping), are the overlay's own, in both runs. The directories are listed before any is
+overlaid, so a whiteout cannot change which entries qualify (a link, later on PATH, to the tool it hides), and the
+control overlays the same ones. A write into an overlaid directory goes to the namespace's tmpfs and is gone when the
+run ends. The command gets the environment it was given, in both runs, apart from what a shell changes on the way, as
+for any command a shell starts: `IFS` reset to its default, `SHLVL`, `_`, `PWD` set to the working directory when it was
+unset or named another, and, where `/bin/sh` is dash, entries whose names are not shell names dropped (exported bash
+functions, `BASH_FUNC_f%%`, among them). Its own inner shell is `/bin/sh`, so running hide.sh from bash does not keep
+them: where the command needs one, pass it another way (a file the command reads, or a wrapper that defines it); the
+script's own names all start `_hide_`, and it puts PATH, PWD and OLDPWD back. A PATH entry with a leading `~` is read
+both ways: as bash reads it, as HOME, and as other programs (`execvp`, Python's `subprocess`) do, as a directory named
+`~`. The script's verdict is a line on standard error that starts `hide:`. `NOT PROBED` (exit 4: not root, no namespace
+or overlayfs, S not exported, a mount inside a directory it would overlay, `/` as a directory to overlay, a name
+starting `_hide_` in the environment, a `~user` entry, a `~` entry with HOME unset or empty, an entry that cannot be
+searched, no PATH directory holding the tool, an entry of the tool's name that is a directory, a directory to overlay,
+or an S, whose name has a space, tab, newline, backslash, comma, colon or double quote, which `/proc/self/mountinfo`
+writes escaped, the overlay's options cannot carry (a double quote is read as quoting them), or `lowerdir` reads as a
+separator) and `could not` (exit 3) mean the command did not run; `hide: ... running CMD` is printed just before the
+shell execs the command, so it says the command was tried, not that it started: one that cannot start exits from that
+shell (not found: 127, not executable: 126), with the shell's message after the line, so show that the test itself ran
+(its own output) before reading its result. Otherwise the exit status is the command's own (pytest's 4 for a usage error
+stays pytest's).
 
 **Probe defects to avoid.** Each of these made a probe report something its condition did not cause:
 - a helper ended before it was in place (a group kill reached it before its interpreter started): wait on a file it
