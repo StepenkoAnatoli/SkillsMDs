@@ -78,13 +78,19 @@ All on the same SHA: Codex CLEAN, break-test clean, head unchanged since both.
    `MERGEABLE`, not `CHANGES_REQUESTED`, head still the SHA. If the base moved and the PR is
    behind or conflicting, merge or rebase the base in, push, and go back to step 2.
    If it is `BLOCKED` with checks green, look for unresolved review threads (the base may
-   require conversation resolution):
+   require conversation resolution); `--paginate` reads past 100 threads, and the filter keeps
+   the unresolved ones with who opened and who spoke last:
    ```
-   gh api graphql -f query='{repository(owner:"<owner>",name:"<repo>"){pullRequest(number:<n>){reviewThreads(first:100){nodes{id isResolved comments(first:1){nodes{author{login}}}}}}}}'
+   gh api graphql --paginate -f owner=<owner> -f repo=<repo> -F n=<n> -f query='query($owner:String!,$repo:String!,$n:Int!,$endCursor:String){repository(owner:$owner,name:$repo){pullRequest(number:$n){reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{id isResolved isOutdated comments(first:100){nodes{author{login} body}}}}}}}' --jq '.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved|not) | {id, outdated:.isOutdated, first:.comments.nodes[0].author.login, last:.comments.nodes[-1].author.login, n:(.comments.nodes|length)}'
    ```
-   Resolve only Codex's threads whose finding you fixed and replied to
-   (`gh api graphql -f query='mutation{resolveReviewThread(input:{threadId:"<id>"}){thread{isResolved}}}'`).
-   A human's thread, or a finding you disputed, is not yours to resolve: stop and ask.
+   Codex's login here is `chatgpt-codex-connector` (GraphQL drops the `[bot]` that
+   `codex-review.sh` matches in REST). Resolve a thread only if its first comment is Codex's,
+   a later comment is yours naming the fixing commit (or the concrete reason you disputed it
+   and Codex did not raise it again), and no other account has commented:
+   `gh api graphql -f query='mutation{resolveReviewThread(input:{threadId:"<id>"}){thread{isResolved}}}'`.
+   Outdated threads are resolved the same way. A thread opened by a human, a thread a human
+   replied in, a finding you disputed, or no unresolved threads at all (the block has another
+   cause: required reviews, signatures, a ruleset): not yours to resolve, stop and ask.
 3. Comment on the PR: "Codex clean on `<sha>` (round N), break-test clean on `<sha>` (report:
    <path>). Merging."
 4. `gh pr merge "$PR" -R "$REPO" --merge --match-head-commit "<sha>"` (use `--squash`/`--rebase`
