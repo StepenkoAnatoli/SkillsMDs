@@ -984,17 +984,17 @@ user namespace that maps only that uid (`unshare --user --map-current-user`, uti
 reads ownership can refuse where it should pass. Files the uid writes to must be its own: an events file created by
 root cannot be appended to by uid 1000.
 
-**Kept counterexamples, rerun on every head (step 5).** Record each run as one tab-separated line: its name, its
-outcome (passed, skipped, failed), the reason's whole text, and what it left running, each field with a backslash, a
-tab and a newline written as `\\`, `\t` and `\n` (a skip's reason is the message the runner printed for it, not its
-first words: `required command unavailable: git` and `... unshare` are two reasons). Compare the last run's lines
-with this run's:
+**Kept counterexamples, rerun on every head (step 5).** Record each run as one tab-separated line: its name, its outcome
+(passed, skipped, failed), the reason's whole text, and what it left running, each field with a backslash, a tab, a
+newline and a carriage return written as `\\`, `\t`, `\n` and `\r` (a skip's reason is the message the runner printed
+for it, not its first words: `required command unavailable: git` and `... unshare` are two reasons). Compare the last
+run's lines with this run's:
 
 ```python
 # $S/compare_runs.py OLD NEW: each file has one tab-separated line per run: its name, its outcome (passed, skipped,
-# failed), the reason's whole text, and what it left running (a backslash, tab and newline in a field written as \\, \t
-# and \n). Prints each run whose line changed, and the runs OLD had that NEW lacks; exit 1 if any. A file with a line of
-# another shape (an empty line is allowed), or a name twice, is refused: exit 2.
+# failed), the reason's whole text, and what it left running (a backslash, tab, newline and carriage return in a field
+# written as \\, \t, \n and \r). Prints each run whose line changed, and the runs OLD had that NEW lacks; exit 1 if any.
+# A file with a line of another shape (an empty line is allowed), or a name twice, is refused: exit 2.
 import sys
 
 OUTCOMES = ("passed", "skipped", "failed")
@@ -1002,11 +1002,11 @@ OUTCOMES = ("passed", "skipped", "failed")
 
 def load(path):
     runs = {}
-    for number, line in enumerate(open(path), 1):
+    for number, line in enumerate(open(path, encoding="utf-8", errors="surrogateescape", newline="\n"), 1):
         if line in ("\n", ""):  # an empty line; one of spaces or tabs is not a record, and is refused below
             continue
-        fields = line.rstrip("\n").split("\t")
-        if len(fields) != 4 or not fields[0] or fields[1] not in OUTCOMES:
+        fields = line.rstrip("\n").split("\t")  # lines end at \n alone: a raw \r stays in its field, and is refused
+        if len(fields) != 4 or not fields[0] or fields[1] not in OUTCOMES or "\r" in line:
             print(f"{path}:{number}: not a record (name, outcome, reason, left running): {line!r}", file=sys.stderr)
             sys.exit(2)
         if fields[0] in runs:
@@ -1028,8 +1028,8 @@ sys.exit(1 if changed or missing else 0)
 ```
 
 A changed line is not a failure by itself: a fix can change a reason's text. Each one is read and explained in the
-report. A damaged file (a line of another shape, one of only spaces or tabs among them, or a name recorded twice) is
-refused with exit 2, so it cannot read as unchanged.
+report. A damaged file (a line of another shape, one of only spaces or tabs among them, a raw carriage return, or a name
+recorded twice) is refused with exit 2, so it cannot read as unchanged.
 
 **A stand-in probed where the real case is unavailable (step 2).** Where the test's case for the real condition needs
 a tool (`unshare` for a namespace, say), make that tool absent and run the regression against the stand-in. Links to
@@ -1046,12 +1046,12 @@ plus a whiteout for the tool, in a mount namespace of the run's own:
 # copy of TOOL outside them, or the target of a link to it, still runs by its own path. -n is its neutral control: the
 # same namespace and the same overlays, with no whiteout, so TOOL is still there. A write into an overlaid directory
 # goes to the namespace's own tmpfs, and is gone when CMD ends. The script's own commands come from the system's
-# directories, never from PATH; CMD gets the environment it was given (PATH, PWD and OLDPWD as they were), since every
-# name the script sets starts _hide_ (one of those in the environment is NOT PROBED). S, the scratch directory, must be
-# exported. Needs root where it starts (the namespace, the mounts, the whiteout), and directory names without a space,
-# tab, newline, backslash or comma. Its verdict is a line on standard error that starts "hide:": NOT PROBED (exit 4) or
-# "could not" (exit 3) when CMD did not run; "running CMD" just before CMD runs, after which the exit status is CMD's
-# own.
+# directories, never from PATH; CMD gets the environment it was given (PATH, PWD and OLDPWD as they were; IFS, SHLVL and
+# _ as a shell sets them), since every name the script sets starts _hide_ (one of those in the environment is NOT
+# PROBED). S, the scratch directory, must be exported. Needs root where it starts (the namespace, the mounts, the
+# whiteout), and directory names without a space, tab, newline, backslash or comma. Its verdict is a line on standard
+# error that starts "hide:": NOT PROBED (exit 4) or "could not" (exit 3) when CMD did not run; "running CMD" just before
+# CMD runs, after which the exit status is CMD's own.
 _hide_neutral=; [ "$1" = -n ] && { _hide_neutral=1; shift; }
 _hide_tool=$1; shift
 _hide_orig=$PATH; PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -1088,7 +1088,7 @@ exec "$_hide_u" -m /bin/sh -c '
     if [ -d "${_hide_p:-.}/$_hide_tool" ]; then  # a whiteout would hide the directory and all it holds
       printf "hide: NOT PROBED: %s is a directory, not a command\n" "${_hide_p:-.}/$_hide_tool" >&2; exit 4
     fi
-    if [ -e "${_hide_p:-.}/$_hide_tool" ]; then
+    if [ -e "${_hide_p:-.}/$_hide_tool" ] || [ -L "${_hide_p:-.}/$_hide_tool" ]; then  # a link loop, or dangling
       _hide_dir=$(CDPATH= cd -P -- "${_hide_p:-.}" && pwd -P && echo x) ||  # as [ -e ] reads it: link/..
         _hide_fail "enter $_hide_p"
       _hide_dir=${_hide_dir%?x}
@@ -1144,32 +1144,34 @@ $_hide_here
   exec "$@"' sh "$_hide_m" "$_hide_k" "$_hide_d" "$_hide_t" "$_hide_tool" "$_hide_orig" "$_hide_neutral" "$@"
 ```
 
-`export S; sh "$S/hide.sh" unshare python3 tools/test_x.py -v Case.test` then runs with no `unshare` anywhere on PATH: a lookup
-finds nothing (`command -v` in bash and in dash, `shutil.which`), and a run by name, by its path in an overlaid
+`export S; sh "$S/hide.sh" unshare python3 tools/test_x.py -v Case.test` then runs with no `unshare` anywhere on PATH: a
+lookup finds nothing (`command -v` in bash and in dash, `shutil.which`), and a run by name, by its path in an overlaid
 directory (`/usr/bin/unshare` when `/usr/bin` holds it and is on PATH), or as `./unshare` from an overlaid working
-directory answers ENOENT, as for a missing command. Only the PATH directories that hold the tool are overlaid: a copy
-elsewhere, or the target of a link to it in one of them, still runs by its own path. Check that the code under test
-reaches the tool by name or through a path in an overlaid directory, and that the neutral control's run found it. The
-working directory is taken again by its path once the overlays are in place, since a process's working directory is the
-directory beneath an overlay mounted on it. Each PATH entry is taken as the kernel resolves it, the test for the tool
-included (`cd -P`, with CDPATH ignored: `link/..` is the directory above the link's target), and each name whole, a
-trailing newline included. Every other command runs from its own path, beside its own files, with PATH as it was. The
-script refuses to hide `mount`, `mknod` or `mkdir`, which it still runs after the first overlay. Each run leaves an
-empty directory under `$S` (its mount point, inside the namespace only). Read the skip's reason before the result: the
-real case must skip for the missing tool, and the stand-in's row must have run. The neutral control is `sh "$S/hide.sh"
--n unshare ...`: the same namespace and the same overlays, with no whiteout, so the real case runs and catches the
-regression, and what the overlays alone change (a directory's device number, a rename across directories answering
-EXDEV) shows in both runs. The directories are listed before any is overlaid, so a whiteout cannot change which entries
-qualify (a link, later on PATH, to the tool it hides), and the control overlays the same ones. A write into an overlaid
-directory goes to the namespace's tmpfs and is gone when the run ends. The command gets the environment it was given, in
-both runs: the script's own names all start `_hide_`, and it puts PATH, PWD and OLDPWD back. A leading `~` in a PATH
-entry is read as bash reads it, as HOME. The script's verdict is a line on standard error that starts `hide:`. `NOT
-PROBED` (exit 4: not root, no namespace or overlayfs, S not exported, a mount inside a directory it would overlay, a
-name starting `_hide_` in the environment, a `~user` entry, no PATH directory holding the tool, an entry of the tool's
-name that is a directory, a directory to overlay whose name has a space, tab, newline, backslash or comma, which
-`/proc/self/mountinfo` writes escaped or the overlay's options cannot carry) and `could not` (exit 3) mean the command
-did not run; after `hide: ... running CMD`, the exit status is the command's own (pytest's 4 for a usage error stays
-pytest's).
+directory answers ENOENT, as for a missing command. An entry of the tool's name that is a link is hidden as well, a
+dangling one or a loop (which would answer ELOOP, not ENOENT). Only the PATH directories that hold the tool are
+overlaid: a copy elsewhere, or the target of a link to it in one of them, still runs by its own path. Check that the
+code under test reaches the tool by name or through a path in an overlaid directory, and that the neutral control's run
+found it. The working directory is taken again by its path once the overlays are in place, since a process's working
+directory is the directory beneath an overlay mounted on it. Each PATH entry is taken as the kernel resolves it, the
+test for the tool included (`cd -P`, with CDPATH ignored: `link/..` is the directory above the link's target), and each
+name whole, a trailing newline included. Every other command runs from its own path, beside its own files, with PATH as
+it was. The script refuses to hide `mount`, `mknod` or `mkdir`, which it still runs after the first overlay. Each run
+leaves an empty directory under `$S` (its mount point, inside the namespace only). Read the skip's reason before the
+result: the real case must skip for the missing tool, and the stand-in's row must have run. The neutral control is `sh
+"$S/hide.sh" -n unshare ...`: the same namespace and the same overlays, with no whiteout, so the real case runs and
+catches the regression, and what the overlays alone change (a directory's device number, a rename across directories
+answering EXDEV) shows in both runs. The directories are listed before any is overlaid, so a whiteout cannot change
+which entries qualify (a link, later on PATH, to the tool it hides), and the control overlays the same ones. A write
+into an overlaid directory goes to the namespace's tmpfs and is gone when the run ends. The command gets the environment
+it was given, in both runs, apart from what a shell sets for itself on the way (`IFS` reset to its default, `SHLVL`,
+`_`), as for any command a shell starts: the script's own names all start `_hide_`, and it puts PATH, PWD and OLDPWD
+back. A leading `~` in a PATH entry is read as bash reads it, as HOME. The script's verdict is a line on standard error
+that starts `hide:`. `NOT PROBED` (exit 4: not root, no namespace or overlayfs, S not exported, a mount inside a
+directory it would overlay, a name starting `_hide_` in the environment, a `~user` entry, no PATH directory holding the
+tool, an entry of the tool's name that is a directory, a directory to overlay whose name has a space, tab, newline,
+backslash or comma, which `/proc/self/mountinfo` writes escaped or the overlay's options cannot carry) and `could not`
+(exit 3) mean the command did not run; after `hide: ... running CMD`, the exit status is the command's own (pytest's 4
+for a usage error stays pytest's).
 
 **Probe defects to avoid.** Each of these made a probe report something its condition did not cause:
 - a helper ended before it was in place (a group kill reached it before its interpreter started): wait on a file it
