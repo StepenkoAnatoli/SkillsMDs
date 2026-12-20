@@ -1182,24 +1182,26 @@ plus a whiteout for the tool, in a mount namespace of the run's own:
 # were. A copy of TOOL outside them, or the target of a link to it, still runs by its own path. -n is its neutral
 # control: the same namespace and the same overlays, with no whiteout, so TOOL is still there. A write into an
 # overlaid directory goes to the namespace's own tmpfs, and is gone when CMD ends. The script's own commands come from
-# the system's directories, never from PATH or an exported function (NOT PROBED); CMD gets the environment it was
-# given (PATH and OLDPWD as they were; IFS, SHLVL, _ and PWD as a shell sets them, and under dash no entry whose name
-# is not a shell name), since every name the script sets starts _hide_ (one of those in the environment is NOT
-# PROBED). S, the scratch directory, must be exported. Needs root where it starts (the namespace, the mounts, the
-# whiteout), and directory names, S's too, without a space, tab, newline, backslash, comma, colon or double quote. Its
-# verdict is a line on standard error that starts "hide:": NOT PROBED (exit 4) or "could not" (exit 3) when CMD did
-# not run; "running CMD" just before the shell execs CMD: tried, not started, for a CMD that cannot start (not found,
-# not executable) exits 127 or 126 from that shell, its message after the line; otherwise the exit status is CMD's
-# own.
+# the system's directories, never from PATH or an exported bash function of the same name (dropped first, so CMD does
+# not get it either); CMD gets the environment it was given (PATH and OLDPWD as they were; IFS, SHLVL, _ and PWD as a
+# shell sets them, and under dash no entry whose name is not a shell name), since every name the script sets starts
+# _hide_ (one of those in the environment is NOT PROBED). S, the scratch directory, must be exported. Needs root where
+# it starts (the namespace, the mounts, the whiteout), and directory names, S's too, without a space, tab, newline,
+# backslash, comma, colon or double quote. Its verdict is a line on standard error that starts "hide:": NOT PROBED
+# (exit 4) or "could not" (exit 3) when CMD did not run; "running CMD" just before the shell execs CMD: tried, not
+# started, for a CMD that cannot start (not found, not executable) exits 127 or 126 from that shell, its message after
+# the line; otherwise the exit status is CMD's own.
+_hide_pc=${POSIXLY_CORRECT-} _hide_pcset=${POSIXLY_CORRECT+1}  # bash: an assignment, which no function can replace,
+POSIXLY_CORRECT=1  # puts it in POSIX mode, where unset, a special builtin, comes before a function of any name
+unset -f [ cd chmod chown command echo env grep ls mkdir mknod mktemp mount printf pwd read test unshare \
+  : . break continue eval exec exit export readonly return set shift times trap unset  # imported (bash): dropped
+if [ -n "$_hide_pcset" ]; then POSIXLY_CORRECT=$_hide_pc; else unset POSIXLY_CORRECT; fi  # as it was
 _hide_neutral=; [ "$1" = -n ] && { _hide_neutral=1; shift; }
 [ $# -ge 2 ] || { echo "hide: NOT PROBED: usage: hide.sh [-n] TOOL CMD..., with a command to run" >&2; exit 4; }
 _hide_tool=$1; shift
 _hide_orig=$PATH; PATH=/usr/sbin:/usr/bin:/sbin:/bin
 { env -0 > /dev/null && printf '_hide_\0' | grep -zq '^_hide_'; } 2> /dev/null ||
   { echo "hide: NOT PROBED: no env -0 or grep -z here" >&2; exit 4; }
-if env -0 | grep -zqE '^BASH_FUNC_(env|grep|mktemp|command|ls|cd|pwd|printf|echo|read|test|\[)%%='; then  # bash
-  echo "hide: NOT PROBED: an exported function has the name of a command this script runs" >&2; exit 4  # would use it
-fi
 if env -0 | grep -zq '^_hide_'; then  # its own names, inherited (one entry each, newlines in a value inside it)
   echo "hide: NOT PROBED: the environment has a name that starts _hide_, which this script uses" >&2; exit 4
 fi
@@ -1369,22 +1371,23 @@ control overlays the same ones. A write into an overlaid directory goes to the n
 run ends. The command gets the environment it was given, in both runs, apart from what a shell changes on the way, as
 for any command a shell starts: `IFS` reset to its default, `SHLVL`, `_`, `PWD` set to the working directory when it was
 unset or named another, and, where `/bin/sh` is dash, entries whose names are not shell names dropped (exported bash
-functions, `BASH_FUNC_f%%`, among them). Its own inner shell is `/bin/sh`, so running hide.sh from bash does not keep
-them: where the command needs one, pass it another way (a file the command reads, or a wrapper that defines it); the
-script's own names all start `_hide_`, and it puts PATH, PWD and OLDPWD back. A PATH entry with a leading `~` is read
-both ways: as bash reads it, as HOME, and as other programs (`execvp`, Python's `subprocess`) do, as a directory named
-`~`. The script's verdict is a line on standard error that starts `hide:`. `NOT PROBED` (exit 4: not root, no namespace
-or overlayfs, S not exported, a mount inside a directory it would overlay, `/` as a directory to overlay, a name
-starting `_hide_` in the environment, an exported bash function named like a command it runs (`grep`, `ls`, `command`:
-bash would run the function), a `~user` entry, a `~` entry with HOME unset or empty, an entry that cannot be searched,
-no PATH directory holding the tool, an entry of the tool's name that is a directory, a directory to overlay, or an S,
-whose name has a space, tab, newline, backslash, comma, colon or double quote, which `/proc/self/mountinfo` writes
-escaped, the overlay's options cannot carry (a double quote is read as quoting them), or `lowerdir` reads as a
-separator) and `could not` (exit 3) mean the command did not run; `hide: ... running CMD` is printed just before the
-shell execs the command, so it says the command was tried, not that it started: one that cannot start exits from that
-shell (not found: 127, not executable: 126), with the shell's message after the line, so show that the test itself ran
-(its own output) before reading its result. Otherwise the exit status is the command's own (pytest's 4 for a usage error
-stays pytest's).
+functions, `BASH_FUNC_f%%`, among them). Run by bash, it first drops every exported function named like a command it
+runs, or like a special builtin (it sets `POSIXLY_CORRECT` for that step, an assignment no function can intercept, so
+that `unset` comes before any function, then puts it back as it was): neither the script nor the command runs one. Its
+own inner shell is `/bin/sh`, so running hide.sh from bash does not keep them: where the command needs one, pass it
+another way (a file the command reads, or a wrapper that defines it); the script's own names all start `_hide_`, and it
+puts PATH, PWD and OLDPWD back. A PATH entry with a leading `~` is read both ways: as bash reads it, as HOME, and as
+other programs (`execvp`, Python's `subprocess`) do, as a directory named `~`. The script's verdict is a line on
+standard error that starts `hide:`. `NOT PROBED` (exit 4: not root, no namespace or overlayfs, S not exported, a mount
+inside a directory it would overlay, `/` as a directory to overlay, a name starting `_hide_` in the environment, a
+`~user` entry, a `~` entry with HOME unset or empty, an entry that cannot be searched, no PATH directory holding the
+tool, an entry of the tool's name that is a directory, a directory to overlay, or an S, whose name has a space, tab,
+newline, backslash, comma, colon or double quote, which `/proc/self/mountinfo` writes escaped, the overlay's options
+cannot carry (a double quote is read as quoting them), or `lowerdir` reads as a separator) and `could not` (exit 3) mean
+the command did not run; `hide: ... running CMD` is printed just before the shell execs the command, so it says the
+command was tried, not that it started: one that cannot start exits from that shell (not found: 127, not executable:
+126), with the shell's message after the line, so show that the test itself ran (its own output) before reading its
+result. Otherwise the exit status is the command's own (pytest's 4 for a usage error stays pytest's).
 
 **Probe defects to avoid.** Each of these made a probe report something its condition did not cause:
 - a helper ended before it was in place (a group kill reached it before its interpreter started): wait on a file it
