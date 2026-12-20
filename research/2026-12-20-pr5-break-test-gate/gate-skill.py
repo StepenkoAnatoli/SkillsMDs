@@ -7,16 +7,7 @@ import hashlib, os, re, shlex, subprocess, sys, time, zipfile
 import shutil
 from shutil import which as shutil_which
 
-os.environ.setdefault("PATH", os.defpath)  # R71-F1: started with no PATH at all (env -i), the search path a shell uses
-TREE, WORK = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
-SK = os.path.join(TREE, "break-test-20261006T054659Z-1-001", "break-test")
-RECIPES = os.path.join(SK, "references", "probe-recipes.md")
-VALIDATE = os.environ.get("BT_VALIDATE", "quick_validate.py")
-BASE = os.environ.get("BT_BASE", "d8df47c4b4813d6de68cfd7f8154519715e0b209")
-ROOT = os.geteuid() == 0
-SYSADMIN = bool(int([l for l in open("/proc/self/status") if l.startswith("CapEff:")][0].split()[1], 16) >> 21 & 1)
-os.makedirs(WORK, exist_ok=True)
-results = []
+results = []  # R74-F1: first, with the functions below, so even the setup ends in a FAIL and the summary
 
 
 def check(name, ok, detail=""):
@@ -39,6 +30,15 @@ def crashed(kind, value, tb):  # R73-F1, the class: any error the gate did not e
 
 
 sys.excepthook = crashed
+os.environ.setdefault("PATH", os.defpath)  # R71-F1: started with no PATH at all (env -i), the search path a shell uses
+TREE, WORK = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
+SK = os.path.join(TREE, "break-test-20261006T054659Z-1-001", "break-test")
+RECIPES = os.path.join(SK, "references", "probe-recipes.md")
+VALIDATE = os.environ.get("BT_VALIDATE", "quick_validate.py")
+BASE = os.environ.get("BT_BASE", "d8df47c4b4813d6de68cfd7f8154519715e0b209")
+ROOT = os.geteuid() == 0
+SYSADMIN = bool(int([l for l in open("/proc/self/status") if l.startswith("CapEff:")][0].split()[1], 16) >> 21 & 1)
+os.makedirs(WORK, exist_ok=True)
 
 
 def run(argv, env=None, cwd=None, timeout=90):
@@ -1351,6 +1351,13 @@ check("gate: no history heading is a FAIL, not an error, and the summary follows
 check("gate: an error it did not expect is a FAIL, with the summary, exit 1 (R73-F1)",
       got73[1][1] == 1 and "CHECK gate: ran to its end: FAIL" in got73[1][3]
       and got73[1][2].endswith("(stopped: the gate itself failed)"), str(got73[1][:3]))
+wf = os.path.join(WORK, "work-is-a-file")  # R74-F1: WORK an existing regular file, an error in the setup itself
+with open(wf, "w") as f:
+    f.write("x\n")
+rc74, out74 = run(["/usr/bin/python3", "-I", os.path.abspath(sys.argv[0]), TREE, wf], timeout=120)
+check("gate: an error in its own setup is a FAIL, with the summary, exit 1 (R74-F1)", rc74 == 1
+      and "CHECK gate: ran to its end: FAIL FileExistsError" in out74
+      and out74.splitlines()[-1].endswith("(stopped: the gate itself failed)"), repr(out74[-200:]))
 check("gate: a recipe not found once stops it, its summary printed, exit 1 (R72-F1)",
       all(rc == 1 and last.startswith("GATE: ") and last.endswith("(stopped: a recipe not found once)") and not tb
           for _, rc, last, tb in got72), str(got72))
