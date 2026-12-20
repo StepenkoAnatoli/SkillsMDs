@@ -6,6 +6,7 @@
 import hashlib, os, re, shlex, subprocess, sys, time, zipfile
 from shutil import which as shutil_which
 
+os.environ.setdefault("PATH", os.defpath)  # R71-F1: started with no PATH at all (env -i), the search path a shell uses
 TREE, WORK = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
 SK = os.path.join(TREE, "break-test-20261006T054659Z-1-001", "break-test")
 RECIPES = os.path.join(SK, "references", "probe-recipes.md")

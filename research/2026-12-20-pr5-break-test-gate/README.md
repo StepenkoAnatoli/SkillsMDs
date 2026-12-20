@@ -27,4 +27,4 @@ exit "$status"
 - `TREE` and `WORK`: paths without spaces or shell metacharacters. Many of the older checks put them into shell commands as they are; the wrapper's own checks quote them.
 - One suite at a time on the machine, and stdin from `/dev/null` (a socket on stdin makes bash read its rc file).
 
-The pull request's runs used it under the system Python, Python 3.10 to 3.15, env -i, `LC_ALL=C` with `TZ=Pacific/Kiritimati`, `de_DE.UTF-8` with `TZ=America/St_Johns`, an autocrlf clone, `ulimit -n 256`, `unshare -n`, one CPU, and as uid 1000 in a PID and mount namespace; the commit messages on the branch give each head's results.
+The pull request's runs used it under the system Python, Python 3.10 to 3.15, env -i (with a PATH, and with none: the gate then takes the default search path, `/bin:/usr/bin`), `LC_ALL=C` with `TZ=Pacific/Kiritimati`, `de_DE.UTF-8` with `TZ=America/St_Johns`, an autocrlf clone, `ulimit -n 256`, `unshare -n`, one CPU, and as uid 1000 in a PID and mount namespace; the commit messages on the branch give each head's results.
