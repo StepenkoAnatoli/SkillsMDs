@@ -3,7 +3,7 @@
 # compared with what the text says it prints. Each check prints "CHECK <name>: PASS|FAIL|NOT PROBED <detail>"; the last
 # line is "GATE: <passed> PASS, <failed> FAIL, <n> NOT PROBED, <run> run". Exit 1 on any FAIL. The recipes' python3 is
 # the first on PATH; the validator runs under /usr/bin/python3 (it needs yaml). BT_VALIDATE names the validator.
-import hashlib, os, re, subprocess, sys, zipfile
+import hashlib, os, re, subprocess, sys, time, zipfile
 from shutil import which as shutil_which
 
 TREE, WORK = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
@@ -53,7 +53,16 @@ rc, base_skill = run(["git", "-C", TREE, "show", f"{BASE}:break-test-20261006T05
 check("frontmatter: name, description <= 1024, unchanged from the base",
       re.search(r'^name: "break-test"$', fm, re.M) is not None and len(desc) <= 1024 and rc == 0
       and base_skill.split("---")[1] == fm, f"description {len(desc)} characters")
-check("line endings: LF only", not any("\r" in t for t in text.values()))
+def lf_only(path):  # R56-F2: the bytes, not text, which universal newlines turn from CRLF into LF
+    with open(path, "rb") as f:
+        return b"\r" not in f.read()
+
+
+check("line endings: LF only", all(lf_only(os.path.join(SK, *n.split("/"))) for n in text))
+crlf = os.path.join(WORK, "crlf-self-test.md")
+with open(crlf, "wb") as f:
+    f.write(b"a\r\n")
+check("line endings: the check sees a CRLF file (R56-F2)", not lf_only(crlf))
 check(".gitattributes keeps the skill LF",
       "break-test-20261006T054659Z-1-001/** text eol=lf" in open(os.path.join(TREE, ".gitattributes")).read())
 check("code fences balanced", all(t.count("```") % 2 == 0 for t in text.values()))
@@ -1094,6 +1103,25 @@ else:
     pids = [l.split()[0] for l in open(l7)]
     check("shim: children in PID namespaces of their own log the same pid, as the text says (BT7-H3)",
           pids == ["1", "1", "1"] and "children each in a PID namespace of its own, `unshare -p`, can log the same pid" in flat7, str(pids))
+# --- round 56: the kept wrapper passes on the command's status
+rcw = os.path.join(TREE, "research", "2026-12-20-pr5-break-test-gate", "run-contained.sh")
+if not os.path.exists(rcw):
+    check("run-contained.sh: the command's status, 9 for a process left (R56-F1)", False, "not in this tree")
+elif "BT_CGROUP" not in open(rcw).read():  # one that ignores it would run these in the cgroup the gate runs in
+    check("run-contained.sh: the command's status, 9 for a process left (R56-F1)", False, "it takes no BT_CGROUP: not run")
+elif not ROOT:
+    check("run-contained.sh: the command's status, 9 for a process left (R56-F1)", None, "not root")
+else:
+    cg = "/sys/fs/cgroup/pids/btgate-selftest"
+    got = [run(["sh", rcw, os.devnull, "sh", "-c", c], env=envw(BT_CGROUP=cg))[0] for c in ("exit 0", "exit 1", "exit 7", "sleep 30 & exit 0")]
+    try:
+        for p in open(os.path.join(cg, "cgroup.procs")).read().split():
+            os.kill(int(p), 9)  # the sleep this check started
+        time.sleep(0.5)
+        os.rmdir(cg)
+    except OSError as error:
+        got.append(f"cleanup: {error}")
+    check("run-contained.sh: the command's status, 9 for a process left (R56-F1)", got == [0, 1, 7, 9], str(got))
 check("hide.sh: nothing left mounted here", open("/proc/self/mountinfo").read().count(" overlay ") == overlays_before
       and os.stat("/usr/bin").st_dev == HOST_DEV and run(["factor", "6"])[1] == "6: 2 3")
 

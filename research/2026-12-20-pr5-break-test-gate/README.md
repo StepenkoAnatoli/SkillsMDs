@@ -5,7 +5,7 @@
 ## Files
 
 - `gate-skill.py TREE WORK`: the gate. `TREE` is a checkout of this repository, `WORK` an empty scratch directory. Each check prints `CHECK <name>: PASS|FAIL|NOT PROBED <detail>`, and the last line is `GATE: <passed> PASS, <failed> FAIL, <n> NOT PROBED, <run> run`; it exits 1 on any FAIL.
-- `run-contained.sh LOG CMD...`: runs CMD in the pids cgroup `/sys/fs/cgroup/pids/btgate` (made if missing), writes its output to LOG, and prints `rc=<status> left=<processes left> peak=<pids.peak>`. A run that leaves a process behind prints it.
+- `run-contained.sh LOG CMD...`: runs CMD in the pids cgroup `/sys/fs/cgroup/pids/btgate` (made if missing), writes its output to LOG, and prints `rc=<status> left=<processes left> peak=<pids.peak>`. It exits with CMD's status, or 9 when it could not run CMD contained or CMD left a process behind, which it then prints.
 - `inventory.md`: one row per kept counterexample.
 
 ## Running it
@@ -14,7 +14,9 @@
 S=$(mktemp -d)  # the run's scratch directory
 BT_VALIDATE=/path/to/skill-creator/scripts/quick_validate.py sh run-contained.sh "$S/gate.log" \
   /usr/bin/python3 -I gate-skill.py "$PWD/../.." "$S/work" < /dev/null
+status=$?  # the gate's own: 1 on any FAIL; 9 when it could not run contained or left a process
 tail -1 "$S/gate.log"
+exit "$status"
 ```
 
 - Root with `CAP_SYS_ADMIN` (mount and PID namespaces, overlayfs, seccomp, bind mounts) runs every check; as another user the root-only checks are NOT PROBED with that reason.

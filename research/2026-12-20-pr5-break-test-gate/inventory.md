@@ -2,7 +2,7 @@
 
 Each row is one check in `gate-skill.py`, named by the identifier of the finding it keeps. The identifier says where the finding came from: `R<n>-F<m>`, a GPT review round on the head it reviewed; `BT<k>-H<m>` (and `H<m>`, `BT-1` for the first), a break test's hypothesis or finding on the head it tested. Command, for every row: `python3 -I gate-skill.py TREE WORK` (see README.md). Expected on PR #5's fixed head: `PASS`, or `NOT PROBED` with the reason the check gives (not root; uid 1000 cannot reach the interpreter; no relocatable interpreter given). Checks without an identifier in their name (the skill's form, the recipes' own runs) are not listed.
 
-71 checks.
+73 checks.
 
 | Check | Found |
 |---|---|
@@ -77,3 +77,5 @@ Each row is one check in `gate-skill.py`, named by the identifier of the finding
 | hide.sh: the last lookup reads no bashrc, under ssh with SHLVL unset (BT7-H1) | BT7-H1: break test 7, on 602084b |
 | hide.sh: bash refusing its environment leaves no hide: line, read as NOT PROBED, as the text says (BT7-H2) | BT7-H2: break test 7, on 602084b |
 | shim: children in PID namespaces of their own log the same pid, as the text says (BT7-H3) | BT7-H3: break test 7, on 602084b |
+| line endings: the check sees a CRLF file (R56-F2) | R56-F2: GPT round 56, on a84a523 |
+| run-contained.sh: the command's status, 9 for a process left (R56-F1) | R56-F1: GPT round 56, on a84a523 |
