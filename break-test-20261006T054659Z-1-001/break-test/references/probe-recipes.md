@@ -773,23 +773,33 @@ a pass.
 profile, a sandbox's) can answer a call with an errno, or with success without making it. Give that answer where the
 code makes the call. In Python, wrap the object the code calls, in a startup shim that acts only in the one process the
 hypothesis names, and keep the object's interface: the same object each time, its `argtypes`, `restype` and
-`errcheck` the real function's, and an argument matched by its value whether it is a plain int or a ctypes integer.
-Answer only a call the wrapper can answer as the policy would, with nothing of the library's own (argument conversion,
-result processing) skipped, and refuse any other: for code that types the function, use a real filter (below).
+`errcheck` the real function's. Match an argument by the value the native function receives, and answer only a call
+the wrapper can answer as the policy would, with nothing of the library's own (argument conversion, result
+processing) skipped. Refuse any other: a value ctypes would refuse or cut to fit (an int too wide for a C int, a
+64-bit c_ulong for an int parameter) can make the native call receive another value than the one compared. For
+code that types the function or passes such values, use a real filter (below).
 Here `prctl(PR_SET_DUMPABLE, ...)` answers 0 and is not made:
 
 ```python
 # $S/prctl_shim.py: prctl(PR_SET_DUMPABLE, ...) answers 0 and is not made, in a library loaded through ctypes.CDLL
 # after this runs. It answers only a call it can answer as a policy would, with nothing of ctypes' own skipped: an
-# untyped call (no argtypes or errcheck set, restype the default c_int) whose arguments are integers. Such a call in
-# another shape raises TypeError, so the probe fails instead of misleading. Every other call, and every other name,
-# goes to the real function. MATCH = None is its neutral control: every call made.
+# untyped call (no argtypes or errcheck set, restype the default c_int) whose every argument is a C int as passed, a
+# Python int in the C int range or a c_int, so the value the native function receives is the value matched. A matched
+# call in another shape, and a call whose option is passed in any other form, raise TypeError: the probe then fails
+# instead of misleading. Every other call, and every other name, goes to the real function. MATCH = None is its neutral
+# control: every call made.
 import ctypes
 
 MATCH = 4  # PR_SET_DUMPABLE
 _Real = ctypes.CDLL
-_INTEGERS = (ctypes.c_byte, ctypes.c_ubyte, ctypes.c_short, ctypes.c_ushort, ctypes.c_int, ctypes.c_uint,
-             ctypes.c_long, ctypes.c_ulong, ctypes.c_longlong, ctypes.c_ulonglong)
+
+
+def _c_int(a):  # the C int a native int parameter receives from A, where that is certain; else None
+    if isinstance(a, ctypes.c_int):
+        return a.value
+    if type(a) is int and -2 ** 31 <= a < 2 ** 31:
+        return a
+    return None
 
 
 class _Prctl:
@@ -799,12 +809,17 @@ class _Prctl:
         object.__setattr__(self, "_real", real)
 
     def __call__(self, *args):
-        if MATCH is None or not args or getattr(args[0], "value", args[0]) != MATCH:
+        if MATCH is None or not args:
+            return self._real(*args)
+        option = _c_int(args[0])
+        if option is None:
+            raise TypeError("prctl_shim cannot tell which option this call passes: pass it as an int in C int range")
+        if option != MATCH:
             return self._real(*args)
         real = self._real
         if (real.argtypes is not None or real.errcheck is not None or real.restype is not ctypes.c_int
-                or not all(isinstance(a, (int, *_INTEGERS)) for a in args)):
-            raise TypeError("prctl_shim answers only an untyped call with integer arguments, as a policy would")
+                or any(_c_int(a) is None for a in args)):
+            raise TypeError("prctl_shim answers only an untyped call whose arguments are C ints, as a policy would")
         type(self).answered += 1
         return 0
 
@@ -843,8 +858,9 @@ print(libc.prctl(4, 0, 0, 0, 0), libc.prctl(ctypes.c_int(4), 0, 0, 0, 0), "answe
 ```
 
 It prints `0 0 answered 2 dumpable 1 same object True`; with `None` for the last `4`, `0 0 answered 0 dumpable 0 same
-object True`. With `argtypes` or `errcheck` set, or an argument that is not an integer, a matched call raises
-`TypeError`.
+object True`. With `argtypes` or `errcheck` set, or an argument that is not a C int (`1 << 100`, a string), a matched
+call raises `TypeError`, and so does any call whose option is passed in another form (`2**32 + 4`, which the native
+call would receive as 4): the state is then left as it was.
 
 This models the answer, not the mechanism. Where the mechanism matters, install a real filter. A filter binds the
 thread that installs it and every thread and process that thread starts afterwards (not threads already running), so
@@ -970,38 +986,55 @@ plus a whiteout for the tool, in a mount namespace of the run's own:
 
 ```sh
 # $S/hide.sh TOOL CMD...: CMD run with TOOL absent. In a mount namespace of CMD's own, each PATH directory that holds
-# TOOL is overlaid with itself plus a whiteout for TOOL: TOOL is then not there (a run, a lookup, a stat: ENOENT, as for
-# a missing command), while PATH, and every other file at its own path, stay as they were. The script's own tools come
-# from the system's directories, never from PATH. Needs root where it starts (the namespace, the mounts, the whiteout).
-# Exit 4: not possible here (NOT PROBED); 3: TOOL could not be hidden; otherwise CMD's status. Its neutral control
-# names a TOOL that nothing has.
+# TOOL is overlaid with itself plus a whiteout for TOOL, and the working directory is taken again through the overlays:
+# TOOL is then not there (a lookup, a run by name, by path or as ./TOOL from an overlaid working directory: ENOENT, as
+# for a missing command), while PATH, and every other file at its own path, stay as they were. The script's own
+# commands come from the system's directories, never from PATH, which CMD gets back as it was. Needs root where it
+# starts (the namespace, the mounts, the whiteout). Exit 4: not possible here (NOT PROBED); 3: TOOL could not be hidden;
+# otherwise CMD's status. Its neutral control names a TOOL that nothing has.
 tool=$1; shift
-sys=/usr/sbin:/usr/bin:/sbin:/bin
-u=$(PATH=$sys command -v unshare) m=$(PATH=$sys command -v mount) k=$(PATH=$sys command -v mknod) ||
-  { echo "hide: NOT PROBED: no unshare, mount or mknod" >&2; exit 4; }
+orig=$PATH; PATH=/usr/sbin:/usr/bin:/sbin:/bin
+case $tool in
+  */* | "" | mount | mknod | mkdir)  # not a name, or one this script still runs once the first overlay is in place
+    echo "hide: NOT PROBED: '$tool' is not a command name this script can hide" >&2; exit 4 ;;
+esac
+u=$(command -v unshare) m=$(command -v mount) k=$(command -v mknod) d=$(command -v mkdir) ||
+  { echo "hide: NOT PROBED: no unshare, mount, mknod or mkdir" >&2; exit 4; }
 "$u" -m /bin/true 2> /dev/null || { echo "hide: NOT PROBED: no mount namespace here" >&2; exit 4; }
 grep -qw overlay /proc/filesystems || { echo "hide: NOT PROBED: no overlayfs here" >&2; exit 4; }
 t=$(mktemp -d "${S:?}/hide.XXXXXX") || exit 3
 exec "$u" -m /bin/sh -c '
-  m=$1 k=$2 t=$3 tool=$4; shift 4
+  m=$1 k=$2 d=$3 t=$4 tool=$5 orig=$6; shift 6
+  here=$(pwd -P) || exit 3
   "$m" -t tmpfs none "$t" || exit 3
-  rest=$PATH n=0
+  rest=$orig n=0 hidden="
+"
   while :; do
     p=${rest%%:*}
     if [ -e "${p:-.}/$tool" ]; then
-      d=$(cd "${p:-.}" && pwd -P) && n=$((n + 1)) && mkdir "$t/u$n" "$t/w$n" &&
+      dir=$(cd "${p:-.}" && pwd -P) && n=$((n + 1)) && "$d" "$t/u$n" "$t/w$n" &&
         "$k" "$t/u$n/$tool" c 0 0 &&
-        "$m" -t overlay overlay -o "lowerdir=$d,upperdir=$t/u$n,workdir=$t/w$n" "$d" || exit 3
+        "$m" -t overlay overlay -o "lowerdir=$dir,upperdir=$t/u$n,workdir=$t/w$n" "$dir" || exit 3
+      hidden="$hidden$dir
+"
     fi
     case $rest in *:*) rest=${rest#*:} ;; *) break ;; esac
   done
+  cd "$here" || exit 3  # through the overlays: the old working directory was the directory beneath one
+  PATH=$orig
   if command -v "$tool" > /dev/null; then echo "hide: $tool is still found" >&2; exit 3; fi
-  exec "$@"' sh "$m" "$k" "$t" "$tool" "$@"
+  case $hidden in *"
+$here
+"*) if [ -e "./$tool" ]; then echo "hide: ./$tool is still there" >&2; exit 3; fi ;; esac
+  exec "$@"' sh "$m" "$k" "$d" "$t" "$tool" "$orig" "$@"
 ```
 
 `sh "$S/hide.sh" unshare python3 tools/test_x.py -v Case.test` then runs with no `unshare` anywhere on PATH: a lookup
-finds nothing (`command -v` in bash and in dash, `shutil.which`), and a run by name or by its absolute path answers
-ENOENT, as for a missing command. Every other command runs from its own path, beside its own files. Each run leaves an
+finds nothing (`command -v` in bash and in dash, `shutil.which`), and a run by name, by its absolute path, or as
+`./unshare` from an overlaid working directory answers ENOENT, as for a missing command. The working directory is
+taken again by its path once the overlays are in place, since a process's working directory is the directory beneath
+an overlay mounted on it. Every other command runs from its own path, beside its own files, with PATH as it was.
+The script refuses to hide `mount`, `mknod` or `mkdir`, which it still runs after the first overlay. Each run leaves an
 empty directory under `$S` (its mount point, inside the namespace only). Read the skip's reason before the result: the
 real case must skip for the missing tool, and the stand-in's row must have run. The neutral control is the same
 command hiding a tool nothing has (`sh "$S/hide.sh" no-such-command-here ...`): the same namespace and mounts, nothing
