@@ -997,6 +997,7 @@ run's lines with this run's:
 # A file with a line of another shape (an empty line is allowed), or a name twice, is refused: exit 2.
 import sys
 
+sys.stdout.reconfigure(errors="backslashreplace")  # a reason in UTF-8, printed under an ASCII locale: never a crash
 OUTCOMES = ("passed", "skipped", "failed")
 
 
@@ -1104,6 +1105,12 @@ $_hide_dir
       *) _hide_list="$_hide_list$_hide_dir
 " ;;
       esac
+    else  # absent: a run by name moves on only past ENOENT and ENOTDIR (a loop in the directory is ELOOP)
+      _hide_why=$(LC_ALL=C ls -d -- "${_hide_p:-.}/$_hide_tool" 2>&1)
+      case $_hide_why in
+        *": No such file or directory" | *": Not a directory") ;;
+        *) printf "hide: NOT PROBED: the PATH entry %s cannot be searched: %s\n" "$_hide_p" "$_hide_why" >&2; exit 4 ;;
+      esac
     fi
     case $_hide_rest in *:*) _hide_rest=${_hide_rest#*:} ;; *) break ;; esac
   done
@@ -1148,30 +1155,32 @@ $_hide_here
 lookup finds nothing (`command -v` in bash and in dash, `shutil.which`), and a run by name, by its path in an overlaid
 directory (`/usr/bin/unshare` when `/usr/bin` holds it and is on PATH), or as `./unshare` from an overlaid working
 directory answers ENOENT, as for a missing command. An entry of the tool's name that is a link is hidden as well, a
-dangling one or a loop (which would answer ELOOP, not ENOENT). Only the PATH directories that hold the tool are
-overlaid: a copy elsewhere, or the target of a link to it in one of them, still runs by its own path. Check that the
-code under test reaches the tool by name or through a path in an overlaid directory, and that the neutral control's run
-found it. The working directory is taken again by its path once the overlays are in place, since a process's working
-directory is the directory beneath an overlay mounted on it. Each PATH entry is taken as the kernel resolves it, the
-test for the tool included (`cd -P`, with CDPATH ignored: `link/..` is the directory above the link's target), and each
-name whole, a trailing newline included. Every other command runs from its own path, beside its own files, with PATH as
-it was. The script refuses to hide `mount`, `mknod` or `mkdir`, which it still runs after the first overlay. Each run
-leaves an empty directory under `$S` (its mount point, inside the namespace only). Read the skip's reason before the
-result: the real case must skip for the missing tool, and the stand-in's row must have run. The neutral control is `sh
-"$S/hide.sh" -n unshare ...`: the same namespace and the same overlays, with no whiteout, so the real case runs and
-catches the regression, and what the overlays alone change (a directory's device number, a rename across directories
-answering EXDEV) shows in both runs. The directories are listed before any is overlaid, so a whiteout cannot change
-which entries qualify (a link, later on PATH, to the tool it hides), and the control overlays the same ones. A write
-into an overlaid directory goes to the namespace's tmpfs and is gone when the run ends. The command gets the environment
-it was given, in both runs, apart from what a shell sets for itself on the way (`IFS` reset to its default, `SHLVL`,
-`_`), as for any command a shell starts: the script's own names all start `_hide_`, and it puts PATH, PWD and OLDPWD
-back. A leading `~` in a PATH entry is read as bash reads it, as HOME. The script's verdict is a line on standard error
-that starts `hide:`. `NOT PROBED` (exit 4: not root, no namespace or overlayfs, S not exported, a mount inside a
-directory it would overlay, a name starting `_hide_` in the environment, a `~user` entry, no PATH directory holding the
-tool, an entry of the tool's name that is a directory, a directory to overlay whose name has a space, tab, newline,
-backslash or comma, which `/proc/self/mountinfo` writes escaped or the overlay's options cannot carry) and `could not`
-(exit 3) mean the command did not run; after `hide: ... running CMD`, the exit status is the command's own (pytest's 4
-for a usage error stays pytest's).
+dangling one or a loop (which would answer ELOOP, not ENOENT), and a PATH entry where the tool is absent for another
+reason than ENOENT or ENOTDIR (a loop in the directory's own path) is NOT PROBED, since a run by name stops there. Only
+the PATH directories that hold the tool are overlaid: a copy elsewhere, or the target of a link to it in one of them,
+still runs by its own path. Check that the code under test reaches the tool by name or through a path in an overlaid
+directory, and that the neutral control's run found it. The working directory is taken again by its path once the
+overlays are in place, since a process's working directory is the directory beneath an overlay mounted on it. Each PATH
+entry is taken as the kernel resolves it, the test for the tool included (`cd -P`, with CDPATH ignored: `link/..` is the
+directory above the link's target), and each name whole, a trailing newline included. Every other command runs from its
+own path, beside its own files, with PATH as it was. The script refuses to hide `mount`, `mknod` or `mkdir`, which it
+still runs after the first overlay. Each run leaves an empty directory under `$S` (its mount point, inside the namespace
+only). Read the skip's reason before the result: the real case must skip for the missing tool, and the stand-in's row
+must have run. The neutral control is `sh "$S/hide.sh" -n unshare ...`: the same namespace and the same overlays, with
+no whiteout, so the real case runs and catches the regression, and what the overlays alone change (a directory's device
+number, a rename across directories answering EXDEV) shows in both runs. The directories are listed before any is
+overlaid, so a whiteout cannot change which entries qualify (a link, later on PATH, to the tool it hides), and the
+control overlays the same ones. A write into an overlaid directory goes to the namespace's tmpfs and is gone when the
+run ends. The command gets the environment it was given, in both runs, apart from what a shell sets for itself on the
+way (`IFS` reset to its default, `SHLVL`, `_`), as for any command a shell starts: the script's own names all start
+`_hide_`, and it puts PATH, PWD and OLDPWD back. A leading `~` in a PATH entry is read as bash reads it, as HOME. The
+script's verdict is a line on standard error that starts `hide:`. `NOT PROBED` (exit 4: not root, no namespace or
+overlayfs, S not exported, a mount inside a directory it would overlay, a name starting `_hide_` in the environment, a
+`~user` entry, an entry that cannot be searched, no PATH directory holding the tool, an entry of the tool's name that is
+a directory, a directory to overlay whose name has a space, tab, newline, backslash or comma, which
+`/proc/self/mountinfo` writes escaped or the overlay's options cannot carry) and `could not` (exit 3) mean the command
+did not run; after `hide: ... running CMD`, the exit status is the command's own (pytest's 4 for a usage error stays
+pytest's).
 
 **Probe defects to avoid.** Each of these made a probe report something its condition did not cause:
 - a helper ended before it was in place (a group kill reached it before its interpreter started): wait on a file it
