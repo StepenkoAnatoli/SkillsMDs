@@ -3,7 +3,7 @@
 # compared with what the text says it prints. Each check prints "CHECK <name>: PASS|FAIL|NOT PROBED <detail>"; the last
 # line is "GATE: <passed> PASS, <failed> FAIL, <n> NOT PROBED, <run> run". Exit 1 on any FAIL. The recipes' python3 is
 # the first on PATH; the validator runs under /usr/bin/python3 (it needs yaml). BT_VALIDATE names the validator.
-import hashlib, os, re, subprocess, sys, time, zipfile
+import hashlib, os, re, shlex, subprocess, sys, time, zipfile
 from shutil import which as shutil_which
 
 TREE, WORK = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
@@ -1118,7 +1118,7 @@ else:
     except OSError as error:
         check("run-contained.sh: the command's status, 9 for a process left (R56-F1)", None, f"no cgroup of its own: {error}")
     else:
-        got = [run(["sh", rcw, os.devnull, "sh", "-c", c], env=envw(BT_CGROUP=cg))[0]
+        got = [run(["sh", rcw, os.devnull, "sh", "-c", c], env=envw(BT_CGROUP=cg))[0]  # argv, no shell: paths as they are
                for c in ("exit 0", "exit 1", "exit 7", "sleep 30 & exit 0")]
         try:
             for p in open(os.path.join(cg, "cgroup.procs")).read().split():
@@ -1131,22 +1131,31 @@ else:
         except OSError as error:
             got.append(f"cleanup: {error}")
         check("run-contained.sh: the command's status, 9 for a process left (R56-F1)", got == [0, 1, 7, 9], str(got))
-    fake = os.path.join(WORK, "fakecg")  # R57-F2, R57-F3: a directory standing in for the cgroup files
-    for sub in ("f2", "f3"):
+    fake = os.path.join(WORK, "fakecg")  # R57-F2, R57-F3, R58-F1: a directory standing in for the cgroup files
+    for sub in ("f2", "f3", "f4"):
         os.makedirs(os.path.join(fake, sub), exist_ok=True)
         for f in ("pids.max", "pids.current", "cgroup.procs"):
             open(os.path.join(fake, sub, f), "w").close()
+    q = shlex.quote  # R58-F2: every path given to a shell, quoted
     f2 = os.path.join(fake, "f2")
-    rc2, out2 = run(["sh", rcw, os.devnull, "sh", "-c", f"mv {f2}/cgroup.procs {f2}/moved"], env=envw(BT_CGROUP=f2))
+    rc2, out2 = run(["sh", rcw, os.devnull, "sh", "-c", 'mv "$0/cgroup.procs" "$0/moved"', f2], env=envw(BT_CGROUP=f2))
     f3 = os.path.join(fake, "f3")
     ran = os.path.join(fake, "f3-ran")
-    rc3, out3 = run(["unshare", "-m", "sh", "-c", f"mount --bind {f3}/cgroup.procs {f3}/cgroup.procs && "
-                     f"mount -o remount,bind,ro {f3}/cgroup.procs && BT_CGROUP={f3} sh {rcw} /dev/null sh -c 'echo RAN > {ran}'"],
-                    env=envw())
+    rc3, out3 = run(["unshare", "-m", "sh", "-c", 'mount --bind "$1/cgroup.procs" "$1/cgroup.procs" && '
+                     'mount -o remount,bind,ro "$1/cgroup.procs" && BT_CGROUP=$1 sh "$0" /dev/null sh -c \'echo RAN > "$0"\' "$2"',
+                     rcw, f3, ran], env=envw())
+    f4 = os.path.join(fake, "f4")
+    with open(os.path.join(f4, "pids.max"), "w") as f:
+        f.write("42\n")
+    with open(os.path.join(f4, "cgroup.procs"), "w") as f:
+        f.write("12345\n")
+    rc4, out4 = run(["sh", rcw, os.devnull, "true"], env=envw(BT_CGROUP=f4))
     check("run-contained.sh: a process list it cannot read after the run is 9 (R57-F2)", rc2 == 9
           and "cannot read" in out2, f"rc {rc2}: {out2!r}")
     check("run-contained.sh: a command that cannot join the cgroup is 9, and never runs (R57-F3)", rc3 == 9
           and not os.path.exists(ran) and "could not join" in out3, f"rc {rc3}: {out3!r}")
+    check("run-contained.sh: a cgroup in use is refused, its limit left as it was (R58-F1)", rc4 == 9
+          and "holds processes already" in out4 and open(os.path.join(f4, "pids.max")).read() == "42\n", f"rc {rc4}: {out4!r}")
 check("hide.sh: nothing left mounted here", open("/proc/self/mountinfo").read().count(" overlay ") == overlays_before
       and os.stat("/usr/bin").st_dev == HOST_DEV and run(["factor", "6"])[1] == "6: 2 3")
 

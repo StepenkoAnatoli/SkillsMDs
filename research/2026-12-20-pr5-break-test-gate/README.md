@@ -24,6 +24,7 @@ exit "$status"
 - `BT_RELOC_PY`, optional: the directory of a relocatable Python (a python-build-standalone build, such as one `uv python install` makes). The checks that build a throwaway root with `/mnt` as a link use it; without it they are NOT PROBED.
 - The recipes run under the first `python3` on PATH: put another version first to run them under it.
 - One check (BT2-H8, the interpreter under test) uses `/usr/bin/python3.11` and `/usr/bin/python3.12` as a version manager's two choices; it was written on a host that has both.
+- `TREE` and `WORK`: paths without spaces or shell metacharacters. Many of the older checks put them into shell commands as they are; the wrapper's own checks quote them.
 - One suite at a time on the machine, and stdin from `/dev/null` (a socket on stdin makes bash read its rc file).
 
 The pull request's runs used it under the system Python, Python 3.10 to 3.15, env -i, `LC_ALL=C` with `TZ=Pacific/Kiritimati`, `de_DE.UTF-8` with `TZ=America/St_Johns`, an autocrlf clone, `ulimit -n 256`, `unshare -n`, one CPU, and as uid 1000 in a PID and mount namespace; the commit messages on the branch give each head's results.
