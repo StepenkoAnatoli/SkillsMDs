@@ -985,14 +985,16 @@ reads ownership can refuse where it should pass. Files the uid writes to must be
 root cannot be appended to by uid 1000.
 
 **Kept counterexamples, rerun on every head (step 5).** Record each run as one tab-separated line: its name, its
-outcome (passed, skipped, failed), the reason's first words, and what it left running. Compare the last run's lines
+outcome (passed, skipped, failed), the reason's whole text, and what it left running, each field with a backslash, a
+tab and a newline written as `\\`, `\t` and `\n` (a skip's reason is the message the runner printed for it, not its
+first words: `required command unavailable: git` and `... unshare` are two reasons). Compare the last run's lines
 with this run's:
 
 ```python
 # $S/compare_runs.py OLD NEW: each file has one tab-separated line per run: its name, its outcome (passed, skipped,
-# failed), the reason's first words, and what it left running. Prints each run whose line changed, and the runs OLD
-# had that NEW lacks; exit 1 if any. A file with a line of another shape (an empty line is allowed), or a name
-# twice, is refused: exit 2.
+# failed), the reason's whole text, and what it left running (a backslash, tab and newline in a field written as \\, \t
+# and \n). Prints each run whose line changed, and the runs OLD had that NEW lacks; exit 1 if any. A file with a line of
+# another shape (an empty line is allowed), or a name twice, is refused: exit 2.
 import sys
 
 OUTCOMES = ("passed", "skipped", "failed")
@@ -1044,83 +1046,102 @@ plus a whiteout for the tool, in a mount namespace of the run's own:
 # copy of TOOL outside them, or the target of a link to it, still runs by its own path. -n is its neutral control: the
 # same namespace and the same overlays, with no whiteout, so TOOL is still there. A write into an overlaid directory
 # goes to the namespace's own tmpfs, and is gone when CMD ends. The script's own commands come from the system's
-# directories, never from PATH, which CMD gets back as it was; S, the scratch directory, must be exported. Needs root
-# where it starts (the namespace, the mounts, the whiteout), and directory names without a space, tab, newline,
-# backslash or comma. Its verdict is a line on standard error that starts "hide:": NOT PROBED (exit 4) or "could not"
-# (exit 3) when CMD did not run; "running CMD" just before CMD runs, after which the exit status is CMD's own.
-neutral=; [ "$1" = -n ] && { neutral=1; shift; }
-tool=$1; shift
-orig=$PATH; PATH=/usr/sbin:/usr/bin:/sbin:/bin
+# directories, never from PATH; CMD gets the environment it was given (PATH, PWD and OLDPWD as they were), since every
+# name the script sets starts _hide_ (one of those in the environment is NOT PROBED). S, the scratch directory, must be
+# exported. Needs root where it starts (the namespace, the mounts, the whiteout), and directory names without a space,
+# tab, newline, backslash or comma. Its verdict is a line on standard error that starts "hide:": NOT PROBED (exit 4) or
+# "could not" (exit 3) when CMD did not run; "running CMD" just before CMD runs, after which the exit status is CMD's
+# own.
+_hide_neutral=; [ "$1" = -n ] && { _hide_neutral=1; shift; }
+_hide_tool=$1; shift
+_hide_orig=$PATH; PATH=/usr/sbin:/usr/bin:/sbin:/bin
+if env | grep -q '^_hide_'; then  # its own names, inherited: CMD would get them changed
+  echo "hide: NOT PROBED: the environment has a name that starts _hide_, which this script uses" >&2; exit 4
+fi
 [ -n "${S:-}" ] || { echo "hide: NOT PROBED: S is not set: export S, the scratch directory" >&2; exit 4; }
-case $tool in
+case $_hide_tool in
   */* | "" | mount | mknod | mkdir)  # not a name, or one this script still runs once the first overlay is in place
-    echo "hide: NOT PROBED: '$tool' is not a command name this script can hide" >&2; exit 4 ;;
+    echo "hide: NOT PROBED: '$_hide_tool' is not a command name this script can hide" >&2; exit 4 ;;
 esac
-u=$(command -v unshare) && m=$(command -v mount) && k=$(command -v mknod) && d=$(command -v mkdir) ||
-  { echo "hide: NOT PROBED: no unshare, mount, mknod or mkdir" >&2; exit 4; }
-"$u" -m /bin/true 2> /dev/null || { echo "hide: NOT PROBED: no mount namespace here" >&2; exit 4; }
+_hide_u=$(command -v unshare) && _hide_m=$(command -v mount) && _hide_k=$(command -v mknod) &&
+  _hide_d=$(command -v mkdir) || { echo "hide: NOT PROBED: no unshare, mount, mknod or mkdir" >&2; exit 4; }
+"$_hide_u" -m /bin/true 2> /dev/null || { echo "hide: NOT PROBED: no mount namespace here" >&2; exit 4; }
 grep -qw overlay /proc/filesystems || { echo "hide: NOT PROBED: no overlayfs here" >&2; exit 4; }
-t=$(mktemp -d "$S/hide.XXXXXX") || { echo "hide: could not make a directory under S" >&2; exit 3; }
-exec "$u" -m /bin/sh -c '
-  m=$1 k=$2 d=$3 t=$4 tool=$5 orig=$6 neutral=$7; shift 7
-  fail() { printf "hide: could not %s\n" "$1" >&2; exit 3; }  # every setup failure: a verdict line, then exit 3
-  here=$(pwd -P && echo x) || fail "read the working directory"; here=${here%?x}  # x: a trailing newline is kept
-  "$m" -t tmpfs none "$t" || fail "mount its tmpfs"
-  rest=$orig n=0 hidden="
+_hide_t=$(mktemp -d "$S/hide.XXXXXX") || { echo "hide: could not make a directory under S" >&2; exit 3; }
+exec "$_hide_u" -m /bin/sh -c '
+  _hide_m=$1 _hide_k=$2 _hide_d=$3 _hide_t=$4 _hide_tool=$5 _hide_orig=$6 _hide_neutral=$7; shift 7
+  _hide_pwd=${PWD-} _hide_pwdset=${PWD+1} _hide_old=${OLDPWD-} _hide_oldset=${OLDPWD+1}  # CMD gets them back
+  _hide_fail() { printf "hide: could not %s\n" "$1" >&2; exit 3; }  # every setup failure: a verdict line, exit 3
+  _hide_here=$(pwd -P && echo x) || _hide_fail "read the working directory"
+  _hide_here=${_hide_here%?x}  # x: a trailing newline in the name is kept
+  "$_hide_m" -t tmpfs none "$_hide_t" || _hide_fail "mount its tmpfs"
+  _hide_rest=$_hide_orig _hide_n=0 _hide_list="
 "
   while :; do  # first the list, then the overlays: a whiteout must not change which entries qualify
-    p=${rest%%:*}
-    case $p in  # as bash reads a PATH entry in a lookup: a leading ~ is the home directory
-      "~") p=$HOME ;;
-      "~/"*) p=$HOME/${p#"~/"} ;;
-      "~"*) echo "hide: NOT PROBED: the PATH entry $p names another home than HOME" >&2; exit 4 ;;
-      -) p=./- ;;  # a directory named -, not cd'"'"'s OLDPWD
+    _hide_p=${_hide_rest%%:*}
+    case $_hide_p in  # as bash reads a PATH entry in a lookup: a leading ~ is the home directory
+      "~") _hide_p=$HOME ;;
+      "~/"*) _hide_p=$HOME/${_hide_p#"~/"} ;;
+      "~"*) echo "hide: NOT PROBED: the PATH entry $_hide_p names another home than HOME" >&2; exit 4 ;;
+      -) _hide_p=./- ;;  # a directory named -, not cd'"'"'s OLDPWD
     esac
-    if [ -d "${p:-.}/$tool" ]; then  # a whiteout would hide the directory and all it holds
-      printf "hide: NOT PROBED: %s is a directory, not a command\n" "${p:-.}/$tool" >&2; exit 4
+    if [ -d "${_hide_p:-.}/$_hide_tool" ]; then  # a whiteout would hide the directory and all it holds
+      printf "hide: NOT PROBED: %s is a directory, not a command\n" "${_hide_p:-.}/$_hide_tool" >&2; exit 4
     fi
-    if [ -e "${p:-.}/$tool" ]; then
-      dir=$(CDPATH= cd -P -- "${p:-.}" && pwd -P && echo x) || fail "enter $p"; dir=${dir%?x}  # as [ -e ]: link/..
-      case $dir in *[" ""	"\\,]* | *"
+    if [ -e "${_hide_p:-.}/$_hide_tool" ]; then
+      _hide_dir=$(CDPATH= cd -P -- "${_hide_p:-.}" && pwd -P && echo x) ||  # as [ -e ] reads it: link/..
+        _hide_fail "enter $_hide_p"
+      _hide_dir=${_hide_dir%?x}
+      case $_hide_dir in *[" ""	"\\,]* | *"
 "*)  # mountinfo writes these escaped (\040), and the overlay options cannot carry a comma
         printf "hide: NOT PROBED: the directory %s has a space, tab, newline, backslash or comma in its name\n" \
-          "$dir" >&2
+          "$_hide_dir" >&2
         exit 4 ;;
       esac
-      case $hidden in *"
-$dir
+      case $_hide_list in *"
+$_hide_dir
 "*) ;;  # listed already, through another entry (/bin and /usr/bin): once, in the control as well
-      *) hidden="$hidden$dir
+      *) _hide_list="$_hide_list$_hide_dir
 " ;;
       esac
     fi
-    case $rest in *:*) rest=${rest#*:} ;; *) break ;; esac
+    case $_hide_rest in *:*) _hide_rest=${_hide_rest#*:} ;; *) break ;; esac
   done
-  set -f; IFS="
-"
-  for dir in $hidden; do  # the same list in the control: each name has no newline, so one per line
-    while IFS=" " read -r _ _ _ _ point _; do  # a mount inside the directory: the overlay would show what is beneath
-      case $point in "$dir"/*) echo "hide: NOT PROBED: a mount at $point, inside $dir" >&2; exit 4 ;; esac
+  while IFS= read -r _hide_dir; do  # the same list in the control: each name has no newline, so one per line
+    [ -n "$_hide_dir" ] || continue
+    while IFS=" " read -r _hide_x _hide_x _hide_x _hide_x _hide_point _hide_x; do  # a mount inside the directory:
+      case $_hide_point in "$_hide_dir"/*)  # the overlay would show what lies beneath it
+        echo "hide: NOT PROBED: a mount at $_hide_point, inside $_hide_dir" >&2; exit 4 ;;
+      esac
     done < /proc/self/mountinfo
-    n=$((n + 1)); "$d" "$t/u$n" "$t/w$n" || fail "make the overlay'"'"'s directories under $t"
-    if [ -z "$neutral" ]; then "$k" "$t/u$n/$tool" c 0 0 || fail "make the whiteout for $tool"; fi
-    "$m" -t overlay overlay -o "lowerdir=$dir,upperdir=$t/u$n,workdir=$t/w$n" "$dir" || fail "overlay $dir"
-  done
-  unset IFS; set +f
-  [ "$n" -gt 0 ] || { echo "hide: NOT PROBED: no PATH directory holds $tool: nothing to hide" >&2; exit 4; }
-  CDPATH= cd -P -- "$here" || fail "enter the working directory again"  # through the overlays, not beneath them
-  PATH=$orig
-  if [ -z "$neutral" ]; then  # found by neither the POSIX lookup nor bash'"'"'s, which reads ~ in PATH
-    if command -v "$tool" > /dev/null ||
-        { [ -x /bin/bash ] && /bin/bash -c "command -v \"\$0\"" "$tool" > /dev/null; }; then
-      fail "hide $tool: still found"
+    _hide_n=$((_hide_n + 1))
+    _hide_up=$_hide_t/u$_hide_n _hide_wk=$_hide_t/w$_hide_n
+    "$_hide_d" "$_hide_up" "$_hide_wk" || _hide_fail "make the overlay'"'"'s directories under $_hide_t"
+    if [ -z "$_hide_neutral" ]; then
+      "$_hide_k" "$_hide_up/$_hide_tool" c 0 0 || _hide_fail "make the whiteout for $_hide_tool"
     fi
-    case $hidden in *"
-$here
-"*) if [ -e "./$tool" ]; then fail "hide ./$tool"; fi ;; esac
+    "$_hide_m" -t overlay overlay -o "lowerdir=$_hide_dir,upperdir=$_hide_up,workdir=$_hide_wk" "$_hide_dir" ||
+      _hide_fail "overlay $_hide_dir"
+  done <<_HIDE_LIST_
+$_hide_list
+_HIDE_LIST_
+  [ "$_hide_n" -gt 0 ] ||
+    { echo "hide: NOT PROBED: no PATH directory holds $_hide_tool: nothing to hide" >&2; exit 4; }
+  CDPATH= cd -P -- "$_hide_here" || _hide_fail "enter the working directory again"  # through the overlays
+  if [ -n "$_hide_pwdset" ]; then PWD=$_hide_pwd; else unset PWD; fi  # as CMD would have had them
+  if [ -n "$_hide_oldset" ]; then OLDPWD=$_hide_old; else unset OLDPWD; fi
+  PATH=$_hide_orig
+  if [ -z "$_hide_neutral" ]; then  # found by neither the POSIX lookup nor bash'"'"'s, which reads ~ in PATH
+    if command -v "$_hide_tool" > /dev/null ||
+        { [ -x /bin/bash ] && /bin/bash -c "command -v \"\$0\"" "$_hide_tool" > /dev/null; }; then
+      _hide_fail "hide $_hide_tool: still found"
+    fi
+    case $_hide_list in *"
+$_hide_here
+"*) if [ -e "./$_hide_tool" ]; then _hide_fail "hide ./$_hide_tool"; fi ;; esac
   fi
-  echo "hide: $n directories overlaid${neutral:+ (the neutral control)}; running CMD" >&2
-  exec "$@"' sh "$m" "$k" "$d" "$t" "$tool" "$orig" "$neutral" "$@"
+  echo "hide: $_hide_n directories overlaid${_hide_neutral:+ (the neutral control)}; running CMD" >&2
+  exec "$@"' sh "$_hide_m" "$_hide_k" "$_hide_d" "$_hide_t" "$_hide_tool" "$_hide_orig" "$_hide_neutral" "$@"
 ```
 
 `export S; sh "$S/hide.sh" unshare python3 tools/test_x.py -v Case.test` then runs with no `unshare` anywhere on PATH: a lookup
@@ -1140,13 +1161,15 @@ real case must skip for the missing tool, and the stand-in's row must have run. 
 regression, and what the overlays alone change (a directory's device number, a rename across directories answering
 EXDEV) shows in both runs. The directories are listed before any is overlaid, so a whiteout cannot change which entries
 qualify (a link, later on PATH, to the tool it hides), and the control overlays the same ones. A write into an overlaid
-directory goes to the namespace's tmpfs and is gone when the run ends. A leading `~` in a PATH entry is read as bash
-reads it, as HOME. The script's verdict is a line on standard error that starts `hide:`. `NOT PROBED` (exit 4: not root,
-no namespace or overlayfs, S not exported, a mount inside a directory it would overlay, a `~user` entry, no PATH
-directory holding the tool, an entry of the tool's name that is a directory, a directory to overlay whose name has a
-space, tab, newline, backslash or comma, which `/proc/self/mountinfo` writes escaped or the overlay's options cannot
-carry) and `could not` (exit 3) mean the command did not run; after `hide: ... running CMD`, the exit status is the
-command's own (pytest's 4 for a usage error stays pytest's).
+directory goes to the namespace's tmpfs and is gone when the run ends. The command gets the environment it was given, in
+both runs: the script's own names all start `_hide_`, and it puts PATH, PWD and OLDPWD back. A leading `~` in a PATH
+entry is read as bash reads it, as HOME. The script's verdict is a line on standard error that starts `hide:`. `NOT
+PROBED` (exit 4: not root, no namespace or overlayfs, S not exported, a mount inside a directory it would overlay, a
+name starting `_hide_` in the environment, a `~user` entry, no PATH directory holding the tool, an entry of the tool's
+name that is a directory, a directory to overlay whose name has a space, tab, newline, backslash or comma, which
+`/proc/self/mountinfo` writes escaped or the overlay's options cannot carry) and `could not` (exit 3) mean the command
+did not run; after `hide: ... running CMD`, the exit status is the command's own (pytest's 4 for a usage error stays
+pytest's).
 
 **Probe defects to avoid.** Each of these made a probe report something its condition did not cause:
 - a helper ended before it was in place (a group kill reached it before its interpreter started): wait on a file it
