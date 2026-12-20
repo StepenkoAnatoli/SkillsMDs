@@ -1009,6 +1009,7 @@ command after it, so the shell, not the code under test, is the namespace's firs
 ```sh
 mkdir -p "$S/u/tree" "$S/u/tmp" && chown -R 1000:1000 "$S/u"
 py=$(python3 -c "import sys; print(sys.executable)")  # absolute, the interpreter itself: a venv's link, not a shim
+case $py in /mnt | /mnt/*) echo "NOT PROBED: $py is under /mnt, which this run mounts over"; exit 4 ;; esac
 unshare -pf --mount-proc --kill-child=SIGKILL bash -c '
   mount --bind "$0" /mnt && cd /mnt/tree || exit 3
   setpriv --reuid=1000 --regid=1000 --clear-groups env -i PATH=/usr/bin:/bin HOME=/mnt/tmp \
@@ -1019,10 +1020,11 @@ unshare -pf --mount-proc --kill-child=SIGKILL bash -c '
 It prints `uid 1000 pid 3 cwd /mnt/tree` and `rc=0`, run by the interpreter passed by its absolute path, read from
 `sys.executable` before `cd /mnt/tree` (a relative one from a `.` in PATH would name another file there, and a version
 manager's shim, pyenv's or mise's, would choose another interpreter under `env -i`; `env -i`'s PATH would choose
-`/usr/bin`'s otherwise, which need not be the one under test, and uid 1000 must be able to reach it), and `unshare`
-exits with the command's status. It needs root where it starts (creating the PID and mount namespaces, and the bind
-mount, take `CAP_SYS_ADMIN`); as an ordinary user `unshare` fails with `Operation not permitted`, and the probe is then
-NOT PROBED with that message, never a pass.
+`/usr/bin`'s otherwise, which need not be the one under test, and uid 1000 must be able to reach it: one under `/mnt`,
+which the run mounts over, is NOT PROBED, exit 4, and one uid 1000 cannot reach fails with `Permission denied`, rc 126,
+which is NOT PROBED too, never a pass), and `unshare` exits with the command's status. It needs root where it starts
+(creating the PID and mount namespaces, and the bind mount, take `CAP_SYS_ADMIN`); as an ordinary user `unshare` fails
+with `Operation not permitted`, and the probe is then NOT PROBED with that message, never a pass.
 
 Against the host's `/proc`, as an ordinary user and as CI runs one, use a mount namespace alone (`unshare -m`, which needs root as well). In a
 user namespace that maps only that uid (`unshare --user --map-current-user`, util-linux 2.38 or later), a check that
@@ -1121,9 +1123,10 @@ backslash that is not one of the four escapes, a lone one at a field's end inclu
 refused with exit 2, so it cannot read as unchanged. A file cut short inside its last line (no newline at its end) is
 refused, as is a byte order mark on any line. A file cut short at a line's end cannot be told from one with fewer runs:
 its lost runs read as new (exit 0) or not rerun, so check the count against the inventory's. On a nonblocking standard
-output, a report that does not fit the pipe at once is exit 2, not waited for: give it a blocking one, or a file. Exit 2
-is the script's: where Python cannot start at all (an unknown `PYTHONIOENCODING`, say), it exits 1 before the script
-runs, so run it with `python3 -I`, which ignores such variables.
+output, a write that would block is exit 2, not waited for, so a report larger than the pipe is exit 2 unless its reader
+keeps up, which can let it through: give it a blocking output, or a file. Exit 2 is the script's: where Python cannot
+start at all (an unknown `PYTHONIOENCODING`, say), it exits 1 before the script runs, so run it with `python3 -I`, which
+ignores such variables.
 
 **A stand-in probed where the real case is unavailable (step 2).** Where the test's case for the real condition needs
 a tool (`unshare` for a namespace, say), make that tool absent and run the regression against the stand-in. Links to
