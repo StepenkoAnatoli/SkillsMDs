@@ -819,7 +819,7 @@ def _record(line):
     path = os.environ.get("BT_PRCTL_LOG")
     if path:
         try:
-            if not os.path.isabs(path) and path == _LOG_NAMED:  # resolved once: the same file for the whole process
+            if not os.path.isabs(path) and path == _LOG_NAMED:  # resolved once: the same pathname for the whole process
                 _LOG_RESOLVED = _LOG_RESOLVED or os.path.join(os.getcwd(), path)
                 path = _LOG_RESOLVED
             elif not os.path.isabs(path):  # a name the code set later: where it is used
@@ -1180,8 +1180,9 @@ plus a whiteout for the tool, in a mount namespace of the run's own:
 # PWD as a shell sets them, and under dash no entry whose name is not a shell name), since every name the script sets
 # starts _hide_ (one of those in the environment is NOT PROBED). S, the scratch directory, must be exported. Needs root
 # where it starts (the namespace, the mounts, the whiteout), and directory names without a space, tab, newline,
-# backslash or comma. Its verdict is a line on standard error that starts "hide:": NOT PROBED (exit 4) or "could not"
-# (exit 3) when CMD did not run; "running CMD" just before CMD runs, after which the exit status is CMD's own.
+# backslash, comma or colon. Its verdict is a line on standard error that starts "hide:": NOT PROBED (exit 4) or
+# "could not" (exit 3) when CMD did not run; "running CMD" just before CMD runs, after which the exit status is
+# CMD's own.
 _hide_neutral=; [ "$1" = -n ] && { _hide_neutral=1; shift; }
 [ $# -ge 2 ] || { echo "hide: NOT PROBED: usage: hide.sh [-n] TOOL CMD..., with a command to run" >&2; exit 4; }
 _hide_tool=$1; shift
@@ -1193,16 +1194,18 @@ if env -0 | grep -zq '^_hide_'; then  # its own names, inherited (one entry each
 fi
 [ -n "${S:-}" ] || { echo "hide: NOT PROBED: S is not set: export S, the scratch directory" >&2; exit 4; }
 case $_hide_tool in
-  */* | "" | mount | mknod | mkdir)  # not a name, or one this script still runs once the first overlay is in place
+  */* | "" | mount | mknod | mkdir | chown | chmod)  # not a name, or one this script still runs after an overlay
     echo "hide: NOT PROBED: '$_hide_tool' is not a command name this script can hide" >&2; exit 4 ;;
 esac
 _hide_u=$(command -v unshare) && _hide_m=$(command -v mount) && _hide_k=$(command -v mknod) &&
-  _hide_d=$(command -v mkdir) || { echo "hide: NOT PROBED: no unshare, mount, mknod or mkdir" >&2; exit 4; }
+  _hide_d=$(command -v mkdir) && _hide_co=$(command -v chown) && _hide_cm=$(command -v chmod) ||
+  { echo "hide: NOT PROBED: no unshare, mount, mknod, mkdir, chown or chmod" >&2; exit 4; }
 "$_hide_u" -m /bin/true 2> /dev/null || { echo "hide: NOT PROBED: no mount namespace here" >&2; exit 4; }
 grep -qw overlay /proc/filesystems || { echo "hide: NOT PROBED: no overlayfs here" >&2; exit 4; }
 _hide_t=$(mktemp -d "$S/hide.XXXXXX") || { echo "hide: could not make a directory under S" >&2; exit 3; }
 exec "$_hide_u" -m /bin/sh -c '
-  _hide_m=$1 _hide_k=$2 _hide_d=$3 _hide_t=$4 _hide_tool=$5 _hide_orig=$6 _hide_neutral=$7; shift 7
+  _hide_m=$1 _hide_k=$2 _hide_d=$3 _hide_t=$4 _hide_tool=$5 _hide_orig=$6 _hide_neutral=$7 _hide_co=$8 _hide_cm=$9
+  shift 9
   _hide_pwd=${PWD-} _hide_pwdset=${PWD+1} _hide_old=${OLDPWD-} _hide_oldset=${OLDPWD+1}  # CMD gets them back
   _hide_fail() { printf "hide: could not %s\n" "$1" >&2; exit 3; }  # every setup failure: a verdict line, exit 3
   _hide_here=$(pwd -P && echo x) || _hide_fail "read the working directory"
@@ -1223,9 +1226,9 @@ exec "$_hide_u" -m /bin/sh -c '
       case $_hide_dir in //*) _hide_dir=/${_hide_dir#"${_hide_dir%%[!/]*}"} ;; esac  # bash keeps a leading //
       [ "$_hide_dir" != / ] ||  # every mount is inside it, and an overlay of / would hide them all
         { echo "hide: NOT PROBED: the PATH entry $_hide_p is /, which this script will not overlay" >&2; exit 4; }
-      case $_hide_dir in *[" ""	"\\,]* | *"
-"*)  # mountinfo writes these escaped (\040), and the overlay options cannot carry a comma
-        printf "hide: NOT PROBED: the directory %s has a space, tab, newline, backslash or comma in its name\n" \
+      case $_hide_dir in *[" ""	"\\,:]* | *"
+"*)  # mountinfo writes these escaped (\040); the overlay options cannot carry a comma, and lowerdir splits at a colon
+        printf "hide: NOT PROBED: the directory %s has a space, tab, newline, backslash, comma or colon in its name\n" \
           "$_hide_dir" >&2
         exit 4 ;;
       esac
@@ -1267,17 +1270,24 @@ $_hide_dir
     _hide_n=$((_hide_n + 1))
     _hide_up=$_hide_t/u$_hide_n _hide_wk=$_hide_t/w$_hide_n
     "$_hide_d" "$_hide_up" "$_hide_wk" || _hide_fail "make the overlay'"'"'s directories under $_hide_t"
+    "$_hide_co" --reference="$_hide_dir" "$_hide_up" && "$_hide_cm" --reference="$_hide_dir" "$_hide_up" ||
+      _hide_fail "give the overlay the owner and mode of $_hide_dir"  # the merged directory shows the upper one
     if [ -z "$_hide_neutral" ]; then
       "$_hide_k" "$_hide_up/$_hide_tool" c 0 0 || _hide_fail "make the whiteout for $_hide_tool"
     fi
-    _hide_mo= _hide_so= _hide_len=-1  # the mount the directory is on: its ro, nosuid, nodev, noexec kept
-    while IFS=" " read -r _hide_x _hide_x _hide_x _hide_x _hide_point _hide_o _hide_x; do
-      case $_hide_dir/ in "${_hide_point%/}"/*)  # -ge: of mounts stacked on one point, the last listed is on top
-        if [ ${#_hide_point} -ge $_hide_len ]; then  # the last field: the options of the filesystem itself
-          _hide_len=${#_hide_point} _hide_mo=$_hide_o _hide_so=${_hide_x##* }
-        fi ;;
-      esac
+    exec 9< "$_hide_dir" || _hide_fail "open $_hide_dir"  # the mount the kernel resolves it to, by its id
+    _hide_id=
+    while IFS=":	 " read -r _hide_x _hide_v; do
+      [ "$_hide_x" != mnt_id ] || _hide_id=$_hide_v
+    done < /proc/self/fdinfo/9
+    exec 9<&-
+    _hide_mo= _hide_so= _hide_got=  # its ro, nosuid, nodev, noexec kept
+    while IFS=" " read -r _hide_v _hide_x _hide_x _hide_x _hide_x _hide_o _hide_x; do
+      if [ -n "$_hide_id" ] && [ "$_hide_v" = "$_hide_id" ]; then  # the last field: the filesystem'"'"'s own options
+        _hide_got=1 _hide_mo=$_hide_o _hide_so=${_hide_x##* }
+      fi
     done < /proc/self/mountinfo
+    [ -n "$_hide_got" ] || _hide_fail "find the mount $_hide_dir is on"
     _hide_fl=
     for _hide_x in ro nosuid nodev noexec; do
       case ,$_hide_mo, in *,$_hide_x,*) _hide_fl=$_hide_fl,$_hide_x ;; esac
@@ -1307,7 +1317,8 @@ $_hide_here
 "*) if [ -e "./$_hide_tool" ]; then _hide_fail "hide ./$_hide_tool"; fi ;; esac
   fi
   echo "hide: $_hide_n directories overlaid${_hide_neutral:+ (the neutral control)}; running CMD" >&2
-  exec "$@"' sh "$_hide_m" "$_hide_k" "$_hide_d" "$_hide_t" "$_hide_tool" "$_hide_orig" "$_hide_neutral" "$@"
+  exec "$@"' sh "$_hide_m" "$_hide_k" "$_hide_d" "$_hide_t" "$_hide_tool" "$_hide_orig" "$_hide_neutral" \
+  "$_hide_co" "$_hide_cm" "$@"
 ```
 
 `export S; sh "$S/hide.sh" unshare python3 tools/test_x.py -v Case.test` then runs with no `unshare` anywhere on PATH: a
@@ -1333,25 +1344,28 @@ empty directory under `$S` (its mount point, inside the namespace only). Read th
 real case must skip for the missing tool, and the stand-in's row must have run. The neutral control is `sh "$S/hide.sh"
 -n unshare ...`: the same namespace and the same overlays, with no whiteout, so the real case runs and catches the
 regression, and what the overlays alone change (a directory's device number, a rename across directories answering
-EXDEV) shows in both runs. Each overlay keeps the `ro`, `nosuid`, `nodev` and `noexec` of the mount its directory is on
-(the one on top, where mounts are stacked on one point, and `ro` too where the filesystem itself is read-only, under a
-`rw` mount), so a read-only or noexec directory stays so. The directories are listed before any is overlaid, so a
-whiteout cannot change which entries qualify (a link, later on PATH, to the tool it hides), and the control overlays the
-same ones. A write into an overlaid directory goes to the namespace's tmpfs and is gone when the run ends. The command
-gets the environment it was given, in both runs, apart from what a shell changes on the way, as for any command a shell
-starts: `IFS` reset to its default, `SHLVL`, `_`, `PWD` set to the working directory when it was unset or named another,
-and, where `/bin/sh` is dash, entries whose names are not shell names dropped (exported bash functions, `BASH_FUNC_f%%`,
-among them). Its own inner shell is `/bin/sh`, so running hide.sh from bash does not keep them: where the command needs
-one, pass it another way (a file the command reads, or a wrapper that defines it); the script's own names all start
-`_hide_`, and it puts PATH, PWD and OLDPWD back. A PATH entry with a leading `~` is read both ways: as bash reads it, as
-HOME, and as other programs (`execvp`, Python's `subprocess`) do, as a directory named `~`. The script's verdict is a
-line on standard error that starts `hide:`. `NOT PROBED` (exit 4: not root, no namespace or overlayfs, S not exported, a
-mount inside a directory it would overlay, `/` as a directory to overlay, a name starting `_hide_` in the environment, a
-`~user` entry, a `~` entry with HOME unset or empty, an entry that cannot be searched, no PATH directory holding the
-tool, an entry of the tool's name that is a directory, a directory to overlay whose name has a space, tab, newline,
-backslash or comma, which `/proc/self/mountinfo` writes escaped or the overlay's options cannot carry) and `could not`
-(exit 3) mean the command did not run; after `hide: ... running CMD`, the exit status is the command's own (pytest's 4
-for a usage error stays pytest's).
+EXDEV) shows in both runs. Each overlay keeps the `ro`, `nosuid`, `nodev` and `noexec` of the mount the kernel resolves
+its directory to (found by the mount id of the directory, opened: the one on top where mounts are stacked, or the one
+covering an older mount below it), and `ro` too where the filesystem itself is read-only under a `rw` mount, so a
+read-only or noexec directory stays so. It keeps the directory's owner and mode (setgid included), copied with GNU
+`chown` and `chmod --reference`; its ACLs, extended attributes and times are the overlay's own, in both runs. The
+directories are listed before any is overlaid, so a whiteout cannot change which entries qualify (a link, later on PATH,
+to the tool it hides), and the control overlays the same ones. A write into an overlaid directory goes to the
+namespace's tmpfs and is gone when the run ends. The command gets the environment it was given, in both runs, apart from
+what a shell changes on the way, as for any command a shell starts: `IFS` reset to its default, `SHLVL`, `_`, `PWD` set
+to the working directory when it was unset or named another, and, where `/bin/sh` is dash, entries whose names are not
+shell names dropped (exported bash functions, `BASH_FUNC_f%%`, among them). Its own inner shell is `/bin/sh`, so running
+hide.sh from bash does not keep them: where the command needs one, pass it another way (a file the command reads, or a
+wrapper that defines it); the script's own names all start `_hide_`, and it puts PATH, PWD and OLDPWD back. A PATH entry
+with a leading `~` is read both ways: as bash reads it, as HOME, and as other programs (`execvp`, Python's `subprocess`)
+do, as a directory named `~`. The script's verdict is a line on standard error that starts `hide:`. `NOT PROBED` (exit
+4: not root, no namespace or overlayfs, S not exported, a mount inside a directory it would overlay, `/` as a directory
+to overlay, a name starting `_hide_` in the environment, a `~user` entry, a `~` entry with HOME unset or empty, an entry
+that cannot be searched, no PATH directory holding the tool, an entry of the tool's name that is a directory, a
+directory to overlay whose name has a space, tab, newline, backslash, comma or colon, which `/proc/self/mountinfo`
+writes escaped, the overlay's options cannot carry, or `lowerdir` reads as a separator) and `could not` (exit 3) mean
+the command did not run; after `hide: ... running CMD`, the exit status is the command's own (pytest's 4 for a usage
+error stays pytest's).
 
 **Probe defects to avoid.** Each of these made a probe report something its condition did not cause:
 - a helper ended before it was in place (a group kill reached it before its interpreter started): wait on a file it
