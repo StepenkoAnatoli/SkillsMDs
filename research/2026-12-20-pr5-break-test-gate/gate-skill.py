@@ -1153,7 +1153,7 @@ else:
         check("run-contained.sh: the command's status, 9 for a process left, the command having run (R56-F1, R60-F1)",
               got == [0, 1, 7, True], f"{got} {outs[3]!r}")
     fake = os.path.join(WORK, "fakecg")  # R57-F2, R57-F3, R58-F1: a directory standing in for the cgroup files
-    for sub in ("f2", "f3", "f4", "f5", "f6"):
+    for sub in ("f2", "f3", "f4", "f5", "f6", "f7"):
         os.makedirs(os.path.join(fake, sub), exist_ok=True)
         for f, v in (("pids.max", ""), ("pids.current", "0\n"), ("cgroup.procs", "")):
             with open(os.path.join(fake, sub, f), "w") as fh:
@@ -1191,6 +1191,13 @@ else:
     rc6, out6 = run(["sh", rcw, os.devnull, "sh", "-c", 'echo 1 > "$0/pids.current"; : > "$0/cgroup.procs"', f6],
                     env=envw(BT_CGROUP=f6))
     check("run-contained.sh: a process left only below it is 9 (R59-F1)", rc6 == 9 and "left=1" in out6, f"rc {rc6}: {out6!r}")
+    f7 = os.path.join(fake, "f7")  # R61-F1: a count that drops a moment after the run is not a process left
+    rc7, out7 = run(["sh", rcw, os.devnull, "sh", "-c",
+                     'echo 1 > "$0/pids.current"; : > "$0/cgroup.procs"; (sleep 0.1; echo 0 > "$0/pids.current") & exit 7', f7],
+                    env=envw(BT_CGROUP=f7))
+    time.sleep(0.5)  # its (sleep 0.1; ...) is a real process of this run: let it end before the gate goes on
+    check("run-contained.sh: a count that drops within the grace period gives the command's status (R61-F1)",
+          rc7 == 7 and "left=0" in out7 and "LEFT RUNNING" not in out7, f"rc {rc7}: {out7!r}")
     check("run-contained.sh: a cgroup in use is refused, its limit left as it was (R58-F1)", rc4 == 9
           and "holds processes already" in out4 and open(os.path.join(f4, "pids.max")).read() == "42\n", f"rc {rc4}: {out4!r}")
 check("hide.sh: nothing left mounted here", open("/proc/self/mountinfo").read().count(" overlay ") == overlays_before
