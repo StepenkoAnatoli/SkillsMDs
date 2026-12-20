@@ -782,12 +782,13 @@ Here `prctl(PR_SET_DUMPABLE, ...)` answers 0 and is not made:
 
 ```python
 # $S/prctl_shim.py: prctl(PR_SET_DUMPABLE, ...) answers 0 and is not made, in a library loaded through ctypes.CDLL
-# after this runs. It answers only a call it can answer as a policy would, with nothing of ctypes' own skipped: an
-# untyped call (no argtypes or errcheck set, restype the default c_int) whose every argument is a C int as passed, a
-# Python int in the C int range or a c_int, so the value the native function receives is the value matched. A matched
-# call in another shape, and a call whose option is passed in any other form, raise TypeError: the probe then fails
+# after this runs. It answers only a call it can answer as a policy would, with nothing of ctypes' own skipped: the
+# documented shape prctl(option, arg2, arg3, arg4, arg5), untyped (no argtypes or errcheck set, restype the default
+# c_int), every argument a C int as passed (a Python int in the C int range, or a c_int), so the value the native
+# function receives is the value matched. While it is active, a call through a typed prctl, a call whose option is passed
+# in any other form, and a matched call in any other shape raise TypeError before the real call: the probe then fails
 # instead of misleading. Every other call, and every other name, goes to the real function. MATCH = None is its neutral
-# control: every call made.
+# control: every call made, typed or not.
 import ctypes
 
 MATCH = 4  # PR_SET_DUMPABLE
@@ -809,17 +810,18 @@ class _Prctl:
         object.__setattr__(self, "_real", real)
 
     def __call__(self, *args):
-        if MATCH is None or not args:
+        if MATCH is None:
             return self._real(*args)
-        option = _c_int(args[0])
+        real = self._real
+        if real.argtypes is not None or real.errcheck is not None or real.restype is not ctypes.c_int:
+            raise TypeError("prctl_shim cannot answer through a typed prctl: ctypes converts the values first")
+        option = _c_int(args[0]) if args else None
         if option is None:
             raise TypeError("prctl_shim cannot tell which option this call passes: pass it as an int in C int range")
         if option != MATCH:
-            return self._real(*args)
-        real = self._real
-        if (real.argtypes is not None or real.errcheck is not None or real.restype is not ctypes.c_int
-                or any(_c_int(a) is None for a in args)):
-            raise TypeError("prctl_shim answers only an untyped call whose arguments are C ints, as a policy would")
+            return real(*args)
+        if len(args) != 5 or any(_c_int(a) is None for a in args):
+            raise TypeError("prctl_shim answers only prctl(option, arg2, arg3, arg4, arg5) with C ints, as a policy would")
         type(self).answered += 1
         return 0
 
@@ -858,9 +860,10 @@ print(libc.prctl(4, 0, 0, 0, 0), libc.prctl(ctypes.c_int(4), 0, 0, 0, 0), "answe
 ```
 
 It prints `0 0 answered 2 dumpable 1 same object True`; with `None` for the last `4`, `0 0 answered 0 dumpable 0 same
-object True`. With `argtypes` or `errcheck` set, or an argument that is not a C int (`1 << 100`, a string), a matched
-call raises `TypeError`, and so does any call whose option is passed in another form (`2**32 + 4`, which the native
-call would receive as 4): the state is then left as it was.
+object True`. While it is active, a call through a typed prctl (`argtypes`, `errcheck` or a `restype` of its own: a
+`c_ubyte` would turn 260 into 4) raises `TypeError`, as do a call whose option is passed in another form (`2**32 + 4`,
+which the native call would receive as 4) and a matched call that is not five C ints (`1 << 100`, a string, two
+arguments, 1025 of them); the state is then left as it was.
 
 This models the answer, not the mechanism. Where the mechanism matters, install a real filter. A filter binds the
 thread that installs it and every thread and process that thread starts afterwards (not threads already running), so
@@ -998,7 +1001,7 @@ case $tool in
   */* | "" | mount | mknod | mkdir)  # not a name, or one this script still runs once the first overlay is in place
     echo "hide: NOT PROBED: '$tool' is not a command name this script can hide" >&2; exit 4 ;;
 esac
-u=$(command -v unshare) m=$(command -v mount) k=$(command -v mknod) d=$(command -v mkdir) ||
+u=$(command -v unshare) && m=$(command -v mount) && k=$(command -v mknod) && d=$(command -v mkdir) ||
   { echo "hide: NOT PROBED: no unshare, mount, mknod or mkdir" >&2; exit 4; }
 "$u" -m /bin/true 2> /dev/null || { echo "hide: NOT PROBED: no mount namespace here" >&2; exit 4; }
 grep -qw overlay /proc/filesystems || { echo "hide: NOT PROBED: no overlayfs here" >&2; exit 4; }
