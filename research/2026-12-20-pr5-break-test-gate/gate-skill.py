@@ -63,8 +63,14 @@ crlf = os.path.join(WORK, "crlf-self-test.md")
 with open(crlf, "wb") as f:
     f.write(b"a\r\n")
 check("line endings: the check sees a CRLF file (R56-F2)", not lf_only(crlf))
-check(".gitattributes keeps the skill LF",
-      "break-test-20261006T054659Z-1-001/** text eol=lf" in open(os.path.join(TREE, ".gitattributes")).read())
+skill_files = sorted(os.path.relpath(os.path.join(d, f), TREE) for d, _, fs in os.walk(SK) for f in fs)
+GATE_DIR = os.path.join(TREE, "research", "2026-12-20-pr5-break-test-gate")  # the kept gate too: an autocrlf
+if os.path.isdir(GATE_DIR):                                                # checkout must not break its scripts
+    skill_files += sorted(os.path.relpath(os.path.join(GATE_DIR, f), TREE) for f in os.listdir(GATE_DIR))
+rc, attrs = run(["git", "-C", TREE, "check-attr", "text", "eol", "--"] + skill_files)  # R65-F1: what git applies,
+want_attrs = sorted(f"{f}: {a}" for f in skill_files for a in ("text: set", "eol: lf"))  # not a line that names it
+check(".gitattributes keeps the skill and the kept gate LF, as git applies it to each file (R65-F1)", rc == 0
+      and sorted(attrs.splitlines()) == want_attrs, f"rc {rc}: {[l for l in attrs.splitlines() if l not in want_attrs][:4]}")
 check("code fences balanced", all(t.count("```") % 2 == 0 for t in text.values()))
 hist = text["references/probe-recipes.md"].split("## What #179's break tests taught")[1]
 rows = [l for l in hist.splitlines() if l.startswith("|")]
