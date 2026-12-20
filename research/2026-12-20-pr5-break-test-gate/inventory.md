@@ -1,0 +1,79 @@
+# Kept counterexamples: inventory
+
+Each row is one check in `gate-skill.py`, named by the identifier of the finding it keeps. The identifier says where the finding came from: `R<n>-F<m>`, a GPT review round on the head it reviewed; `BT<k>-H<m>` (and `H<m>`, `BT-1` for the first), a break test's hypothesis or finding on the head it tested. Command, for every row: `python3 -I gate-skill.py TREE WORK` (see README.md). Expected on PR #5's fixed head: `PASS`, or `NOT PROBED` with the reason the check gives (not root; uid 1000 cannot reach the interpreter; no relocatable interpreter given). Checks without an identifier in their name (the skill's form, the recipes' own runs) are not listed.
+
+71 checks.
+
+| Check | Found |
+|---|---|
+| shim: a log it cannot write changes no answer, and is said on stderr (H8) | H8: break test 1, on a86ff08 |
+| shim: no log and no stderr: answers stand, LOG_LOST counts (R24-F3) | R24-F3: GPT round 24, on d649d35 |
+| shim: a non-UTF-8 log path, stderr <shell>: answers stand (R25-F1) | R25-F1: GPT round 25, on 0bf550c |
+| shim: a writable log under -X warn_default_encoding -Werror: answers and both records (R26-F1) | R26-F1: GPT round 26, on d30049c |
+| shim: a relative log stays the same file after a chdir (BT2-H2) | BT2-H2: break test 2, on 662a537 |
+| shim: a relative log through link/.. is the file the kernel names, after a chdir (R37-F1) | R37-F1: GPT round 37, on be9aeaa |
+| shim: no working directory: absolute log written, relative one counted lost, answers stand (R38-F1) | R38-F1: GPT round 38, on d1ba12c |
+| shim: a relative log unresolvable at import is fixed by its first line (R39-F1) | R39-F1: GPT round 39, on c81cbb2 |
+| shim: anchored at the first line's directory, written or not, as the text says (R40-F1) | R40-F1: GPT round 40, on d61db47 |
+| shim: fixed by the first line that finds a working directory, as the text says (R41-F1) | R41-F1: GPT round 41, on 8baf0be |
+| errno0: another architecture refused, not installed answering nothing, nnp known (BT2-H9a, BT3-H4) | BT2-H9a: break test 2, on 662a537; BT3-H4: break test 3, on 415d8dc |
+| errno0: a first refusal other than EACCES leaves nnp known (BT2-H9b) | BT2-H9b: break test 2, on 662a537 |
+| namespace run: a relative python3 made absolute before the cd (R24-F2) | R24-F2: GPT round 24, on d649d35 |
+| namespace run: the interpreter is the one under test (H13) | H13: break test 1, on a86ff08 |
+| namespace run: an interpreter under /mnt is NOT PROBED, not a missing file (R31-F2) | R31-F2: GPT round 31, on 40f38c8 |
+| namespace run: an interpreter reached through a link into /mnt is NOT PROBED (R32-F1) | R32-F1: GPT round 32, on a6036f2 |
+| namespace run: a link chain through /mnt is NOT PROBED (R32-F1, a hop in the middle) | R32-F1: GPT round 32, on a6036f2 |
+| namespace run: a directory link into /mnt that leads back out is NOT PROBED (R33-F1) | R33-F1: GPT round 33, on d3dd948 |
+| namespace run: a link target ending in a newline, on the way into /mnt, is NOT PROBED (R34-F1) | R34-F1: GPT round 34, on f3449dc |
+| namespace run: a version manager's shim resolved to the interpreter itself (BT2-H8) | BT2-H8: break test 2, on 662a537 |
+| compare_runs: usage, no stdout, a full disk, no record, a BOM: exit 2 (H6, H7) | H6: break test 1, on a86ff08; H7: break test 1, on a86ff08 |
+| compare_runs: both streams full, stderr full or closed: 2, 2, 2, and 0 (R24-F4) | R24-F4: GPT round 24, on d649d35 |
+| compare_runs: a full nonblocking pipe, -u and buffered, same and changed: exit 2 (R27-F1) | R27-F1: GPT round 27, on 5206b6a |
+| compare_runs: a full disk with /dev/null refused: exit 2 (R28-F1) | R28-F1: GPT round 28, on c751c72 |
+| compare_runs: a stream codec that refuses backslashreplace (idna): 0, 1, 2 with reports (R29-F1) | R29-F1: GPT round 29, on 0c391c2 |
+| compare_runs: a BOM on a later line, and a last line cut short: exit 2 (BT2-H4, BT2-H6) | BT2-H4: break test 2, on 662a537; BT2-H6: break test 2, on 662a537 |
+| compare_runs: a big report on a nonblocking pipe: 1 with a reader that keeps up, 2 without; the text says so (R31-F1) | R31-F1: GPT round 31, on 40f38c8 |
+| text: the stated limits (BT2-H1, H3, H5, H10) | BT2-H1: break test 2, on 662a537; H3: break test 1, on a86ff08; H5: break test 1, on a86ff08; H10: break test 1, on a86ff08 |
+| text: running hide.sh from bash is not offered as a way to keep exported functions (R24-F1) | R24-F1: GPT round 24, on d649d35 |
+| hide.sh from bash: an exported function is dropped, as the text now says (R24-F1) | R24-F1: GPT round 24, on d649d35 |
+| text: the limits stated (H1, H2, H4, H5, H9) | H1: break test 1, on a86ff08; H2: break test 1, on a86ff08; H4: break test 1, on a86ff08; H5: break test 1, on a86ff08; H9: break test 1, on a86ff08 |
+| hide.sh [<shell>]: a builtin's file hidden (H10) | H10: break test 1, on a86ff08 |
+| hide.sh [<shell>]: a noexec or read-only PATH directory stays so (BT2-H7) | BT2-H7: break test 2, on 662a537 |
+| hide.sh [<shell>]: / as a PATH directory is NOT PROBED (R35-F1) | R35-F1: GPT round 35, on 1b736aa |
+| hide.sh [<shell>]: //usr/bin and //, <shell> as the inner shell (R36-F1) | R36-F1: GPT round 36, on 6e98d12 |
+| errno0: a 64-bit interpreter under setarch i686 is not refused (BT3-H3) | BT3-H3: break test 3, on 415d8dc |
+| errno0: and the filter answers there as elsewhere (BT3-H3) | BT3-H3: break test 3, on 415d8dc |
+| shim: a child in another working directory writes a log of its own, as the text says (BT3-H2) | BT3-H2: break test 3, on 415d8dc |
+| hide.sh: ro kept, case <shell> (BT3-H1) | BT3-H1: break test 3, on 415d8dc |
+| hide.sh: ro kept, case <shell>, hidden and in the control (BT3-H1) | BT3-H1: break test 3, on 415d8dc |
+| namespace run: /mnt a link, the interpreter where it leads, is NOT PROBED (BT3-H5) | BT3-H5: break test 3, on 415d8dc |
+| namespace run: no interpreter path is NOT PROBED (BT3-H5) | BT3-H5: break test 3, on 415d8dc |
+| shim: the log is a path name, not a file, as the text says (R43-F1) | R43-F1: GPT round 43, on 00bdde4 |
+| shim: the comment says a path name, not a file (R44-F1) | R44-F1: GPT round 44, on c7ed202 |
+| hide.sh: owner and mode kept, hidden and in the control, umask 022 and 077 (BT4-H1) | BT4-H1: break test 4, on c7ed202 |
+| hide.sh: a covered mount's options not taken, ro kept, hidden and in the control (BT4-H2) | BT4-H2: break test 4, on c7ed202 |
+| hide.sh: a colon in the directory's name is NOT PROBED, hidden and in the control (BT4-H3) | BT4-H3: break test 4, on c7ed202 |
+| hide.sh: a missing chown or chmod is NOT PROBED (BT4-H1) | BT4-H1: break test 4, on c7ed202 |
+| hide.sh: running CMD is a try, not a start: 127 and 126 from the shell, as the text says (R45-F1) | R45-F1: GPT round 45, on b3655ca |
+| hide.sh: the text lists all five commands it will not hide (R45-F2) | R45-F2: GPT round 45, on b3655ca |
+| namespace run: /mnt a link to a name ending in a newline is NOT PROBED (R46-F1) | R46-F1: GPT round 46, on 8241b94 |
+| hide.sh: an inherited descriptor 9 kept, hidden and in the control (R47-F1) | R47-F1: GPT round 47, on 748f9b1 |
+| namespace run: the physical working directory, by its repr, where /mnt is a link (R47-F2) | R47-F2: GPT round 47, on 748f9b1 |
+| shim: a forked child starts from its parent's LOG_LOST, as the text says (R48-F1) | R48-F1: GPT round 48, on f532f0b |
+| hide.sh: nosymfollow kept, hidden and in the control (BT5-H1) | BT5-H1: break test 5, on f532f0b |
+| hide.sh: a double quote in a name is NOT PROBED, hidden and in the control (BT5-H3) | BT5-H3: break test 5, on f532f0b |
+| hide.sh: an S with a comma is NOT PROBED (BT5-H3) | BT5-H3: break test 5, on f532f0b |
+| shim: a forked child starts from its parent's answered count, as the text says (BT6-H1) | BT6-H1: break test 6, on 277fed1 |
+| shim: a relative name set after import follows each line's working directory, as the text says (R49-F1) | R49-F1: GPT round 49, on 277fed1 |
+| hide.sh: an exported function named like a command it runs never runs, by bash, bash --posix or sh (BT6-H2, R50-F1) | BT6-H2: break test 6, on 277fed1; R50-F1: GPT round 50, on 5fd911b |
+| hide.sh: a function of another name is not dropped by that step (R50-F1 control) | R50-F1: GPT round 50, on 5fd911b |
+| hide.sh: a refusal with a backslash in the text says it whole (R51-F2) | R51-F2: GPT round 51, on bb4bfef |
+| hide.sh: with /bin/sh as bash, an exported type function or BASH_ENV does not answer the last lookup (R51-F1) | R51-F1: GPT round 51, on bb4bfef |
+| SKILL.md: an unresolved cause comes before the newly exposed finding (R52-F2) | R52-F2: GPT round 52, on 0663896 |
+| hide.sh: a tool whose name starts with a hyphen is hidden, not read as an option (R52-F1) | R52-F1: GPT round 52, on 0663896 |
+| hide.sh: a tool named -n, after --, hidden and in the control (R53-F1) | R53-F1: GPT round 53, on 5a38e11 |
+| hide.sh: a command starting with - is NOT PROBED, under dash and bash as /bin/sh (R54-F1) | R54-F1: GPT round 54, on 8df3f68 |
+| hide.sh: such a command by its path runs, its status passed through (R54-F1) | R54-F1: GPT round 54, on 8df3f68 |
+| hide.sh: the last lookup reads no bashrc, under ssh with SHLVL unset (BT7-H1) | BT7-H1: break test 7, on 602084b |
+| hide.sh: bash refusing its environment leaves no hide: line, read as NOT PROBED, as the text says (BT7-H2) | BT7-H2: break test 7, on 602084b |
+| shim: children in PID namespaces of their own log the same pid, as the text says (BT7-H3) | BT7-H3: break test 7, on 602084b |

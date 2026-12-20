@@ -1,0 +1,27 @@
+# The gate of PR #5, and its kept counterexamples
+
+`gate-skill.py` is the gate the break-test skill's pull request #5 (branch `claude/break-test-lessons-179`) was reviewed with, from round 7 to the final head. It checks the skill's form, builds and validates the zip, then extracts every recipe the pull request changed from `break-test/references/probe-recipes.md` and runs it as written, comparing each output with what the text says. Every finding a GPT review round or a break test reproduced was kept here as a check that failed on the head it was found on and passes once it is fixed. `inventory.md` lists them, with where each came from.
+
+## Files
+
+- `gate-skill.py TREE WORK`: the gate. `TREE` is a checkout of this repository, `WORK` an empty scratch directory. Each check prints `CHECK <name>: PASS|FAIL|NOT PROBED <detail>`, and the last line is `GATE: <passed> PASS, <failed> FAIL, <n> NOT PROBED, <run> run`; it exits 1 on any FAIL.
+- `run-contained.sh LOG CMD...`: runs CMD in the pids cgroup `/sys/fs/cgroup/pids/btgate` (made if missing), writes its output to LOG, and prints `rc=<status> left=<processes left> peak=<pids.peak>`. A run that leaves a process behind prints it.
+- `inventory.md`: one row per kept counterexample.
+
+## Running it
+
+```sh
+S=$(mktemp -d)  # the run's scratch directory
+BT_VALIDATE=/path/to/skill-creator/scripts/quick_validate.py sh run-contained.sh "$S/gate.log" \
+  /usr/bin/python3 -I gate-skill.py "$PWD/../.." "$S/work" < /dev/null
+tail -1 "$S/gate.log"
+```
+
+- Root with `CAP_SYS_ADMIN` (mount and PID namespaces, overlayfs, seccomp, bind mounts) runs every check; as another user the root-only checks are NOT PROBED with that reason.
+- `BT_VALIDATE` names skill-creator's `quick_validate.py` (it needs PyYAML, and runs under `/usr/bin/python3`). It is not copied here.
+- `BT_RELOC_PY`, optional: the directory of a relocatable Python (a python-build-standalone build, such as one `uv python install` makes). The checks that build a throwaway root with `/mnt` as a link use it; without it they are NOT PROBED.
+- The recipes run under the first `python3` on PATH: put another version first to run them under it.
+- One check (BT2-H8, the interpreter under test) uses `/usr/bin/python3.11` and `/usr/bin/python3.12` as a version manager's two choices; it was written on a host that has both.
+- One suite at a time on the machine, and stdin from `/dev/null` (a socket on stdin makes bash read its rc file).
+
+The pull request's runs used it under the system Python, Python 3.10 to 3.15, env -i, `LC_ALL=C` with `TZ=Pacific/Kiritimati`, `de_DE.UTF-8` with `TZ=America/St_Johns`, an autocrlf clone, `ulimit -n 256`, `unshare -n`, one CPU, and as uid 1000 in a PID and mount namespace; the commit messages on the branch give each head's results.

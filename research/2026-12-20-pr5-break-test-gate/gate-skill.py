@@ -1,0 +1,1102 @@
+# gate-skill.py TREE WORK: the gate of the break-test skill at TREE (a checkout of SkillsMDs): the skill's form, then
+# every recipe the pull request changed, extracted from references/probe-recipes.md and run as written, each output
+# compared with what the text says it prints. Each check prints "CHECK <name>: PASS|FAIL|NOT PROBED <detail>"; the last
+# line is "GATE: <passed> PASS, <failed> FAIL, <n> NOT PROBED, <run> run". Exit 1 on any FAIL. The recipes' python3 is
+# the first on PATH; the validator runs under /usr/bin/python3 (it needs yaml). BT_VALIDATE names the validator.
+import hashlib, os, re, subprocess, sys, zipfile
+from shutil import which as shutil_which
+
+TREE, WORK = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
+SK = os.path.join(TREE, "break-test-20261006T054659Z-1-001", "break-test")
+RECIPES = os.path.join(SK, "references", "probe-recipes.md")
+VALIDATE = os.environ.get("BT_VALIDATE", "quick_validate.py")
+BASE = os.environ.get("BT_BASE", "d8df47c4b4813d6de68cfd7f8154519715e0b209")
+ROOT = os.geteuid() == 0
+SYSADMIN = bool(int([l for l in open("/proc/self/status") if l.startswith("CapEff:")][0].split()[1], 16) >> 21 & 1)
+os.makedirs(WORK, exist_ok=True)
+results = []
+
+
+def check(name, ok, detail=""):
+    results.append(ok)
+    word = "PASS" if ok is True else "NOT PROBED" if ok is None else "FAIL"
+    print(f"CHECK {name}: {word} {detail}".rstrip(), flush=True)
+
+
+def run(argv, env=None, cwd=None, timeout=90):
+    try:
+        p = subprocess.run(argv, capture_output=True, text=True, env=env, cwd=cwd or WORK, timeout=timeout,
+                           stdin=subprocess.DEVNULL)  # a socket on stdin makes bash read bash.bashrc
+        return p.returncode, (p.stdout + p.stderr).strip()
+    except subprocess.TimeoutExpired:
+        return 124, "timed out"
+
+
+def shell(sh, script, env=None, cwd=None):
+    return run([sh, "-c", script], env=env, cwd=cwd)
+
+
+def envw(**kw):
+    e = dict(os.environ, S=WORK)
+    e.update(kw)
+    return e
+
+
+# --- the skill's form
+text = {n: open(os.path.join(SK, *n.split("/")), encoding="utf-8").read()
+        for n in ("SKILL.md", "references/probe-recipes.md", "references/fetchproof.md")}
+rc, out = run(["/usr/bin/python3", VALIDATE, SK])
+check("validator", rc == 0 and "Skill is valid!" in out, out.splitlines()[-1] if out else "")
+fm = text["SKILL.md"].split("---")[1]
+desc = re.search(r"^description:\s*(.*)$", fm, re.M).group(1).strip().strip('"')
+rc, base_skill = run(["git", "-C", TREE, "show", f"{BASE}:break-test-20261006T054659Z-1-001/break-test/SKILL.md"])
+check("frontmatter: name, description <= 1024, unchanged from the base",
+      re.search(r'^name: "break-test"$', fm, re.M) is not None and len(desc) <= 1024 and rc == 0
+      and base_skill.split("---")[1] == fm, f"description {len(desc)} characters")
+check("line endings: LF only", not any("\r" in t for t in text.values()))
+check(".gitattributes keeps the skill LF",
+      "break-test-20261006T054659Z-1-001/** text eol=lf" in open(os.path.join(TREE, ".gitattributes")).read())
+check("code fences balanced", all(t.count("```") % 2 == 0 for t in text.values()))
+hist = text["references/probe-recipes.md"].split("## What #179's break tests taught")[1]
+rows = [l for l in hist.splitlines() if l.startswith("|")]
+check("history table: two columns per row", bool(rows) and all(l.count("|") == 3 for l in rows), f"{len(rows)} rows")
+zpath, unz = os.path.join(WORK, "break-test.zip"), os.path.join(WORK, "unzipped")
+with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
+    for n in text:
+        z.write(os.path.join(SK, *n.split("/")), "break-test/" + n)
+with zipfile.ZipFile(zpath) as z:
+    z.extractall(unz)
+same = all(hashlib.sha256(open(os.path.join(unz, "break-test", *n.split("/")), "rb").read()).digest()
+           == hashlib.sha256(open(os.path.join(SK, *n.split("/")), "rb").read()).digest() for n in text)
+rc, out = run(["/usr/bin/python3", VALIDATE, os.path.join(unz, "break-test")])
+check("package: the zip's files unchanged and valid", same and rc == 0, out.splitlines()[-1] if out else "")
+
+# --- the recipes, extracted as written
+blocks = re.findall(r"```(python|sh)\n(.*?)```", text["references/probe-recipes.md"], re.S)
+marks = {"prctl_shim.py": "# $S/prctl_shim.py", "prctl_check.sh": "import prctl_shim as shim",
+         "errno0.py": "# $S/errno0.py", "errno0_check.sh": "from errno0 import errno0\nheld",
+         "ns_check.sh": "setpriv --reuid=1000", "compare_runs.py": "# $S/compare_runs.py", "hide.sh": "# $S/hide.sh [-n] "}
+found = {}
+for name, mark in marks.items():
+    hits = [b for _, b in blocks if mark in b]
+    if len(hits) == 1:
+        found[name] = hits[0]
+        open(os.path.join(WORK, name), "w").write(hits[0])
+check("recipes: each found once", len(found) == len(marks), ", ".join(sorted(set(marks) - set(found))) or "7 of 7")
+
+# prctl shim
+rc, out = shell("sh", "sh prctl_check.sh", env=envw())
+check("prctl check, MATCH = 4", rc == 0 and out.splitlines() == [
+    "0 0 answered 2 dumpable 1 same object True", "a c_int subclass: TypeError, dumpable 1",
+    "log: 2 answered, 1 refused"], out.replace("\n", " / "))
+open(os.path.join(WORK, "prctl_none.sh"), "w").write(found["prctl_check.sh"].replace("' \"$S\" 4\n", "' \"$S\" None\n"))
+rc, out = shell("sh", "sh prctl_none.sh", env=envw())
+check("prctl check, MATCH = None", rc == 0 and out.splitlines() == ["0 0 answered 0 dumpable 0 same object True",
+                                                                    "log: 0 answered, 0 refused"], out.replace("\n", " / "))
+log = os.path.join(WORK, "caught.log")
+rc, out = run(["python3", "-I", "-c", "import ctypes, sys; sys.path.insert(0, sys.argv[1]); import prctl_shim as shim\n"
+               "libc = ctypes.CDLL(None)\nlibc.prctl.argtypes = [ctypes.c_int] + [ctypes.c_ulong] * 4\ntry:\n"
+               "    libc.prctl(4, 0, 0, 0, 0)\nexcept Exception:\n    pass\n", WORK], env=dict(os.environ, BT_PRCTL_LOG=log))
+check("shim: a refusal the code catches is in the log", rc == 0 and " refused: " in open(log).read() if os.path.exists(log) else False)
+
+
+rc, out = run(["python3", "-I", "-c", "import ctypes, sys; sys.path.insert(0, sys.argv[1]); import prctl_shim as s\n"
+               "l = ctypes.CDLL(None)\nprint(l.prctl(4, 0, 0, 0, 0), s._Prctl.answered)\ntry:\n    l.prctl(4, 0)\n"
+               "except TypeError:\n    print('TypeError')", WORK], env=dict(os.environ, BT_PRCTL_LOG="/no/such/dir/log"))
+check("shim: a log it cannot write changes no answer, and is said on stderr (H8)", rc == 0 and [l for l in out.splitlines()
+      if not l.startswith("prctl_shim: ")] == ["0 1", "TypeError"] and out.count("prctl_shim: BT_PRCTL_LOG /no/such/dir/log: No such file or directory: not logged:") == 2,
+      repr(out))
+rc, out = shell("sh", "python3 -I -c 'import ctypes, sys; sys.path.insert(0, sys.argv[1]); import prctl_shim as s\n"
+               "l = ctypes.CDLL(None)\nprint(l.prctl(4, 0, 0, 0, 0))\ntry:\n    l.prctl(4, 0)\nexcept TypeError:\n"
+               "    print(\"TypeError\")\nprint(s._Prctl.answered, s.LOG_LOST)' \"$S\" 2>/dev/full",
+                env=envw(BT_PRCTL_LOG="/no/such/dir/log"))  # R24-F3: the log and stderr both unwritable
+check("shim: no log and no stderr: answers stand, LOG_LOST counts (R24-F3)", rc == 0 and out.splitlines() == ["0", "TypeError", "1 2"],
+      repr(out))
+for redirect in ("", "2>/dev/full"):  # R25-F1: a log path with a non-UTF-8 byte, stderr writable and not
+    rc, out = shell("sh", "python3 -I -c 'import ctypes, os, sys; sys.path.insert(0, sys.argv[1])\n"
+                    "os.environb[b\"BT_PRCTL_LOG\"] = b\"/dev/null/\\xff\"\nimport prctl_shim as s\nl = ctypes.CDLL(None)\n"
+                    "print(l.prctl(4, 0, 0, 0, 0))\ntry:\n    l.prctl(4, 0)\nexcept TypeError:\n    print(\"TypeError\")\n"
+                    f"print(s._Prctl.answered, s.LOG_LOST)' \"$S\" {redirect}", env=envw())
+    lines = out.splitlines()
+    check(f"shim: a non-UTF-8 log path, stderr {redirect or 'writable'}: answers stand (R25-F1)", rc == 0
+          and [l for l in lines if not l.startswith("prctl_shim: ")] == ["0", "TypeError", "1 2"]
+          and (bool(redirect) or sum("/dev/null/\\udcff" in l for l in lines) == 2), repr(out))
+wlog = os.path.join(WORK, "werror.log")  # R26-F1: a writable log, encoding warnings made errors
+open(wlog, "w").close()
+rc, out = run(["python3", "-X", "warn_default_encoding", "-Werror", "-I", "-c",
+               "import ctypes, sys; sys.path.insert(0, sys.argv[1]); import prctl_shim as s\nl = ctypes.CDLL(None)\n"
+               "print(l.prctl(4, 0, 0, 0, 0))\ntry:\n    l.prctl(4, 0)\nexcept TypeError:\n    print('TypeError')\n"
+               "print(s.LOG_LOST)", WORK], env=dict(os.environ, BT_PRCTL_LOG=wlog))
+check("shim: a writable log under -X warn_default_encoding -Werror: answers and both records (R26-F1)",
+      rc == 0 and out.splitlines() == ["0", "TypeError", "0"] and len(open(wlog).read().splitlines()) == 2, repr(out))
+os.makedirs(os.path.join(WORK, "h2sub"), exist_ok=True)  # BT2-H2: a relative log, then a chdir
+open(os.path.join(WORK, "h2.log"), "w").close()
+rc, out = run(["python3", "-I", "-c", "import ctypes, os, sys; sys.path.insert(0, sys.argv[1]); import prctl_shim as s\n"
+               "l = ctypes.CDLL(None); l.prctl(4, 0, 0, 0, 0); os.chdir('h2sub'); l.prctl(4, 0, 0, 0, 0)\nprint(s.LOG_LOST)",
+               WORK], env=dict(os.environ, BT_PRCTL_LOG="h2.log"))
+check("shim: a relative log stays the same file after a chdir (BT2-H2)", rc == 0 and out == "0"
+      and len(open(os.path.join(WORK, "h2.log")).read().splitlines()) == 2
+      and not os.path.exists(os.path.join(WORK, "h2sub", "h2.log")), repr(out))
+os.makedirs(os.path.join(WORK, "r37", "real", "sub"), exist_ok=True); os.makedirs(os.path.join(WORK, "r37", "other"), exist_ok=True)
+if not os.path.lexists(os.path.join(WORK, "r37", "link")):
+    os.symlink("real/sub", os.path.join(WORK, "r37", "link"))
+open(os.path.join(WORK, "r37", "real", "events"), "w").close()
+rc, out = run(["python3", "-I", "-c", "import ctypes, os, sys; sys.path.insert(0, sys.argv[1]); import prctl_shim as s\n"
+               "l = ctypes.CDLL(None); os.chdir('other'); l.prctl(4, 0, 0, 0, 0)\nprint(s.LOG_LOST)", WORK],
+              env=dict(os.environ, BT_PRCTL_LOG="link/../events"), cwd=os.path.join(WORK, "r37"))  # R37-F1
+check("shim: a relative log through link/.. is the file the kernel names, after a chdir (R37-F1)", rc == 0 and out == "0"
+      and len(open(os.path.join(WORK, "r37", "real", "events")).read().splitlines()) == 1
+      and not os.path.exists(os.path.join(WORK, "r37", "events")), repr(out))
+open(os.path.join(WORK, "abs38.log"), "w").close()
+R38 = ("import ctypes, os, sys; sys.path.insert(0, sys.argv[1]); d = sys.argv[1]\n"
+       "os.mkdir(os.path.join(d, 'gone38')); os.chdir(os.path.join(d, 'gone38')); os.rmdir(os.path.join(d, 'gone38'))\n"
+       "os.environ['BT_PRCTL_LOG'] = os.path.join(d, 'abs38.log')\nimport prctl_shim as s\nl = ctypes.CDLL(None)\n"
+       "print(l.prctl(4, 0, 0, 0, 0), s.LOG_LOST)\nos.environ['BT_PRCTL_LOG'] = 'rel38.log'\n"
+       "print(l.prctl(4, 0, 0, 0, 0), s.LOG_LOST)\ntry:\n    l.prctl(4, 0)\nexcept TypeError:\n    print('TypeError', s.LOG_LOST)")
+rc, out = run(["python3", "-I", "-c", R38, WORK])  # R38-F1: no working directory; an absolute log, then a relative one
+check("shim: no working directory: absolute log written, relative one counted lost, answers stand (R38-F1)", rc == 0
+      and [l for l in out.splitlines() if not l.startswith("prctl_shim: ")] == ["0 0", "0 1", "TypeError 2"]
+      and len(open(os.path.join(WORK, "abs38.log")).read().splitlines()) == 1, repr(out))
+for d in ("A39", "B39"):
+    os.makedirs(os.path.join(WORK, d), exist_ok=True)
+R39 = ("import ctypes, os, sys; d = sys.argv[1]; sys.path.insert(0, d)\n"
+       "os.mkdir(os.path.join(d, 'gone39')); os.chdir(os.path.join(d, 'gone39')); os.rmdir(os.path.join(d, 'gone39'))\n"
+       "os.environ['BT_PRCTL_LOG'] = 'ev39.log'\nimport prctl_shim as s\nl = ctypes.CDLL(None)\n"
+       "os.chdir(os.path.join(d, 'A39')); l.prctl(4, 0, 0, 0, 0); os.chdir(os.path.join(d, 'B39')); l.prctl(4, 0, 0, 0, 0)\n"
+       "print(s.LOG_LOST)")
+rc, out = run(["python3", "-I", "-c", R39, WORK])  # R39-F1: unresolvable at import, then two directories
+check("shim: a relative log unresolvable at import is fixed by its first line (R39-F1)", rc == 0 and out == "0"
+      and len(open(os.path.join(WORK, "A39", "ev39.log")).read().splitlines()) == 2
+      and not os.path.exists(os.path.join(WORK, "B39", "ev39.log")), repr(out))
+os.makedirs(os.path.join(WORK, "A40"), exist_ok=True); os.makedirs(os.path.join(WORK, "B40", "logs"), exist_ok=True)
+R40 = R39.replace("'ev39.log'", "'logs/events'").replace("gone39", "gone40").replace("A39", "A40").replace("B39", "B40")
+rc, out = run(["python3", "-I", "-c", R40, WORK])  # R40-F1: the first line's directory fixes it, even when it cannot write
+flat40 = " ".join(text["references/probe-recipes.md"].split())
+check("shim: anchored at the first line's directory, written or not, as the text says (R40-F1)", rc == 0
+      and [l for l in out.splitlines() if not l.startswith("prctl_shim: ")] == ["2"]
+      and out.count("A40/logs/events") == 2 and os.listdir(os.path.join(WORK, "B40", "logs")) == []
+      and "whether or not that line could be written there" in flat40, repr(out))
+os.makedirs(os.path.join(WORK, "B41", "logs"), exist_ok=True)
+R41 = ("import ctypes, os, sys; d = sys.argv[1]; sys.path.insert(0, d)\n"
+       "os.mkdir(os.path.join(d, 'gone41')); os.chdir(os.path.join(d, 'gone41')); os.rmdir(os.path.join(d, 'gone41'))\n"
+       "os.environ['BT_PRCTL_LOG'] = 'logs/events'\nimport prctl_shim as s\nl = ctypes.CDLL(None)\nl.prctl(4, 0, 0, 0, 0)\n"
+       "os.chdir(os.path.join(d, 'B41')); l.prctl(4, 0, 0, 0, 0)\nprint(s.LOG_LOST)")
+rc, out = run(["python3", "-I", "-c", R41, WORK])  # R41-F1: no working directory at import nor at the first line
+check("shim: fixed by the first line that finds a working directory, as the text says (R41-F1)", rc == 0
+      and [l for l in out.splitlines() if not l.startswith("prctl_shim: ")] == ["1"]
+      and len(open(os.path.join(WORK, "B41", "logs", "events")).read().splitlines()) == 1
+      and "the first working directory a line finds (a line before any is lost)" in " ".join(text["references/probe-recipes.md"].split()),
+      repr(out))
+
+
+def shim(match, body):
+    code = (f"import ctypes, sys; sys.path.insert(0, {WORK!r}); import prctl_shim as shim; shim.MATCH = {match}\n"
+            "libc = ctypes.CDLL(None, use_errno=True)\n" + body)
+    rc, out = run(["python3", "-I", "-c", code])
+    last = out.splitlines()[-1] if out else ""
+    return out if rc == 0 else last.split(":")[0]
+
+
+GUARD = ("\ntry:\n    print({call})\nexcept TypeError:\n    print('TypeError')\n"  # the state read back through a
+         "print('dumpable', libc['prctl'](3, 0, 0, 0, 0))")  # function of its own: lib['prctl'], which the shim leaves alone
+SUB = "class Option(ctypes.c_int):\n    value = property(lambda self: str(ctypes.c_int.value.__get__(self)))\n"
+refused = {  # call: what ctypes does with it when nothing is answered (MATCH = None)
+    "typed prctl, c_ubyte 260": ("libc.prctl.argtypes = [ctypes.c_ubyte]", "libc.prctl(260, 0, 0, 0, 0)", "0\ndumpable 0"),
+    "1025 arguments": ("", "libc.prctl(*((4,) * 1025))", "ctypes.ArgumentError"),
+    "two arguments": ("", "libc.prctl(4, 0)", "0\ndumpable 0"),
+    "no arguments": ("", "libc.prctl()", "*"),  # the native call reads whatever its registers hold
+    "1 << 100": ("", "libc.prctl(4, 1 << 100, 0, 0, 0)", "ctypes.ArgumentError"),
+    "2**32 + 4 as the option": ("", "libc.prctl(2**32 + 4, 0, 0, 0, 0)", "0\ndumpable 0"),
+    "c_ulong(2**32 + 4) as the option": ("", "libc.prctl(ctypes.c_ulong(2**32 + 4), 0, 0, 0, 0)", "0\ndumpable 0"),
+    "a c_int subclass": (SUB, "libc.prctl(Option(4), 0, 0, 0, 0)", "0\ndumpable 0"),
+    "errcheck set": ("libc.prctl.errcheck = lambda r, f, a: ('checked', r)", "libc.prctl(4, 0, 0, 0, 0)",
+                     "('checked', 0)\ndumpable 0"),
+    "a str argument": ("", "libc.prctl(4, 'invalid', 0, 0, 0)", "-1\ndumpable 1"),
+}
+for name, (pre, call, control) in refused.items():
+    body = pre + GUARD.format(call=call)
+    got4, gotn = shim(4, body), shim("None", body)
+    check(f"shim refuses: {name}", got4 == "TypeError\ndumpable 1" and (gotn == control or control == "*" and "TypeError" not in gotn),
+          f"4: {got4!r}; None: {gotn!r}")
+for name, body, want in (("option -1 goes through", "print(libc.prctl(-1, 0, 0, 0, 0), ctypes.get_errno())", "-1 22"),
+                         ("PR_SET_NAME goes through", "print(libc.prctl(15, b'shim-test', 0, 0, 0), "
+                          "open('/proc/self/comm').read().strip())", "0 shim-test"),
+                         ("c_int32(4) is answered", "print(libc.prctl(ctypes.c_int32(4), 0, 0, 0, 0), "
+                          "shim._Prctl.answered, libc.prctl(3, 0, 0, 0, 0))", "0 1 1"),
+                         ("a library without prctl loads", "m = ctypes.CDLL('libm.so.6'); print(m.cos is not None)", "True")):
+    got = shim(4, body)
+    check(f"shim: {name}", got == want, repr(got))
+KW = ("print(libc.prctl(3, 0, 0, 0, 0, extra=0), libc['prctl'](3, 0, 0, 0, 0, extra=0), "  # R18-F1, R19-F1: keywords,
+      "libc.prctl(3, 0, 0, 0, 0, self=0), libc['prctl'](3, 0, 0, 0, 0, self=0))")  # self among them
+got = [shim(m, KW) for m in (4, "None")] + [shim(4, "print(libc.prctl(4, 0, 0, 0, 0, extra=0))")]
+check("shim: keywords go through unmatched and in the control; refused when matched", got == ["1 1 1 1", "1 1 1 1", "TypeError"],
+      repr(got))
+DEL = ("p = libc.prctl; p.errcheck = lambda r, f, a: r; del p.errcheck\n"  # R8-F3
+       "print(p.errcheck, libc['prctl'].errcheck, p(3, 0, 0, 0, 0))")
+got = [shim(m, DEL) for m in (4, "None")]
+check("shim: errcheck set, deleted and called, active and control", got == ["None None 1"] * 2, repr(got))
+
+# errno0: the descriptors it takes are the three lowest free once ctypes is imported (BT-1: an import can hold one)
+def errno0_want(prefix, nnp, setp=not SYSADMIN):  # what the check prints, from four opens made the same way in the same interpreter
+    rc, out = shell("sh", f"{prefix} python3 -I -c 'import ctypes, os; print(*[os.open(\"/\", 0) for _ in range(4)])'")
+    four = [int(x) for x in out.split()]
+    held, nxt = four[:3], four[3]
+    if nxt != held[-1] + 1:  # the descriptor after the three is open already
+        return 1, [f"NOT PROBED: descriptor {held[-1] + 1}, the next after {held}, was open already"]
+    return 0, [f"listing on fd {held[-1] + 1}: 0 entries, no error", f"listing on fd {held[0]}: True",
+               f"fd -1: -1 errno 9 | no_new_privs: {nnp} set here: {setp}"]
+
+
+for name, prefix, nnp, setp in (("errno0 check", "", not SYSADMIN, not SYSADMIN),
+                                ("errno0 check: descriptors 3 to 5 inherited (R16-F1)", "exec 3</ 4</ 5</;", not SYSADMIN, not SYSADMIN),
+                                ("errno0 check: descriptor 6 inherited (R17-F1)", "exec 6</dev/null;", not SYSADMIN, not SYSADMIN),
+                                ("errno0 check under setpriv --no-new-privs: inherited, not set here (R7-F3)",
+                                 "exec setpriv --no-new-privs", True, False),
+                                ("errno0 check as root without CAP_SYS_ADMIN (H12)",
+                                 "exec setpriv --bounding-set=-sys_admin --inh-caps=-sys_admin", True, True)):
+    if not ROOT and "bounding-set" in prefix:
+        check(name, None, "not root")
+        continue
+    want = errno0_want(prefix, nnp, setp)
+    rc, out = shell("sh", f"{prefix} sh errno0_check.sh", env=envw())
+    check(name, (rc, out.splitlines()) == want, f"rc {rc}: {out!r}; want {want}")
+H11 = ("import ctypes, sys; sys.path.insert(0, sys.argv[1]); real = ctypes.CDLL\n"
+       "class Fake:\n    def __init__(self, *a, **k): self._l = real(*a, **k)\n"
+       "    def prctl(self, op, *r):\n        if op == 22: ctypes.set_errno(13); return -1\n        return self._l.prctl(op, *r)\n"
+       "ctypes.CDLL = Fake\nfrom errno0 import errno0\ntry:\n    errno0(217, 6)\nexcept OSError as e:\n    print(e.strerror)\n"
+       "print(errno0.nnp_set, errno0.nnp, real(None).prctl(39, 0, 0, 0, 0))")
+rc, out = run(["python3", "-I", "-c", H11, WORK])  # H11: NO_NEW_PRIVS set, then the filter refused
+check("errno0: set NO_NEW_PRIVS then failed: recorded and said", rc == 0 and out.splitlines() == [
+    "the filter was not installed, and NO_NEW_PRIVS is now set", "True True 1"], repr(out))
+H9A = ("import io, sys; sys.path.insert(0, sys.argv[1]); import errno0 as m\n"  # an aarch64 interpreter's ELF header
+       "m.open = lambda *a, **k: io.BytesIO(b'\\x7fELF\\x02\\x01' + bytes(12) + b'\\xb7\\x00')\nfrom errno0 import errno0\n"
+       "try:\n    errno0(217, 6)\nexcept OSError as e:\n    print(e.errno, e.strerror)\n"
+       "print(errno0.nnp_set, errno0.nnp)")
+rc, out = run(["python3", "-I", "-c", H9A, WORK])  # BT2-H9a, and BT3-H4: nnp known after this refusal too
+check("errno0: another architecture refused, not installed answering nothing, nnp known (BT2-H9a, BT3-H4)", rc == 0
+      and out.splitlines() == ["95 errno0 models x86_64 calls only, which this interpreter does not make: not installed",
+                               "False False"], repr(out))
+H9B = H11.replace("ctypes.set_errno(13)", "ctypes.set_errno(1)").replace(
+    'print(errno0.nnp_set, errno0.nnp, real(None).prctl(39, 0, 0, 0, 0))', 'print(errno0.nnp_set, errno0.nnp)')
+rc, out = run(["python3", "-I", "-c", H9B, WORK])
+check("errno0: a first refusal other than EACCES leaves nnp known (BT2-H9b)", rc == 0
+      and out.splitlines() == ["the filter was not installed", f"False {not SYSADMIN and False}"], repr(out))
+rc, out = run(["python3", "-I", "-c", "import fcntl, os, sys; sys.path.insert(0, sys.argv[1]); from errno0 import errno0\n"
+               "fd = fcntl.fcntl(os.open('/', 0), fcntl.F_DUPFD, 20); errno0(217, 6); print(fd, len(os.listdir(fd)) > 0)",
+               WORK])  # R7-F2: the duplicate os.listdir makes lands below the minimum, so the listing is not answered
+check("errno0: a duplicate below the minimum is listed, as the text says", rc == 0 and out == "20 True", repr(out))
+
+# the unprivileged namespace run
+mounts_before = open("/proc/self/mountinfo").read().count(" /mnt ")
+rc, out = shell("sh", "sh ns_check.sh", env=envw())
+if not ROOT and "Operation not permitted" in out:
+    check("namespace run", None, "not root: unshare refused, as the text says")
+elif "rc=126" in out and "Permission denied" in out:  # the interpreter under test is where uid 1000 cannot reach it
+    check("namespace run", None, "uid 1000 cannot reach the interpreter under test, as the text says: " + out.splitlines()[-1])
+else:
+    check("namespace run", rc == 0 and "uid 1000 pid 3 cwd '/mnt/tree'" in out and "rc=0" in out, out.replace("\n", " / "))
+    open(os.path.join(WORK, "ns_exe.sh"), "w").write(found["ns_check.sh"].replace(
+        'print(\\"uid\\", os.getuid(), \\"pid\\", os.getpid(), \\"cwd\\", repr(os.getcwd()))', 'import sys; print(sys.executable)'))
+    rc, out = shell("sh", "sh ns_exe.sh", env=envw())  # H13: the interpreter under test, not /usr/bin's
+    os.makedirs(os.path.join(WORK, "relpy"), exist_ok=True)
+    if not os.path.lexists(os.path.join(WORK, "relpy", "python3")):
+        os.symlink(shutil_which("python3"), os.path.join(WORK, "relpy", "python3"))
+    rrc, rout = shell("sh", "cd relpy && PATH=.:$PATH sh ../ns_exe.sh", env=envw())  # R24-F2: python3 found through .
+    denied = [l for l in rout.splitlines() if "denied" in l]  # uid 1000 refused the path it was given, or it ran
+    used = re.search(r"‘([^’]*)’", denied[0]).group(1) if denied and "‘" in denied[0] else (rout.splitlines() or [""])[0]
+    check("namespace run: a relative python3 made absolute before the cd (R24-F2)", "'./python3'" not in rout
+          and os.path.isabs(used) and os.path.realpath(used) == os.path.realpath(os.path.join(WORK, "relpy", "python3")),
+          f"{used!r}: {rout!r}")
+    exe = run(["python3", "-c", "import sys; print(sys.executable)"])[1]
+    check("namespace run: the interpreter is the one under test (H13)", rc == 0 and exe in out.splitlines(), f"{out!r} vs {exe}")
+    rc, out = shell("sh", 'unshare -m sh -c \'mount -t tmpfs none /mnt && mkdir -p /mnt/venv/bin && '
+                    f'ln -s {shutil_which("python3")} /mnt/venv/bin/python3 && PATH=/mnt/venv/bin:$PATH sh ns_check.sh\'', env=envw())
+    check("namespace run: an interpreter under /mnt is NOT PROBED, not a missing file (R31-F2)", rc == 4
+          and out == "NOT PROBED: /mnt/venv/bin/python3 is under /mnt, which this run mounts over", f"rc {rc}: {out!r}")
+    rc, out = shell("sh", 'unshare -m sh -c \'mount -t tmpfs none /mnt && mkdir -p /mnt/venv/bin && '
+                    f'ln -s {shutil_which("python3")} /mnt/venv/bin/python3 && ln -sfn /mnt/venv "$S/venvlink" && '
+                    'PATH="$S/venvlink/bin:$PATH" sh ns_check.sh\'', env=envw())  # R32-F1: a linked directory into /mnt
+    check("namespace run: an interpreter reached through a link into /mnt is NOT PROBED (R32-F1)", rc == 4
+          and out == f"NOT PROBED: {WORK}/venvlink/bin/python3 is under /mnt, which this run mounts over", f"rc {rc}: {out!r}")
+    os.makedirs(os.path.join(WORK, "chainbin"), exist_ok=True)
+    if not os.path.lexists(os.path.join(WORK, "chainbin", "python3")):
+        os.symlink("/mnt/hop", os.path.join(WORK, "chainbin", "python3"))
+    rc, out = shell("sh", 'unshare -m sh -c \'mount -t tmpfs none /mnt && '
+                    f'ln -s {shutil_which("python3")} /mnt/hop && PATH="$S/chainbin:$PATH" sh ns_check.sh\'', env=envw())
+    check("namespace run: a link chain through /mnt is NOT PROBED (R32-F1, a hop in the middle)", rc == 4
+          and out.startswith("NOT PROBED: ") and out.endswith("is under /mnt, which this run mounts over"), f"rc {rc}: {out!r}")
+    os.makedirs(os.path.join(WORK, "outside", "bin"), exist_ok=True)
+    if not os.path.lexists(os.path.join(WORK, "outside", "bin", "python3")):
+        os.symlink(shutil_which("python3"), os.path.join(WORK, "outside", "bin", "python3"))
+    rc, out = shell("sh", 'unshare -m sh -c \'mount -t tmpfs none /mnt && ln -s "$S/outside" /mnt/hop && '
+                    'ln -sfn /mnt/hop "$S/alias" && PATH="$S/alias/bin:$PATH" sh ns_check.sh\'', env=envw())  # R33-F1
+    check("namespace run: a directory link into /mnt that leads back out is NOT PROBED (R33-F1)", rc == 4
+          and out == f"NOT PROBED: {WORK}/alias/bin/python3 is under /mnt, which this run mounts over", f"rc {rc}: {out!r}")
+    rc, out = shell("sh", 'unshare -m sh -c \'mount -t tmpfs none /mnt && ln -s "$S/outside" /mnt/hop && '
+                    'ln -sfn /mnt/hop "$S/jump\n" && ln -sfn "$S/jump\n" "$S/alias2" && PATH="$S/alias2/bin:$PATH" sh ns_check.sh\'',
+                    env=envw())  # R34-F1: a link whose target ends in a newline, on the way into /mnt
+    check("namespace run: a link target ending in a newline, on the way into /mnt, is NOT PROBED (R34-F1)", rc == 4
+          and out == f"NOT PROBED: {WORK}/alias2/bin/python3 is under /mnt, which this run mounts over", f"rc {rc}: {out!r}")
+pyl = [l for l in found["ns_check.sh"].splitlines() if l.startswith("py=")]
+shimd = os.path.join(WORK, "shimbin")
+os.makedirs(shimd, exist_ok=True)
+open(os.path.join(shimd, "python3"), "w").write('#!/bin/sh\nif [ -n "$PYENV_VERSION" ]; then exec /usr/bin/python3.12 "$@"; '
+                                                 'else exec /usr/bin/python3.11 "$@"; fi\n')
+os.chmod(os.path.join(shimd, "python3"), 0o755)
+if len(pyl) == 1 and os.path.exists("/usr/bin/python3.11") and os.path.exists("/usr/bin/python3.12"):
+    rc, out = shell("sh", pyl[0] + '\nenv -i PATH=/usr/bin:/bin "$py" -c "import sys; print(sys.version_info[:2])"',
+                    env=envw(PATH=f"{shimd}:{P0}" if False else f"{shimd}:{os.environ['PATH']}", PYENV_VERSION="3.12"))
+    check("namespace run: a version manager's shim resolved to the interpreter itself (BT2-H8)", rc == 0 and out == "(3, 12)",
+          repr(out))
+else:
+    check("namespace run: a version manager's shim resolved to the interpreter itself (BT2-H8)", None,
+          f"py= line found {len(pyl)}; python3.11 and 3.12 needed in /usr/bin")
+    pyline = [l for l in found["ns_check.sh"].splitlines() if '-c "import os; print' in l]
+    if len(pyline) == 1:
+        open(os.path.join(WORK, "ns_fail.sh"), "w").write(found["ns_check.sh"].replace(
+            pyline[0], '    "$1" -c "raise SystemExit(5)"'))
+        rc, out = shell("sh", "sh ns_fail.sh", env=envw())
+        check("namespace run: the command's status passes through", rc == 5 and "rc=5" in out, f"rc {rc}")
+    else:
+        check("namespace run: the command's status passes through", False, "its python3 line not found")
+check("namespace run: nothing left mounted here", open("/proc/self/mountinfo").read().count(" /mnt ") == mounts_before)
+
+# compare_runs
+rec = {"a": "case\tpassed\tOK\tnone\nother\tfailed\tassertion\tnone\n"}
+rec.update(same=rec["a"], changed="case\tfailed\tassertion\tnone\nother\tfailed\tassertion\tnone\n",
+           missing="case\tpassed\tOK\tnone\n", dup="case\tfailed\tx\tnone\ncase\tpassed\tOK\tnone\nother\tfailed\tassertion\tnone\n",
+           short="case\tpassed\tOK\n", badout="case\tok\tOK\tnone\n", tabs=rec["a"] + "\t\t\t\n", spaces=rec["a"] + "   \n",
+           blank="case\tpassed\tOK\tnone\n\nother\tfailed\tassertion\tnone\n")
+for n, t in rec.items():
+    open(os.path.join(WORK, f"{n}.tsv"), "w").write(t)
+want = dict(same=0, changed=1, missing=1, dup=2, short=2, badout=2, tabs=2, spaces=2, blank=0)
+got = {n: run(["python3", "-I", "compare_runs.py", "a.tsv", f"{n}.tsv"])[0] for n in want}
+check("compare_runs exit codes", got == want, " ".join(f"{n}={c}" for n, c in got.items()))
+open(os.path.join(WORK, "r1.tsv"), "w").write("case\tskipped\trequired command unavailable: git\tnone\n")  # R11-F2
+open(os.path.join(WORK, "r2.tsv"), "w").write("case\tskipped\trequired command unavailable: unshare\tnone\n")
+rc, out = run(["python3", "-I", "compare_runs.py", "r1.tsv", "r2.tsv"])
+check("compare_runs: two reasons with the same first words differ, and the text records the whole reason",
+      rc == 1 and "1 changed" in out and "the reason's whole text" in text["references/probe-recipes.md"]
+      and "first words, and" not in text["references/probe-recipes.md"], f"rc {rc}: {out}")
+cr = {"cr_in.tsv": "case\tskipped\tA\rB\tnone\n", "cr_end.tsv": "case\tskipped\tA\tnone\r\n",  # R12-F2
+      "cr_esc1.tsv": "case\tskipped\tA\\rB\tnone\n", "cr_esc2.tsv": "case\tskipped\tA\\rC\tnone\n",
+      "u1.tsv": "case\tskipped\tna\u00efve: git\tnone\n", "u2.tsv": "case\tskipped\tna\u00efve: unshare\tnone\n",
+      "plain.tsv": "case\tskipped\tA\tnone\n"}
+for n, body in cr.items():
+    open(os.path.join(WORK, n), "w", encoding="utf-8", newline="").write(body)
+C = dict(os.environ, LC_ALL="C", PYTHONUTF8="0")
+got = [run(["python3", "-I", "compare_runs.py", a, b], env=C)[0] for a, b in (
+    ("plain.tsv", "cr_in.tsv"), ("plain.tsv", "cr_end.tsv"), ("cr_esc1.tsv", "cr_esc2.tsv"), ("u1.tsv", "u1.tsv"),
+    ("u1.tsv", "u2.tsv"))]
+check("compare_runs: a raw carriage return refused, an escaped one compared, UTF-8 under the C locale",
+      got == [2, 2, 1, 0, 1] and "`\\r`" in text["references/probe-recipes.md"], str(got))
+esc = {"q.tsv": "x\tpassed\tbad\\q\t\n", "lone.tsv": "x\tpassed\tbad\\\t\n",  # R20-F1: an unknown escape, a lone one
+       "ok.tsv": "x\tpassed\ta\\\\b\\tc\\nd\\re\t\n"}
+for n, body in esc.items():
+    open(os.path.join(WORK, n), "w", newline="").write(body)
+got = [run(["python3", "-I", "compare_runs.py", n, n])[0] for n in esc]
+check("compare_runs: an unknown escape or a lone backslash refused, the four escapes accepted", got == [2, 2, 0], str(got))
+got = [run(["python3", "-I", "compare_runs.py", *ab]) for ab in (("no-such.tsv", "ok.tsv"), ("ok.tsv", "no-such.tsv"),
+                                                                  ("unzipped", "ok.tsv"))]  # R22-F2: unreadable input
+check("compare_runs: a file that cannot be read is exit 2, with its path", [rc for rc, _ in got] == [2, 2, 2]
+      and all("cannot be read" in out and "Traceback" not in out for _, out in got), str(got))
+seq = [shell("sh", f"cd $(mktemp -d) && {c}")[0] for c in ("touch stale && false && test ! -e stale", "test ! -e stale",
+       "touch stale && true && test ! -e stale", "touch stale; false; test ! -e stale")]  # R22-F1, GPT's sequence
+flat = " ".join(text["SKILL.md"].split())
+check("SKILL.md: a newly exposed check rerun after what preceded it, else unresolved", seq == [1, 0, 1, 1]
+      and "carried on past the earlier failure" in flat and "the cause is unresolved" in flat
+      and "run that check alone" not in flat, f"{seq}")
+open(os.path.join(WORK, "empty.tsv"), "w").write("")
+open(os.path.join(WORK, "blanks.tsv"), "w").write("\n\n")
+open(os.path.join(WORK, "bom.tsv"), "w", encoding="utf-8").write("\ufeff" + rec["a"])
+got = [shell("sh", c)[0] for c in ("python3 -I compare_runs.py a.tsv", "python3 -I compare_runs.py a.tsv a.tsv >&-",
+                                   "python3 -I compare_runs.py a.tsv a.tsv > /dev/full", "python3 -I compare_runs.py empty.tsv a.tsv",
+                                   "python3 -I compare_runs.py a.tsv blanks.tsv", "python3 -I compare_runs.py a.tsv bom.tsv")]
+check("compare_runs: usage, no stdout, a full disk, no record, a BOM: exit 2 (H6, H7)", got == [2] * 6, str(got))
+got = [shell("sh", c)[0] for c in ("python3 -I compare_runs.py a.tsv changed.tsv > /dev/full 2>&1",
+                                   "python3 -I compare_runs.py empty.tsv a.tsv 2> /dev/full", "python3 -I compare_runs.py a.tsv 2>&-",
+                                   "python3 -I compare_runs.py a.tsv same.tsv 2> /dev/full")]
+check("compare_runs: both streams full, stderr full or closed: 2, 2, 2, and 0 (R24-F4)", got == [2, 2, 2, 0], str(got))
+rc, out = run(["python3", "-Wd", "-I", "compare_runs.py", "a.tsv", "same.tsv"])  # R23-F1: every file closed
+check("compare_runs: no ResourceWarning under -Wd", rc == 0 and "ResourceWarning" not in out, repr(out))
+NB = ("import fcntl, os, subprocess, sys\nr, w = os.pipe2(os.O_NONBLOCK)\nsize = fcntl.fcntl(w, fcntl.F_GETPIPE_SZ)\n"
+      "os.write(w, b'x' * size)\nout = []\nfor flag in (['-u'], []):\n    for new in ('same.tsv', 'changed.tsv'):\n"
+      "        out.append(subprocess.run(['python3', '-I'] + flag + ['compare_runs.py', 'a.tsv', new], stdout=w,\n"
+      "                                  stderr=subprocess.DEVNULL).returncode)\nos.close(w)\n"
+      "print(out, os.read(r, size) == b'x' * size, os.read(r, 100))")
+rc, out = run(["python3", "-I", "-c", NB])  # R27-F1: a full nonblocking pipe, unbuffered and buffered
+check("compare_runs: a full nonblocking pipe, -u and buffered, same and changed: exit 2 (R27-F1)",
+      rc == 0 and out == "[2, 2, 2, 2] True b''", repr(out))
+AUDIT = ("import sys, runpy\ndef audit(event, args):\n    if event == 'open' and args[0] == '/dev/null':\n"
+         "        raise PermissionError(13, 'Permission denied')\nsys.addaudithook(audit)\n"
+         "sys.argv = ['compare_runs.py'] + sys.argv[1:]\nrunpy.run_path(sys.argv[0], run_name='__main__')")
+open(os.path.join(WORK, "audit_devnull.py"), "w").write(AUDIT)
+got = [shell("sh", f"python3 -I audit_devnull.py a.tsv {n} > /dev/full")[0] for n in ("same.tsv", "changed.tsv")]
+got += [shell("sh", "python3 -I audit_devnull.py empty.tsv a.tsv 2> /dev/full")[0]]  # stderr full, /dev/null refused
+check("compare_runs: a full disk with /dev/null refused: exit 2 (R28-F1)", got == [2, 2, 2], str(got))
+got = [run(["python3", "compare_runs.py", *ab], env=dict(os.environ, PYTHONIOENCODING=enc))
+       for enc in ("idna",) for ab in (("a.tsv", "same.tsv"), ("a.tsv", "changed.tsv"), ("a.tsv", "empty.tsv"))]
+check("compare_runs: a stream codec that refuses backslashreplace (idna): 0, 1, 2 with reports (R29-F1)",
+      [rc for rc, _ in got] == [0, 1, 2] and all("Traceback" not in o for _, o in got) and "1 changed" in got[1][1]
+      and "no record" in got[2][1], str(got))
+for n, body in (("h4b.tsv", "\n\ufeffx\tpassed\t\t\n"), ("h4ac.tsv", "x\tpassed\t\t\n\ufeffy\tpassed\t\t\n"),
+                ("h6n.tsv", "case\tpassed\tOK\tnon")):
+    open(os.path.join(WORK, n), "w", encoding="utf-8").write(body)
+got = [run(["python3", "-I", "compare_runs.py", "a.tsv", n])[0] for n in ("h4b.tsv", "h4ac.tsv", "h6n.tsv")]
+check("compare_runs: a BOM on a later line, and a last line cut short: exit 2 (BT2-H4, BT2-H6)", got == [2, 2, 2], str(got))
+with open(os.path.join(WORK, "big_old.tsv"), "w") as o, open(os.path.join(WORK, "big_new.tsv"), "w") as n:
+    for i in range(3000):
+        o.write(f"run{i}\tpassed\t\t\n"); n.write(f"run{i}\tfailed\tsome reason text here\t\n")
+open(os.path.join(WORK, "drain_wrap.py"), "w").write(
+    "import os, runpy, sys\nr = int(sys.argv[1]); real = os.write\ndef write(fd, data):\n    n = real(fd, data)\n"
+    "    if fd == 1:\n        os.read(r, n)\n    return n\nos.write = write\nsys.argv = sys.argv[2:]\n"
+    "runpy.run_path(sys.argv[0], run_name='__main__')\n")
+NB2 = ("import os, subprocess, sys\nout = []\nfor wrap in (True, False):\n    r, w = os.pipe(); os.set_blocking(w, False)\n"
+       "    pre = ['drain_wrap.py', str(r)] if wrap else []\n"
+       "    out.append(subprocess.run(['python3', '-I'] + pre + ['compare_runs.py', 'big_old.tsv', 'big_new.tsv'], stdout=w,\n"
+       "                              stderr=subprocess.DEVNULL, pass_fds=(r,)).returncode)\nprint(out)")
+rc, out = run(["python3", "-I", "-c", NB2])  # R31-F1: a reader that keeps up lets a big report through; one that does not: 2
+check("compare_runs: a big report on a nonblocking pipe: 1 with a reader that keeps up, 2 without; the text says so (R31-F1)",
+      out == "[1, 2]" and "a write that would block is exit 2" in " ".join(text["references/probe-recipes.md"].split()), repr(out))
+flatr0 = " ".join(text["references/probe-recipes.md"].split())
+check("text: the stated limits (BT2-H1, H3, H5, H10)", all(s in flatr0 for s in (
+    "a child started without `BT_PRCTL_LOG`", "says so only on its own standard error",
+    "a write that would block is exit 2", "a relative entry (`bin`, `.`, an empty one) is overlaid")))
+rc, out = run(["python3", "-X", "warn_default_encoding", "-Werror", "-I", "compare_runs.py", "a.tsv", "changed.tsv"])
+check("compare_runs under -X warn_default_encoding -Werror", rc == 1 and "1 changed" in out, repr(out))
+open(os.path.join(WORK, "e1.tsv"), "w", encoding="utf-8").write("x\tpassed\t\t\u00e9\n")  # R13-F2
+open(os.path.join(WORK, "e2.tsv"), "w", encoding="utf-8").write("x\tpassed\t\t\u00e0\n")
+rc, out = run(["python3", "compare_runs.py", "e1.tsv", "e2.tsv"], env=dict(C, PYTHONCOERCECLOCALE="0"))
+check("compare_runs: a UTF-8 difference printed under an ASCII locale", rc == 1 and "1 changed" in out
+      and "\\xe9" in out and "Error" not in out, f"rc {rc}: {out!r}")
+flatr = " ".join(text["references/probe-recipes.md"].split())
+check("text: running hide.sh from bash is not offered as a way to keep exported functions (R24-F1)",
+      "Run hide.sh from bash" not in flatr and "so running hide.sh from bash does not keep them" in flatr)
+rc, out = shell("bash", 'f(){ echo yes; }; export -f f; bash hide.sh -n unshare bash -c f', env=envw())
+check("hide.sh from bash: an exported function is dropped, as the text now says (R24-F1)",
+      (ROOT and rc == 127 and "f: command not found" in out) or (not ROOT and rc == 4), f"rc {rc}: {out!r}")
+check("text: the limits stated (H1, H2, H4, H5, H9)", all(s in flatr for s in (
+    "`PWD` set to the working directory when it was unset or named another", "entries whose names are not shell names dropped",
+    "a lookup by name through another PATH", "`ctypes.PyDLL`", "`isinstance(lib, ctypes.CDLL)` is false"))
+      and "the earlier check fails there and passes with the fix" in " ".join(text["SKILL.md"].split()))
+check("text: the environment as a shell sets it (IFS, SHLVL, _)",  # R12-F3
+      "`IFS` reset to its default" in " ".join(text["references/probe-recipes.md"].split()))
+
+# hide.sh
+venv = os.path.join(WORK, "venv")
+run(["python3", "-m", "venv", "--without-pip", venv])
+for d in ("tooldir", "rel/bin", "fakebin", "home/hbin", "h7", "My Tools", "nl", "nl\n", "real/sub", "cdrel/bin",
+          "cdp/bin", "wd", "wd\n", "-", "other", "empty", "la", "lb", "dc/unshare", "da", "loopdir", "dangdir"):
+    os.makedirs(os.path.join(WORK, d), exist_ok=True)
+files = {"tooldir/unshare": "#!/bin/sh\necho tooldir unshare ran\n", "tooldir/config.txt": "config read\n",
+         "tooldir/cfgtool": '#!/bin/sh\ncat "$(dirname "$0")/config.txt"\n', "rel/bin/relcmd": "#!/bin/sh\necho relcmd ran\n",
+         "fakebin/grep": "#!/bin/sh\nexit 1\n", "fakebin/mktemp": "#!/bin/sh\nexit 1\n",
+         "home/hbin/unshare": "#!/bin/sh\necho home unshare ran\n", "h7/factor": "#!/bin/sh\necho bound factor\n",
+         "My Tools/unshare": "#!/bin/sh\necho spaced unshare ran\n", "My Tools/factor": "#!/bin/sh\necho under factor\n",
+         "nl\n/unshare": "#!/bin/sh\necho nl unshare ran\n", "real/unshare": "#!/bin/sh\necho real unshare ran\n",
+         "cdrel/bin/unshare": "#!/bin/sh\necho cdrel unshare ran\n", "wd\n/marker.txt": "in wd-newline\n",
+         "-/unshare": "#!/bin/sh\necho dash-dir unshare ran\n", "la/unshare": "#!/bin/sh\necho la unshare ran\n",
+         "dc/unshare/config": "dc config\n", "da/unshare": "#!/bin/sh\necho da unshare ran\n"}
+for n, target in (("loopdir", "unshare"), ("dangdir", "nowhere")):
+    if not os.path.lexists(os.path.join(WORK, n, "unshare")):
+        os.symlink(target, os.path.join(WORK, n, "unshare"))
+if not os.path.lexists(os.path.join(WORK, "lb", "unshare")):
+    os.symlink("../la/unshare", os.path.join(WORK, "lb", "unshare"))
+if not os.path.lexists(os.path.join(WORK, "link")):
+    os.symlink("real/sub", os.path.join(WORK, "link"))
+for n, t in files.items():
+    p = os.path.join(WORK, n)
+    open(p, "w").write(t)
+    os.chmod(p, 0o755 if not n.endswith(".txt") else 0o644)
+overlays_before = open("/proc/self/mountinfo").read().count(" overlay ")
+P0, TD, HOST_DEV = os.environ["PATH"], os.path.join(WORK, "tooldir"), os.stat("/usr/bin").st_dev
+SP = os.path.join(WORK, "My Tools")
+RUNNING = re.compile(r"hide: \d+ directories overlaid( \(the neutral control\))?; running CMD")
+
+
+def hide(sh, args, cmd, **kw):  # (rc, CMD's lines, hide.sh's own lines)
+    rc, out = shell(sh, f"{sh} {args} {sh} -c '{cmd}'", **kw)
+    lines = out.splitlines()
+    return rc, [l for l in lines if not l.startswith("hide: ")], [l for l in lines if l.startswith("hide: ")]
+
+
+PROBE = ('command -v unshare || echo none; python3 -c "import shutil, sys; print(shutil.which(\\"unshare\\"), '
+         'sys.prefix == sys.argv[1])" "$V"; cfgtool; /usr/bin/unshare -V > /dev/null 2>&1; echo "abs $?"')
+VENV = dict(env=envw(PATH=f"{venv}/bin:{TD}:{P0}", V=venv))
+for sh in ("bash", "sh"):
+    rc, out, said = hide(sh, "hide.sh unshare", PROBE, **VENV)
+    if not ROOT and rc == 4 and any("NOT PROBED" in l for l in said):
+        check(f"hide.sh [{sh}]", None, "not root: " + said[-1])
+        continue
+    check(f"hide.sh [{sh}]: absent, its neighbour and the venv as before", rc == 0 and out == [
+        "none", "None True", "config read", "abs 127"] and len(said) == 1 and RUNNING.fullmatch(said[0]) is not None,
+        " / ".join(said + out))
+    rc, out, said = hide(sh, "hide.sh -n unshare", PROBE, **VENV)
+    check(f"hide.sh [{sh}]: neutral control -n", rc == 0 and out == [
+        f"{TD}/unshare", f"{TD}/unshare True", "config read", "abs 0"] and len(said) == 1
+        and "(the neutral control)" in said[0], " / ".join(said + out))
+    seen = [hide(sh, f"hide.sh {a} unshare", 'stat -c %d /usr/bin; for d in /usr/bin "$T"; do '
+                 'grep -c " $d .* - overlay " /proc/self/mountinfo; done', env=envw(T=TD, PATH=f"{TD}:{P0}"))[1] for a in ("", "-n")]
+    check(f"hide.sh [{sh}]: the control has the same overlays",  # each overlay has a device number of its own
+          all(len(v) == 3 and v[0] != str(HOST_DEV) and v[1:] == ["1", "1"] for v in seen),
+          f"device, overlays on /usr/bin and the tool's directory: hidden {seen[0]}, control {seen[1]}, here {HOST_DEV}")
+    rc, out, said = hide(sh, "../hide.sh unshare", 'command -v unshare || echo none; ./unshare > /dev/null 2>&1; '
+                         'echo "dot $?"; cat config.txt', env=envw(PATH=f".::{TD}:{P0}"), cwd=TD)
+    check(f"hide.sh [{sh}]: from an overlaid working directory", rc == 0 and out == ["none", "dot 127", "config read"],
+          " / ".join(out))
+    rc, out, said = hide(sh, "../hide.sh unshare", "relcmd", env=envw(PATH=f":bin:{P0}"), cwd=os.path.join(WORK, "rel"))
+    check(f"hide.sh [{sh}]: relative and empty entries", rc == 0 and out == ["relcmd ran"], " / ".join(out))
+    rc, out, said = hide(sh, "hide.sh unshare", 'command -v unshare || echo none; echo "${PATH%%:*}"',
+                         env=envw(PATH=f"{WORK}/fakebin:{P0}"))
+    check(f"hide.sh [{sh}]: failing grep and mktemp on PATH", rc == 0 and out == ["none", f"{WORK}/fakebin"], " / ".join(out))
+    rc, out, said = hide(sh, "hide.sh unshare", 'command -v unshare || echo none; unshare > /dev/null 2>&1; echo "run $?"',
+                         env=envw(PATH=f"~/hbin:{P0}", HOME=os.path.join(WORK, "home")))
+    check(f"hide.sh [{sh}]: a ~ entry in PATH, as bash reads it", rc == 0 and out == ["none", "run 127"], " / ".join(out))
+    rc, out, said = hide(sh, "hide.sh unshare", "exit 7", env=envw())
+    check(f"hide.sh [{sh}]: CMD's status passes through", rc == 7 and len(said) == 1 and RUNNING.fullmatch(said[0]) is not None,
+          f"rc {rc}")
+    rc, out, said = hide(sh, "hide.sh unshare", "exit 4", env=envw())
+    check(f"hide.sh [{sh}]: CMD's own 4, told from NOT PROBED by the verdict", rc == 4 and len(said) == 1
+          and RUNNING.fullmatch(said[0]) is not None, " / ".join(said))
+    got = [shell(sh, f"{sh} hide.sh {a}", env=envw()) for a in ("unshare", "-n unshare", "")]  # H3: no command
+    check(f"hide.sh [{sh}]: no command, or nothing, is NOT PROBED", [rc for rc, _ in got] == [4, 4, 4]
+          and all("hide: NOT PROBED: usage" in o for _, o in got), str(got))
+    runs = [hide(sh, f"hide.sh {a} kill", '[ -e /usr/bin/kill ] && echo there || echo gone', env=envw()) for a in ("", "-n")]
+    check(f"hide.sh [{sh}]: a builtin's file hidden (H10)", runs[0][:2] == (0, ["gone"]) and runs[1][:2] == (0, ["there"]),
+          f"{runs}")
+    rc, out = shell(sh, f"""unshare -m sh -c 'mkdir -p "$0/ne" && mount -t tmpfs -o noexec none "$0/ne" &&
+printf "#!/bin/sh\\necho ran\\n" > "$0/ne/other" && cp "$0/ne/other" "$0/ne/unshare" && chmod +x "$0/ne/"* &&
+for a in "" -n; do PATH="$0/ne:$PATH" {sh} "$0/hide.sh" $a unshare sh -c "other 2>/dev/null; echo \\$?"; done &&
+mount -o remount,ro "$0/ne" && PATH="$0/ne:$PATH" {sh} "$0/hide.sh" unshare sh -c "( : > \\"\\$0\\" ) 2>/dev/null; echo \\$?" "$0/ne/w"' "{WORK}" 2>/dev/null""",
+                    env=envw())  # BT2-H7: the lower mount's noexec and ro kept by the overlay, in both runs
+    check(f"hide.sh [{sh}]: a noexec or read-only PATH directory stays so (BT2-H7)", out.splitlines() == ["126", "126", "2"],
+          f"rc {rc}: {out!r}")
+    rootfile = next((n for n in sorted(os.listdir("/")) if os.path.isfile(os.path.join("/", n))
+                     and not os.path.islink(os.path.join("/", n))), None)  # R35-F1: / on PATH, a file there hidden
+    if rootfile:
+        rc, out = shell(sh, f"PATH=/:$PATH {sh} hide.sh {rootfile} true", env=envw())
+        check(f"hide.sh [{sh}]: / as a PATH directory is NOT PROBED (R35-F1)", rc == 4
+              and "hide: NOT PROBED: the PATH entry / is /, which this script will not overlay" in out, f"rc {rc}: {out!r}")
+    else:
+        check(f"hide.sh [{sh}]: / as a PATH directory is NOT PROBED (R35-F1)", None, "no plain file in /")
+    bashsh = found["hide.sh"].replace('exec "$_hide_u" -m /bin/sh -c', 'exec "$_hide_u" -m /bin/bash -c')
+    open(os.path.join(WORK, "hide-bashsh.sh"), "w").write(bashsh)  # R36-F1: a system whose /bin/sh is bash
+    for script in ("hide.sh", "hide-bashsh.sh"):
+        rc1, out1 = shell(sh, f'unshare -m sh -c \'mount --bind "$1/h7/factor" /usr/bin/factor && PATH=//usr/bin /bin/sh '
+                          f'"$1/{script}" unshare /usr/bin/factor 6\' sh "{WORK}"', env=envw())
+        rc2, out2 = (shell(sh, f"PATH=//:$PATH {sh} {script} {rootfile} true", env=envw()) if rootfile else (4, "/"))
+        check(f"hide.sh [{sh}]: //usr/bin and //, {'bash' if 'bash' in script else 'dash'} as the inner shell (R36-F1)",
+              bashsh != found["hide.sh"] and rc1 == 4 and "a mount at /usr/bin/factor, inside /usr/bin" in out1
+              and rc2 == 4 and "is /, which this script will not overlay" in out2, f"{rc1}: {out1!r}; {rc2}: {out2!r}")
+    rc, out = shell(sh, f"{sh} hide.sh mount true", env=envw())
+    check(f"hide.sh [{sh}]: refuses to hide mount", rc == 4 and "hide: NOT PROBED" in out, f"rc {rc}")
+    rc, out = shell(sh, f"unset S; {sh} {WORK}/hide.sh unshare true", env=envw())
+    check(f"hide.sh [{sh}]: S not exported is NOT PROBED", rc == 4 and "S is not set" in out, f"rc {rc}: {out}")
+    rc, out = shell(sh, f'unshare -m sh -c \'mount --bind "$1/h7/factor" /usr/bin/factor && {sh} "$1/hide.sh" unshare '
+                    f'factor 6\' sh "{WORK}"', env=envw())
+    check(f"hide.sh [{sh}]: a mount inside an overlaid directory is NOT PROBED",
+          rc == 4 and "a mount at /usr/bin/factor" in out, f"rc {rc}: {out}")
+    rc, out, said = hide(sh, "hide.sh unshare", "echo ran", env=envw(PATH=f"{SP}:{P0}"))  # R7-F1
+    check(f"hide.sh [{sh}]: a PATH directory with a space, holding the tool, is NOT PROBED",
+          rc == 4 and out == [] and said == [f"hide: NOT PROBED: the directory {SP} has a space, tab, newline, "
+                                             "backslash, comma, colon or double quote in its name"], f"rc {rc}: {' / '.join(said + out)}")
+    rc, out = shell(sh, f'unshare -m sh -c \'mount --bind "$1/h7/factor" "$1/My Tools/factor" && PATH="$1/My Tools:$PATH" '
+                    f'{sh} "$1/hide.sh" unshare "$1/My Tools/factor"\' sh "{WORK}"', env=envw())  # R7-F1, as GPT wrote it
+    check(f"hide.sh [{sh}]: a file bound inside such a directory is not uncovered", rc == 4 and "under factor" not in out
+          and "NOT PROBED" in out, f"rc {rc}: {out}")
+    rc, out, said = hide(sh, "hide.sh unshare", "echo ran", env=envw(PATH=f"{WORK}/nl\n:{P0}"))  # R8-F1
+    check(f"hide.sh [{sh}]: a PATH directory whose name ends in a newline is NOT PROBED", rc == 4 and out[-1:] != ["ran"]
+          and "NOT PROBED" in " ".join(said) and f"{WORK}/nl" in said[0], f"rc {rc}: {' / '.join(said + out)}")
+    rc, out, said = hide(sh, "../hide.sh unshare", 'cat marker.txt; command -v unshare || echo none', env=envw(),
+                         cwd=os.path.join(WORK, "wd\n"))  # R8-F1: the working directory, a trailing newline kept
+    check(f"hide.sh [{sh}]: a working directory whose name ends in a newline is kept", rc == 0
+          and out == ["in wd-newline", "none"], f"rc {rc}: {' / '.join(said + out)}")
+    rc, out, said = hide(sh, f"{WORK}/hide.sh unshare", 'command -v unshare || echo none; echo "${PATH%%:*}"',
+                         env=envw(PATH=f"{WORK}/link/..:{P0}"), cwd=os.path.join(WORK, "rel"))  # R8-F2
+    check(f"hide.sh [{sh}]: link/.. in PATH, overlaid where the kernel resolves it", rc == 0
+          and out == ["none", f"{WORK}/link/.."], f"rc {rc}: {' / '.join(said + out)}")
+    rc, out, said = hide(sh, f"{WORK}/hide.sh unshare", 'command -v unshare || echo none',
+                         env=envw(PATH=f"bin:{P0}", CDPATH=f"{WORK}/cdp"), cwd=os.path.join(WORK, "cdrel"))  # CDPATH
+    check(f"hide.sh [{sh}]: CDPATH set, a relative entry is the working directory's", rc == 0 and out == ["none"],
+          f"rc {rc}: {' / '.join(said + out)}")
+    for a in ("", "-n"):  # R9-F1: nothing to hide is NOT PROBED, in the control as well
+        rc, out = run([f"/bin/{sh}", "-c", f"/bin/{sh} hide.sh {a} unshare /usr/bin/unshare --version"],
+                      env=envw(PATH=f"{WORK}/empty"))
+        said, out = [l for l in out.splitlines() if l.startswith("hide: ")], [l for l in out.splitlines() if not l.startswith("hide: ")]
+        check(f"hide.sh [{sh}]: no PATH directory holds the tool, {a or 'hidden'}: NOT PROBED", rc == 4 and out == []
+              and said == ["hide: NOT PROBED: no PATH directory holds unshare: nothing to hide"], f"rc {rc}: {said + out}")
+    rc, out, said = hide(sh, "hide.sh unshare", 'command -v unshare || echo none',
+                         env=envw(PATH=f"-:{P0}", OLDPWD=os.path.join(WORK, "other")))  # R9-F3
+    check(f"hide.sh [{sh}]: a PATH entry -, the directory, not OLDPWD", rc == 0 and out == ["none"]
+          and len(said) == 1 and RUNNING.fullmatch(said[0]) is not None, f"rc {rc}: {' / '.join(said + out)}")
+    lists = [hide(sh, f"hide.sh {a} unshare", 'for d in "$W/la" "$W/lb"; do grep -c " $d .* - overlay " /proc/self/mountinfo; done',
+                  env=envw(W=WORK, PATH=f"{WORK}/la:{WORK}/lb:{P0}")) for a in ("", "-n")]  # R10-F1
+    check(f"hide.sh [{sh}]: a link to the tool later on PATH, the same overlays in the control",
+          all(rc == 0 and out == ["1", "1"] for rc, out, _ in lists) and lists[0][2][0].split(";")[0].split()[1]
+          == lists[1][2][0].split(";")[0].split()[1], f"hidden {lists[0]}; control {lists[1]}")
+    for a in ("", "-n"):  # R10-F2: a directory of the tool's name, before the tool on PATH
+        rc, out, said = hide(sh, f"hide.sh {a} unshare", 'cat "$W/dc/unshare/config"', env=envw(W=WORK, PATH=f"{WORK}/dc:{WORK}/da:{P0}"))
+        check(f"hide.sh [{sh}]: a directory of the tool's name, {a or 'hidden'}: NOT PROBED", rc == 4 and out == []
+              and said == [f"hide: NOT PROBED: {WORK}/dc/unshare is a directory, not a command"], f"rc {rc}: {said + out}")
+    if not os.path.lexists(os.path.join(WORK, "selfloop")):
+        os.symlink("selfloop", os.path.join(WORK, "selfloop"))
+    for a in ("", "-n"):  # R13-F1: a loop in a PATH directory's own path
+        rc, out, said = hide(sh, f"hide.sh {a} unshare", "echo ran", env=envw(PATH=f"{TD}:{WORK}/selfloop:{P0}"))
+        check(f"hide.sh [{sh}]: a PATH directory that is a link loop, {a or 'hidden'}: NOT PROBED", rc == 4 and out == []
+              and len(said) == 1 and said[0].startswith(f"hide: NOT PROBED: the PATH entry {WORK}/selfloop cannot be searched")
+              and "Too many levels of symbolic links" in said[0], f"rc {rc}: {said + out}")
+    rc, out, said = hide(sh, "hide.sh unshare", "command -v unshare || echo none",
+                         env=envw(PATH=f"/no/such/dir:{TD}:{P0}"))  # an ENOENT entry goes on
+    check(f"hide.sh [{sh}]: a missing PATH directory passes", rc == 0 and out == ["none"], f"rc {rc}: {said + out}")
+    for a in ("", "-n"):  # R14-F2: a file used as a PATH directory is ENOTDIR, which a run by name can answer
+        rc, out, said = hide(sh, f"hide.sh {a} unshare", "echo ran", env=envw(PATH=f"{TD}:{P0}:{TD}/cfgtool"))
+        check(f"hide.sh [{sh}]: a file as a PATH directory, {a or 'hidden'}: NOT PROBED", rc == 4 and out == [] and len(said) == 1
+              and said[0].startswith(f"hide: NOT PROBED: the PATH entry {TD}/cfgtool cannot be searched") and "Not a directory" in said[0],
+              f"rc {rc}: {said + out}")
+    TL = os.path.join(WORK, "tl")  # R14-F1: ~/bin, read literally, a link loop in the working directory
+    for d in ("real", "home/bin", "~"):
+        os.makedirs(os.path.join(TL, d), exist_ok=True)
+    if not os.path.lexists(os.path.join(TL, "real", "unshare")):
+        open(os.path.join(TL, "real", "unshare"), "w").write("#!/bin/sh\n"); os.chmod(os.path.join(TL, "real", "unshare"), 0o755)
+    if not os.path.lexists(os.path.join(TL, "~", "bin")):
+        os.symlink("bin", os.path.join(TL, "~", "bin"))
+    for a in ("", "-n"):
+        rc, out, said = hide(sh, f"../hide.sh {a} unshare", "echo ran", env=envw(PATH=f"real:~/bin:{P0}", HOME=os.path.join(TL, "home")), cwd=TL)
+        check(f"hide.sh [{sh}]: ~/bin a loop when read literally, {a or 'hidden'}: NOT PROBED", rc == 4 and out == [] and len(said) == 1
+              and said[0].startswith("hide: NOT PROBED: the PATH entry ~/bin cannot be searched"), f"rc {rc}: {said + out}")
+    TL2 = os.path.join(WORK, "tl2")  # the tool in a directory named ~, read literally: hidden as well
+    os.makedirs(TL2, exist_ok=True)
+    for a in ("", "-n"):  # R15-F1: a ~ entry with HOME unset: bash would read the account's home
+        for e in ("~", "~/bin"):
+            env = envw(PATH=f"{e}:{TD}:{P0}"); env.pop("HOME", None)
+            rc, out, said = hide(sh, f"../hide.sh {a} unshare", "echo ran", env=env, cwd=TL2)
+            check(f"hide.sh [{sh}]: {e} with HOME unset, {a or 'hidden'}: NOT PROBED", rc == 4 and out == []
+                  and said == [f"hide: NOT PROBED: the PATH entry {e} starts with ~ and HOME is not set"], f"rc {rc}: {said + out}")
+    os.makedirs(os.path.join(TL2, "~", "bin"), exist_ok=True); os.makedirs(os.path.join(TL2, "home"), exist_ok=True)
+    open(os.path.join(TL2, "~", "bin", "unshare"), "w").write("#!/bin/sh\necho literal\n"); os.chmod(os.path.join(TL2, "~", "bin", "unshare"), 0o755)
+    PYRUN = ('python3 -c "import subprocess\ntry:\n    print(subprocess.run([\\"unshare\\"], capture_output=True, text=True).stdout.strip())'
+             '\nexcept OSError as e:\n    print(e.errno)"')
+    runs = [hide(sh, f"../hide.sh {a} unshare", PYRUN, env=envw(PATH=f"~/bin:{P0}", HOME=os.path.join(TL2, "home")), cwd=TL2) for a in ("", "-n")]
+    check(f"hide.sh [{sh}]: the tool under a directory named ~, read literally: hidden, and run in the control",
+          runs[0][:2] == (0, ["2"]) and runs[1][:2] == (0, ["literal"]), f"hidden {runs[0]}; control {runs[1]}")
+    for n in ("loopdir", "dangdir"):  # R12-F1: a link loop, or a dangling link, of the tool's name later on PATH
+        runs = [hide(sh, f"hide.sh {a} unshare", 'python3 -c "import shutil, subprocess\ntry:\n    subprocess.run([\\"unshare\\", '
+                     '\\"-V\\"], capture_output=True); print(\\"ran\\")\nexcept OSError as e:\n    print(shutil.which(\\"unshare\\"), '
+                     'e.errno)"; grep -c " $W/' + n + ' .* - overlay " /proc/self/mountinfo', env=envw(W=WORK, PATH=f"{TD}:{WORK}/{n}:{P0}"))
+                for a in ("", "-n")]
+        check(f"hide.sh [{sh}]: a {n[:-3]} link of the tool's name: ENOENT, and overlaid in both runs",
+              runs[0][:2] == (0, ["None 2", "1"]) and runs[1][:2] == (0, ["ran", "1"]), f"hidden {runs[0]}; control {runs[1]}")
+    if not os.path.lexists(os.path.join(WORK, "lnkwd")):
+        os.symlink("rel", os.path.join(WORK, "lnkwd"))
+    names = {n: n.upper() for n in ("neutral", "tool", "orig", "u", "m", "k", "d", "t", "here", "rest", "n", "hidden",
+                                    "p", "dir", "point", "x", "fail")}
+    base = envw(PATH=f"{TD}:{P0}", OLDPWD=os.path.join(WORK, "other"), CDPATH=os.path.join(WORK, "cdp"),
+                PWD=os.path.join(WORK, "lnkwd"), **names)
+    envs = []
+    for args in (None, "", "-n"):  # R11-F1: the command's environment, direct, hidden and in the control
+        cmd = [sh, "-c", "env"] if args is None else [sh, f"{WORK}/hide.sh"] + ([args] if args else []) + ["unshare", "env"]
+        rc, out = run(cmd, env=base, cwd=os.path.join(WORK, "lnkwd"))
+        envs.append((rc, sorted(l for l in out.splitlines() if not l.startswith(("SHLVL=", "_=", "hide: ")))))
+    diff = [sorted(set(e[1]) ^ set(envs[0][1])) for e in envs[1:]]
+    check(f"hide.sh [{sh}]: the command's environment as given, hidden and in the control",
+          all(rc == 0 for rc, _ in envs) and diff == [[], []] and f"PWD={WORK}/lnkwd" in envs[0][1], f"{diff}")
+    rc, out, said = hide(sh, "hide.sh unshare", "echo ran", env=envw(NOTE="line one\n_hide_example"))  # R17-F2
+    check(f"hide.sh [{sh}]: a value with a newline then _hide_ is not a name", rc == 0 and out == ["ran"], f"rc {rc}: {said + out}")
+    rc, out = shell(sh, f"{sh} hide.sh unshare true", env=envw(_hide_x="1"))
+    check(f"hide.sh [{sh}]: a _hide_ name in the environment is NOT PROBED", rc == 4 and "starts _hide_" in out,
+          f"rc {rc}: {out}")
+    for name, var, said_want in (("mknod", "k", "make the whiteout for unshare"),  # R9-F2: each setup failure says so
+                                 ("mkdir", "d", "make the overlay's directories under "), ("mount", "m", "mount its tmpfs")):
+        variant = found["hide.sh"].replace(f"_hide_{var}=$(command -v {name})", f"_hide_{var}=/bin/false")
+        open(os.path.join(WORK, "hide-fail.sh"), "w").write(variant)
+        rc, out, said = hide(sh, "hide-fail.sh unshare", "echo ran", env=envw())
+        check(f"hide.sh [{sh}]: a failing {name} is a 'could not' verdict", rc == 3 and out == [] and len(said) == 1
+              and said[0].startswith("hide: could not " + said_want) and variant != found["hide.sh"], f"rc {rc}: {said + out}")
+    codes = []
+    for tool in ("unshare", "mount", "mknod", "mkdir"):
+        variant = found["hide.sh"].replace(f"command -v {tool})", f"command -v no-such-{tool})")
+        assert variant != found["hide.sh"]
+        open(os.path.join(WORK, "hide-miss.sh"), "w").write(variant)
+        codes.append(shell(sh, f"{sh} hide-miss.sh unshare true", env=envw())[0])
+    check(f"hide.sh [{sh}]: a missing unshare, mount, mknod or mkdir is NOT PROBED", codes == [4, 4, 4, 4], str(codes))
+# --- the third break test, on 415d8dc (BT3)
+rc, out = run(["setarch", "i686", "python3", "-I", "-c", "import sys; sys.path.insert(0, sys.argv[1]); from errno0 import errno0\n"
+               "try:\n    errno0(217, 6)\nexcept OSError as e:\n    print('refused', e)\nelse:\n    print('installed')", WORK])
+check("errno0: a 64-bit interpreter under setarch i686 is not refused (BT3-H3)", rc == 0 and out == "installed", repr(out))
+rc0, out0 = shell("sh", "sh errno0_check.sh", env=envw())
+rc, out = shell("sh", "setarch i686 sh errno0_check.sh", env=envw())
+check("errno0: and the filter answers there as elsewhere (BT3-H3)", (rc, out) == (rc0, out0) and rc == 0, f"{out!r} vs {out0!r}")
+os.makedirs(os.path.join(WORK, "bt3h2", "a"), exist_ok=True)
+os.makedirs(os.path.join(WORK, "bt3h2", "b"), exist_ok=True)
+for f in ("a", "b"):
+    if os.path.exists(os.path.join(WORK, "bt3h2", f, "prctl.log")):
+        os.remove(os.path.join(WORK, "bt3h2", f, "prctl.log"))
+H2C = ("import sys, subprocess, ctypes; sys.path.insert(0, sys.argv[1]); import prctl_shim as shim\n"
+       "ctypes.CDLL(None).prctl(4, 1, 0, 0, 0)\n"
+       "code = 'import sys, ctypes; sys.path.insert(0, %r); import prctl_shim as s; ctypes.CDLL(None).prctl(4, 1, 0, 0, 0); "
+       "print(s.LOG_LOST)' % sys.argv[1]\n"
+       "subprocess.run([sys.executable, '-I', '-c', code], cwd=sys.argv[2], check=True)\nprint(shim.LOG_LOST)")
+rc, out = run(["python3", "-I", "-c", H2C, WORK, os.path.join(WORK, "bt3h2", "b")], env=envw(BT_PRCTL_LOG="prctl.log"),
+              cwd=os.path.join(WORK, "bt3h2", "a"))
+logs = [sum("answered" in l for l in open(os.path.join(WORK, "bt3h2", f, "prctl.log"))) for f in ("a", "b")]
+check("shim: a child in another working directory writes a log of its own, as the text says (BT3-H2)", rc == 0
+      and [l for l in out.splitlines() if not l.startswith("prctl_shim: ")] == ["0", "0"] and logs == [1, 1]
+      and "a child started in another working directory (`cwd=`) reads a relative name there and writes a whole log of its own"
+      in " ".join(text["references/probe-recipes.md"].split()), f"{out!r} {logs}")
+for case, setup in (("a, a read-only bind stacked on the mount", "mount --bind d d && mount -o remount,bind,ro d"),
+                    ("b, a read-only filesystem under a rw mount", "mount -o remount,ro d && mount -o remount,bind,rw d")):
+    if not ROOT:
+        check(f"hide.sh: ro kept, case {case} (BT3-H1)", None, "not root")
+        continue
+    got = []
+    for args in ("", "-n"):
+        d = os.path.join(WORK, f"bt3h1{case[0]}{args}")
+        os.makedirs(d, exist_ok=True)
+        rc, out = shell("sh", f"cd {d} && mkdir -p d && unshare -m sh -c 'mount -t tmpfs none d && "
+                        "printf \"#!/bin/sh\\necho foo\\n\" > d/foo && chmod +x d/foo && " + setup + " && "
+                        f"touch d/y 2>/dev/null; echo before $?; PATH=$PWD/d:/usr/bin:/bin sh {WORK}/hide.sh {args} foo "
+                        "/bin/sh -c \"touch $PWD/d/x 2>/dev/null; echo under \\$?\"'", env=envw())
+        got.append([l for l in out.splitlines() if not l.startswith("hide: ")])
+    check(f"hide.sh: ro kept, case {case}, hidden and in the control (BT3-H1)", got == [["before 1", "under 1"]] * 2, str(got))
+UVPY = os.environ.get("BT_RELOC_PY", "")  # a relocatable interpreter's directory (python-build-standalone), for BT3-H5
+if not ROOT or not UVPY:
+    check("namespace run: /mnt a link, the interpreter where it leads, is NOT PROBED (BT3-H5)", None,
+          "not root" if not ROOT else "no relocatable interpreter given (BT_RELOC_PY)")
+else:
+    r = os.path.join(WORK, "bt3h5")  # chroot from sbin, which env -i's PATH need not hold (a probe defect, fixed)
+    CHROOT = shutil_which("chroot", path=os.environ.get("PATH", "") + ":/usr/sbin:/sbin")
+    os.makedirs(r, exist_ok=True)
+    rc, out = shell("sh", f"cd {r} && unshare -m --propagation private sh -c 'mount -t tmpfs none . && cd {r} && "
+                    "mkdir -p usr etc proc dev tmp/s var/mnt/py sys && for d in usr etc dev sys; do mount --rbind /$d $d; done && "
+                    "for l in bin lib lib64 sbin; do [ -L /$l ] && ln -s $(readlink /$l) $l; done; ln -s var/mnt mnt && "
+                    f"cp -a {UVPY}/. var/mnt/py/ && cp {WORK}/ns_check.sh tmp/ && {CHROOT} . /bin/sh -c "
+                    "\"mount -t proc proc /proc; export S=/tmp/s PATH=/var/mnt/py/bin:/usr/bin:/bin; sh /tmp/ns_check.sh\"'",
+                    env=envw())
+    check("namespace run: /mnt a link, the interpreter where it leads, is NOT PROBED (BT3-H5)", rc == 4
+          and out == "NOT PROBED: /var/mnt/py/bin/python3 is under /mnt, which this run mounts over", f"rc {rc}: {out!r}")
+if not ROOT:
+    check("namespace run: no interpreter path is NOT PROBED (BT3-H5)", None, "not root")
+else:
+    os.makedirs(os.path.join(WORK, "nopy"), exist_ok=True)
+    open(os.path.join(WORK, "nopy", "python3"), "w").write("#!/bin/sh\nexit 0\n")
+    os.chmod(os.path.join(WORK, "nopy", "python3"), 0o755)
+    rc, out = shell("sh", 'PATH="$S/nopy:$PATH" sh ns_check.sh', env=envw())
+    check("namespace run: no interpreter path is NOT PROBED (BT3-H5)", rc == 4
+          and out == "NOT PROBED: no interpreter path ('')", f"rc {rc}: {out!r}")
+r43 = os.path.join(WORK, "r43")  # R43-F1: the name is kept, not the file: a renamed directory loses nothing, says nothing
+for sub in ("a", "b"):
+    if os.path.exists(os.path.join(r43, sub, "log")):
+        os.remove(os.path.join(r43, sub, "log"))
+    if os.path.isdir(os.path.join(r43, sub)):
+        os.rmdir(os.path.join(r43, sub))
+os.makedirs(os.path.join(r43, "a"))
+R43 = ("import ctypes, os, sys; d = sys.argv[1]; sys.path.insert(0, sys.argv[2])\nimport prctl_shim as s\n"
+       "l = ctypes.CDLL(None); l.prctl(4, 0, 0, 0, 0)\nos.chdir(d); os.rename('a', 'b'); os.mkdir('a')\n"
+       "l.prctl(4, 0, 0, 0, 0); print(s.LOG_LOST)")
+rc, out = run(["python3", "-I", "-c", R43, r43, WORK], env=envw(BT_PRCTL_LOG="log"), cwd=os.path.join(r43, "a"))
+check("shim: the log is a path name, not a file, as the text says (R43-F1)", rc == 0
+      and [l for l in out.splitlines() if not l.startswith("prctl_shim: ")] == ["0"]
+      and [len(open(os.path.join(r43, x, "log")).read().splitlines()) for x in ("b", "a")] == [1, 1]
+      and "it stays that path name, not that file" in " ".join(text["references/probe-recipes.md"].split()), repr(out))
+# --- the fourth break test, on c7ed202 (BT4), and R44-F1
+check("shim: the comment says a path name, not a file (R44-F1)", "the same file for the whole process"
+      not in text["references/probe-recipes.md"] and "the same pathname for the whole process" in text["references/probe-recipes.md"])
+if not ROOT:
+    for n in ("owner and mode kept (BT4-H1)", "a covered mount's options not taken (BT4-H2)", "a colon refused (BT4-H3)",
+              "a missing chown or chmod is NOT PROBED (BT4-H1)"):
+        check("hide.sh: " + n, None, "not root")
+else:
+    d1 = os.path.join(WORK, "bt4d1")
+    os.makedirs(d1, exist_ok=True)
+    open(os.path.join(d1, "mytool"), "w").write("#!/bin/sh\necho mytool\n")
+    os.chmod(os.path.join(d1, "mytool"), 0o755)
+    os.chown(d1, 1000, 1000)
+    os.chmod(d1, 0o2775)
+    got = []
+    for um in ("022", "077"):
+        for args in ("", "-n"):
+            rc, out = shell("sh", f"umask {um}; PATH={d1}:$PATH sh {WORK}/hide.sh {args} mytool sh -c "
+                            f"\"stat -c %u:%g:%a {d1}\"", env=envw())
+            got.append((rc, [l for l in out.splitlines() if not l.startswith("hide: ")]))
+    check("hide.sh: owner and mode kept, hidden and in the control, umask 022 and 077 (BT4-H1)",
+          got == [(0, ["1000:1000:2775"])] * 4, str(got))
+    x = os.path.join(WORK, "bt4x")
+    st = os.path.join(WORK, "bt4stage")
+    os.makedirs(x, exist_ok=True)
+    os.makedirs(st, exist_ok=True)
+    got = []
+    for args in ("", "-n"):
+        rc, out = shell("sh", f"unshare -m --propagation private sh -c 'mount -t tmpfs a {x} && mkdir {x}/bin && "
+                        f"mount -t tmpfs c {x}/bin && mount -t tmpfs b {st} && mkdir {st}/bin && "
+                        f"printf \"#!/bin/sh\\n\" > {st}/bin/mytool && chmod 755 {st}/bin/mytool && "
+                        f"mount -o remount,ro {st} && mount --move {st} {x} && touch {x}/bin/w 2>/dev/null; echo before $?; "
+                        f"PATH={x}/bin:$PATH sh {WORK}/hide.sh {args} mytool sh -c \"touch {x}/bin/w 2>/dev/null; echo under \\$?\"'",
+                        env=envw())
+        got.append([l for l in out.splitlines() if not l.startswith("hide: ")])
+    check("hide.sh: a covered mount's options not taken, ro kept, hidden and in the control (BT4-H2)",
+          got == [["before 1", "under 1"]] * 2, str(got))
+    c = os.path.join(WORK, "bt4c:d", "bin")
+    os.makedirs(c, exist_ok=True)
+    os.makedirs(os.path.join(WORK, "bt4c"), exist_ok=True)
+    os.makedirs(os.path.join(WORK, "bt4w", "d", "bin"), exist_ok=True)
+    open(os.path.join(c, "mytool"), "w").write("#!/bin/sh\n")
+    os.chmod(os.path.join(c, "mytool"), 0o755)
+    open(os.path.join(WORK, "bt4w", "d", "bin", "stranger"), "w").close()
+    if not os.path.lexists(os.path.join(WORK, "bt4L")):
+        os.symlink(c, os.path.join(WORK, "bt4L"))
+    got = [shell("sh", f"PATH={WORK}/bt4L:$PATH sh {WORK}/hide.sh {a} mytool sh -c \"ls {c}\"",
+                 env=envw(), cwd=os.path.join(WORK, "bt4w")) for a in ("", "-n")]
+    check("hide.sh: a colon in the directory's name is NOT PROBED, hidden and in the control (BT4-H3)",
+          [rc for rc, _ in got] == [4, 4] and all("comma, colon or double quote in its name" in o for _, o in got), str(got))
+    codes = []
+    for tool in ("chown", "chmod"):
+        variant = found["hide.sh"].replace(f"command -v {tool})", f"command -v no-such-{tool})")
+        if variant == found["hide.sh"]:
+            codes.append(f"{tool} not used")
+            continue
+        open(os.path.join(WORK, "hide-miss.sh"), "w").write(variant)
+        codes.append(shell("sh", "sh hide-miss.sh unshare true", env=envw())[0])
+    check("hide.sh: a missing chown or chmod is NOT PROBED (BT4-H1)", codes == [4, 4], str(codes))
+flat45 = " ".join(text["references/probe-recipes.md"].split())
+if not ROOT:
+    check("hide.sh: running CMD is a try, not a start: 127 and 126 from the shell, as the text says (R45-F1)", None, "not root")
+else:
+    got = [shell("sh", f"sh {WORK}/hide.sh -n unshare {c}", env=envw()) for c in ("/missing45", "/tmp", "/bin/false")]
+    check("hide.sh: running CMD is a try, not a start: 127 and 126 from the shell, as the text says (R45-F1)",
+          [rc for rc, _ in got] == [127, 126, 1] and all("running CMD" in o for _, o in got)
+          and "so it says the command was tried, not that it started" in flat45
+          and "(not found: 127, not executable: 126)" in flat45, str(got))
+check("hide.sh: the text lists all five commands it will not hide (R45-F2)",
+      "refuses to hide `mount`, `mknod`, `mkdir`, `chown` or `chmod`" in flat45)
+if not ROOT or not UVPY:
+    check("namespace run: /mnt a link to a name ending in a newline is NOT PROBED (R46-F1)", None,
+          "not root" if not ROOT else "no relocatable interpreter given (BT_RELOC_PY)")
+else:
+    r = os.path.join(WORK, "r46root")
+    os.makedirs(r, exist_ok=True)
+    rc, out = shell("sh", f"cd {r} && unshare -m --propagation private sh -c 'mount -t tmpfs none . && cd {r} && "
+                    "mkdir -p usr etc proc dev tmp/s sys && for d in usr etc dev sys; do mount --rbind /$d $d; done && "
+                    "for l in bin lib lib64 sbin; do [ -L /$l ] && ln -s $(readlink /$l) $l; done; N=\"var/mnt\n\" && "
+                    "mkdir -p \"$N/py\" && ln -s \"$N\" mnt && "
+                    f"cp -a {UVPY}/. \"$N/py/\" && cp {WORK}/ns_check.sh tmp/ && export N && {CHROOT} . /bin/sh -c "
+                    "\"mount -t proc proc /proc; export S=/tmp/s PATH=/\\\"\\$N\\\"/py/bin:/usr/bin:/bin; sh /tmp/ns_check.sh\"'",
+                    env=envw())
+    check("namespace run: /mnt a link to a name ending in a newline is NOT PROBED (R46-F1)", rc == 4
+          and out == "NOT PROBED: /var/mnt\n/py/bin/python3 is under /mnt, which this run mounts over", f"rc {rc}: {out!r}")
+if not ROOT:
+    check("hide.sh: an inherited descriptor 9 kept, hidden and in the control (R47-F1)", None, "not root")
+else:
+    got = [shell("sh", f"sh {WORK}/hide.sh {a} unshare sh -c 'cat <&9' 9< {WORK}/tooldir/config.txt", env=envw()) for a in ("", "-n")]
+    check("hide.sh: an inherited descriptor 9 kept, hidden and in the control (R47-F1)",
+          [(rc, [l for l in o.splitlines() if not l.startswith("hide: ")]) for rc, o in got] == [(0, ["config read"])] * 2, str(got))
+if not ROOT or not UVPY:
+    check("namespace run: the physical working directory, by its repr, where /mnt is a link (R47-F2)", None,
+          "not root" if not ROOT else "no relocatable interpreter given (BT_RELOC_PY)")
+else:
+    r = os.path.join(WORK, "r47root")
+    os.makedirs(r, exist_ok=True)
+    rc, out = shell("sh", f"cd {r} && unshare -m --propagation private sh -c 'mount -t tmpfs none . && cd {r} && "
+                    "mkdir -p usr etc proc dev tmp/s sys opt/py var/mnt && for d in usr etc dev sys; do mount --rbind /$d $d; done && "
+                    "for l in bin lib lib64 sbin; do [ -L /$l ] && ln -s $(readlink /$l) $l; done; ln -s var/mnt mnt && "
+                    f"cp -a {UVPY}/. opt/py/ && cp {WORK}/ns_check.sh tmp/ && {CHROOT} . /bin/sh -c "
+                    "\"mount -t proc proc /proc; export S=/tmp/s PATH=/opt/py/bin:/usr/bin:/bin; sh /tmp/ns_check.sh\"'",
+                    env=envw())
+    check("namespace run: the physical working directory, by its repr, where /mnt is a link (R47-F2)", rc == 0
+          and "uid 1000 pid 3 cwd '/var/mnt/tree'" in out and "rc=0" in out
+          and "`'/var/mnt/tree'` for ostree's" in " ".join(text["references/probe-recipes.md"].split()), f"rc {rc}: {out!r}")
+# --- the fifth break test, on f532f0b (BT5), and R48-F1
+R48 = ("import ctypes, os, sys; sys.path.insert(0, sys.argv[1]); import prctl_shim as s\n"
+       "ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)\npid = os.fork()\n"
+       "if pid == 0:\n    print('child', s.LOG_LOST, flush=True); os._exit(0)\nos.waitpid(pid, 0); print('parent', s.LOG_LOST)")
+rc, out = run(["python3", "-I", "-c", R48, WORK], env=envw(BT_PRCTL_LOG="/dev/full"))
+check("shim: a forked child starts from its parent's LOG_LOST, as the text says (R48-F1)", rc == 0
+      and [l for l in out.splitlines() if not l.startswith("prctl_shim: ")] == ["child 1", "parent 1"]
+      and "a forked child starting from its parent's count" in " ".join(text["references/probe-recipes.md"].split()), repr(out))
+if not ROOT:
+    for n in ("nosymfollow kept (BT5-H1)", "a double quote in a name is NOT PROBED (BT5-H3)", "an S with a comma is NOT PROBED (BT5-H3)"):
+        check("hide.sh: " + n, None, "not root")
+else:
+    ns5 = os.path.join(WORK, "bt5ns")
+    os.makedirs(os.path.join(ns5, "d"), exist_ok=True)
+    os.makedirs(os.path.join(ns5, "t"), exist_ok=True)
+    open(os.path.join(ns5, "t", "f"), "w").write("hi\n")
+    if not os.path.lexists(os.path.join(ns5, "d", "link")):
+        os.symlink("../t/f", os.path.join(ns5, "d", "link"))
+    open(os.path.join(ns5, "d", "zz"), "w").write("#!/bin/sh\n")
+    os.chmod(os.path.join(ns5, "d", "zz"), 0o755)
+    got = []
+    for args in ("", "-n"):
+        rc, out = shell("sh", f"cd {ns5} && unshare -m sh -c 'mount --bind d d && mount -o remount,bind,nosymfollow d && "
+                        "cat d/link > /dev/null 2>&1; echo before $?; "
+                        f"PATH={ns5}/d:/usr/bin:/bin sh {WORK}/hide.sh {args} zz sh -c \"cat {ns5}/d/link > /dev/null 2>&1; echo under \\$?\"'",
+                        env=envw())
+        got.append([l for l in out.splitlines() if not l.startswith("hide: ")])
+    check("hide.sh: nosymfollow kept, hidden and in the control (BT5-H1)", got == [["before 1", "under 1"]] * 2, str(got))
+    q = os.path.join(WORK, "bt5q", 'a"b')
+    os.makedirs(q, exist_ok=True)
+    open(os.path.join(q, "zz"), "w").write("#!/bin/sh\n")
+    os.chmod(os.path.join(q, "zz"), 0o755)
+    got = [run(["sh", f"{WORK}/hide.sh"] + ([a] if a else []) + ["zz", "true"], env=envw(PATH=f"{q}:/usr/bin:/bin")) for a in ("", "-n")]
+    check("hide.sh: a double quote in a name is NOT PROBED, hidden and in the control (BT5-H3)",
+          [rc for rc, _ in got] == [4, 4] and all("colon or double quote in its name" in o for _, o in got), str(got))
+    sc = os.path.join(WORK, "bt5S,x")
+    os.makedirs(sc, exist_ok=True)
+    rc, out = run(["sh", f"{WORK}/hide.sh", "unshare", "true"], env=dict(envw(), S=sc))
+    check("hide.sh: an S with a comma is NOT PROBED (BT5-H3)", rc == 4
+          and out == "hide: NOT PROBED: S has a space, tab, newline, backslash, comma, colon or double quote in its name", f"rc {rc}: {out!r}")
+# --- the sixth break test, on 277fed1 (BT6), and R49-F1
+flat49 = " ".join(text["references/probe-recipes.md"].split())
+H61 = ("import ctypes, os, sys; sys.path.insert(0, sys.argv[1]); import prctl_shim as s\n"
+       "l = ctypes.CDLL(None); l.prctl(4, 0, 0, 0, 0); pid = os.fork()\n"
+       "if pid == 0:\n    l['prctl'](4, 0, 0, 0, 0); print('child', s._Prctl.answered, l['prctl'](3, 0, 0, 0, 0), flush=True); os._exit(0)\n"
+       "os.waitpid(pid, 0); print('parent', s._Prctl.answered)")
+rc, out = run(["python3", "-I", "-c", H61, WORK], env=envw(BT_PRCTL_LOG=os.path.join(WORK, "bt6.log")))
+check("shim: a forked child starts from its parent's answered count, as the text says (BT6-H1)", rc == 0
+      and out.splitlines() == ["child 1 0", "parent 1"]
+      and "a forked child starting from its parent's count: read a child's answers from the log, by its pid" in flat49, repr(out))
+r49 = os.path.join(WORK, "r49")
+os.makedirs(os.path.join(r49, "sub"), exist_ok=True)
+for f in ("run.log", "sub/run.log"):
+    if os.path.exists(os.path.join(r49, f)):
+        os.remove(os.path.join(r49, f))
+R49 = ("import ctypes, os, sys; sys.path.insert(0, sys.argv[1]); import prctl_shim as s\n"
+       "os.environ['BT_PRCTL_LOG'] = 'run.log'; l = ctypes.CDLL(None); l.prctl(4, 0, 0, 0, 0)\n"
+       "os.chdir('sub'); l.prctl(4, 0, 0, 0, 0); print(s.LOG_LOST)")
+e49 = envw()
+e49.pop("BT_PRCTL_LOG", None)
+rc, out = run(["python3", "-I", "-c", R49, WORK], env=e49, cwd=r49)
+check("shim: a relative name set after import follows each line's working directory, as the text says (R49-F1)", rc == 0
+      and out == "0" and [len(open(os.path.join(r49, f)).read().splitlines()) for f in ("run.log", "sub/run.log")] == [1, 1]
+      and "(one named only later, or another, is read in the working directory of each line)" in flat49, repr(out))
+FUNCS = [("mktemp", "echo /nonexistent-hide"), ("command", "echo /nonexistent-hide"), ("grep", "return 1"), ("echo", "return 0"),
+         ("unshare", "return 1"), ("printf", "return 0"), ("exec", "return 0"), ("[", "return 0"), ("read", "return 1")]
+got = []
+for fn, body in FUNCS:  # R50-F1: each function marks that it ran, then does what it says; none may run, the run goes ahead
+    for runner in ("bash", "bash --posix", "sh"):
+        rc, out = run(["bash", "-c", f'{fn}() {{ builtin printf "FUNCRAN\\n" >&2; {body}; }}; export -f -- "{fn}"; '
+                       f'{runner} "$0" -n unshare sh -c "echo cmd-ran"', f"{WORK}/hide.sh"],
+                      env=envw(PATH="/usr/bin:/bin"))
+        got.append((fn, runner, rc, out))
+bad = [g for g in got if "FUNCRAN" in g[3] or (not (g[1] == "bash --posix" and "is a special builtin" in g[3]) and (
+       (ROOT and (g[2] != 0 or "cmd-ran" not in g[3])) or (not ROOT and g[2] != 4)))]  # posix bash refuses to define those
+check("hide.sh: an exported function named like a command it runs never runs, by bash, bash --posix or sh (BT6-H2, R50-F1)",
+      bad == [], str(bad[:3]))
+rc, out = run(["bash", "-c", 'f9() { :; }; export -f f9; bash "$0" -n unshare bash -c "declare -F f9 || builtin echo f9 gone"',
+               f"{WORK}/hide.sh"], env=envw(PATH="/usr/bin:/bin"))
+check("hide.sh: a function of another name is not dropped by that step (R50-F1 control)",
+      (rc == 0 and "f9 gone" in out) if ROOT else None, f"rc {rc}: {out!r}")  # the inner dash drops it, as the text says
+# --- round 51
+rc, out = run(["sh", f"{WORK}/hide.sh", "a\\c/b", "true"], env=envw())
+check("hide.sh: a refusal with a backslash in the text says it whole (R51-F2)", rc == 4
+      and out == "hide: NOT PROBED: 'a\\c/b' is not a command name this script can hide", f"rc {rc}: {out!r}")
+if not ROOT:
+    check("hide.sh: with /bin/sh as bash, an exported type function or BASH_ENV does not answer the last lookup (R51-F1)", None, "not root")
+else:
+    d51 = os.path.join(WORK, "r51bin")
+    os.makedirs(d51, exist_ok=True)
+    open(os.path.join(d51, "zz"), "w").write("#!/bin/sh\n")
+    os.chmod(os.path.join(d51, "zz"), 0o755)
+    open(os.path.join(WORK, "r51env"), "w").write("type() { builtin printf 'FUNCRAN\\n' >&2; }\n")
+    dash = os.path.realpath("/bin/sh")
+    got = []
+    for setup in ("type() { builtin printf 'FUNCRAN\\n' >&2; }; export -f type", f"export BASH_ENV={WORK}/r51env"):
+        rc, out = run(["unshare", "-m", "bash", "-c", f'mount --bind /usr/bin/bash {dash} && {setup} && '
+                       f'PATH={d51}:/usr/bin:/bin sh {WORK}/hide.sh zz sh -c "echo cmd-ran"'], env=envw())
+        got.append((rc, out))
+    check("hide.sh: with /bin/sh as bash, an exported type function or BASH_ENV does not answer the last lookup (R51-F1)",
+          all(rc == 0 and "FUNCRAN" not in o and "cmd-ran" in o.splitlines() for rc, o in got), str(got))
+# --- round 52
+fs52 = " ".join(text["SKILL.md"].split())
+check("SKILL.md: an unresolved cause comes before the newly exposed finding (R52-F2)",
+      "and the cause is not unresolved (next sentence), it is a finding of its own" in fs52
+      and "the cause is unresolved, whatever the untouched code's run showed" in fs52)
+if not ROOT:
+    check("hide.sh: a tool whose name starts with a hyphen is hidden, not read as an option (R52-F1)", None, "not root")
+else:
+    d52 = os.path.join(WORK, "r52bin")
+    os.makedirs(d52, exist_ok=True)
+    open(os.path.join(d52, "-a"), "w").write("#!/bin/sh\necho dash-a ran\n")
+    os.chmod(os.path.join(d52, "-a"), 0o755)
+    got = []
+    for sh in ("sh", "bash"):
+        for a in ("", "-n"):
+            rc, out = run([sh, f"{WORK}/hide.sh"] + ([a] if a else []) + ["-a", "sh", "-c", f"ls {d52}; echo cmd"],
+                          env=envw(PATH=f"{d52}:/usr/bin:/bin"))
+            got.append((sh, a, rc, [l for l in out.splitlines() if not l.startswith("hide: ")]))
+    check("hide.sh: a tool whose name starts with a hyphen is hidden, not read as an option (R52-F1)",
+          [g[2:] for g in got] == [(0, ["cmd"]), (0, ["-a", "cmd"])] * 2, str(got))
+# --- round 53
+if not ROOT:
+    check("hide.sh: a tool named -n, after --, hidden and in the control (R53-F1)", None, "not root")
+else:
+    d53 = os.path.join(WORK, "r53bin")
+    os.makedirs(d53, exist_ok=True)
+    open(os.path.join(d53, "-n"), "w").write("#!/bin/sh\n")
+    os.chmod(os.path.join(d53, "-n"), 0o755)
+    got = []
+    for sh in ("sh", "bash"):
+        for pre in (["--"], ["-n", "--"]):
+            rc, out = run([sh, f"{WORK}/hide.sh"] + pre + ["-n", "sh", "-c", f"ls {d53}; echo cmd"],
+                          env=envw(PATH=f"{d53}:/usr/bin:/bin"))
+            got.append((rc, [l for l in out.splitlines() if not l.startswith("hide: ")]))
+    check("hide.sh: a tool named -n, after --, hidden and in the control (R53-F1)",
+          got == [(0, ["cmd"]), (0, ["-n", "cmd"])] * 2
+          and 'A tool named `-n`, or `--`, goes after `--`' in " ".join(text["references/probe-recipes.md"].split()), str(got))
+# --- round 54
+d54 = os.path.join(WORK, "r54bin")
+os.makedirs(d54, exist_ok=True)
+open(os.path.join(d54, "--"), "w").write("#!/bin/sh\necho ran; exit 42\n")
+os.chmod(os.path.join(d54, "--"), 0o755)
+open(os.path.join(d54, "zz"), "w").write("#!/bin/sh\n")
+os.chmod(os.path.join(d54, "zz"), 0o755)
+dash54 = os.path.realpath("/bin/sh")
+got = []
+for bind in ("", f"mount --bind /usr/bin/bash {dash54} && "):
+    if bind and not ROOT:
+        continue
+    for cmd in ("--", "-x"):
+        rc, out = run(["unshare", "-m", "sh", "-c", f'{bind}PATH={d54}:/usr/bin:/bin sh {WORK}/hide.sh -n zz {cmd}']
+                      if bind else ["sh", f"{WORK}/hide.sh", "-n", "zz", cmd], env=envw(PATH=f"{d54}:/usr/bin:/bin"), cwd=d54)
+        got.append((bool(bind), cmd, rc, out))
+check("hide.sh: a command starting with - is NOT PROBED, under dash and bash as /bin/sh (R54-F1)",
+      all(rc == 4 and out == f"hide: NOT PROBED: the command '{c}' starts with -: give it by its path (./{c})" for _, c, rc, out in got)
+      and "A command whose name starts with `-` is NOT PROBED" in " ".join(text["references/probe-recipes.md"].split()), str(got))
+if not ROOT:
+    check("hide.sh: such a command by its path runs, its status passed through (R54-F1)", None, "not root")
+else:
+    rc, out = run(["sh", f"{WORK}/hide.sh", "-n", "zz", "./--"], env=envw(PATH=f"{d54}:/usr/bin:/bin"), cwd=d54)
+    check("hide.sh: such a command by its path runs, its status passed through (R54-F1)", rc == 42 and "ran" in out.splitlines(),
+          f"rc {rc}: {out!r}")
+# --- the seventh break test, on 602084b (BT7)
+flat7 = " ".join(text["references/probe-recipes.md"].split())
+h7 = os.path.join(WORK, "bt7home")
+os.makedirs(h7, exist_ok=True)
+open(os.path.join(h7, ".bashrc"), "w").write("type() { return 1; }\n")
+look = [l for l in found["hide.sh"].splitlines() if "type -P" in l][0]
+look = look[:look.index("> /dev/null")].strip()  # the lookup as written, with its own assignments and options
+e7 = {k: v for k, v in envw(HOME=h7, SSH_CLIENT="10.0.0.1 1 22", PATH="/usr/bin:/bin").items() if k != "SHLVL"}
+rc, out = run(["sh", "-c", f'_hide_tool=ls; {look}'], env=e7)
+check("hide.sh: the last lookup reads no bashrc, under ssh with SHLVL unset (BT7-H1)", rc == 0 and out.endswith("/ls")
+      and "no bashrc (`--norc`" in flat7, f"rc {rc}: {out!r} from {look!r}")
+rc, out = run(["bash", f"{WORK}/hide.sh", "-n", "unshare", "true"], env=dict(envw(), POSIXLY_CORRECT="1", **{"BASH_FUNC_exec%%": "() { :; }"}))
+check("hide.sh: bash refusing its environment leaves no hide: line, read as NOT PROBED, as the text says (BT7-H2)",
+      rc == 2 and not any(l.startswith("hide:") for l in out.splitlines())
+      and "A run that ends with no `hide:` line never reached the script" in flat7, f"rc {rc}: {out!r}")
+if not ROOT:
+    check("shim: children in PID namespaces of their own log the same pid, as the text says (BT7-H3)", None, "not root")
+else:
+    l7 = os.path.join(WORK, "bt7.log")
+    if os.path.exists(l7):
+        os.remove(l7)
+    for n in (1, 2):
+        run(["unshare", "-pf", "python3", "-I", "-c", f"import ctypes, sys; sys.path.insert(0, {WORK!r}); import prctl_shim; "
+             f"l = ctypes.CDLL(None); [l.prctl(4, 0, 0, 0, 0) for _ in range({n})]"], env=envw(BT_PRCTL_LOG=l7))
+    pids = [l.split()[0] for l in open(l7)]
+    check("shim: children in PID namespaces of their own log the same pid, as the text says (BT7-H3)",
+          pids == ["1", "1", "1"] and "children each in a PID namespace of its own, `unshare -p`, can log the same pid" in flat7, str(pids))
+check("hide.sh: nothing left mounted here", open("/proc/self/mountinfo").read().count(" overlay ") == overlays_before
+      and os.stat("/usr/bin").st_dev == HOST_DEV and run(["factor", "6"])[1] == "6: 2 3")
+
+passed, failed, notp = results.count(True), results.count(False), results.count(None)
+print(f"GATE: {passed} PASS, {failed} FAIL, {notp} NOT PROBED, {len(results)} run")
+sys.exit(1 if failed else 0)
