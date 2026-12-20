@@ -788,8 +788,11 @@ Here `prctl(PR_SET_DUMPABLE, ...)` answers 0 and is not made:
 # subclass), so the value the native function receives is the value matched. While it is active, a call through a
 # typed prctl, a call whose option is passed in any other form, and a matched call in any other shape raise TypeError
 # before the real call: the probe then fails instead of misleading. Every other call, and every other name, goes to the
-# real function. MATCH = None is its neutral control: every call made, typed or not.
+# real function. MATCH = None is its neutral control: every call made, typed or not. Each answer and each refusal is
+# appended to the file BT_PRCTL_LOG names, if it names one: a refusal the code under test catches (except Exception)
+# still shows there, and so do answers and refusals in other processes the shim acts in.
 import ctypes
+import os
 
 MATCH = 4  # PR_SET_DUMPABLE
 _Real = ctypes.CDLL
@@ -803,6 +806,18 @@ def _c_int(a):  # the C int a native int parameter receives from A, where that i
     return None
 
 
+def _record(line):
+    path = os.environ.get("BT_PRCTL_LOG")
+    if path:
+        with open(path, "a") as log:
+            log.write(f"{os.getpid()} {line}\n")
+
+
+def _refuse(why):
+    _record("refused: " + why)
+    raise TypeError("prctl_shim " + why)
+
+
 class _Prctl:
     answered = 0
 
@@ -814,16 +829,16 @@ class _Prctl:
             return self._real(*args)
         real = self._real
         if real.argtypes is not None or real.errcheck is not None or real.restype is not ctypes.c_int:
-            raise TypeError("prctl_shim cannot answer through a typed prctl: ctypes converts the values first")
+            _refuse("cannot answer through a typed prctl: ctypes converts the values first")
         option = _c_int(args[0]) if args else None
         if option is None:
-            raise TypeError("prctl_shim cannot tell which option this call passes: pass it as an int in C int range")
+            _refuse("cannot tell which option this call passes: pass it as an int in C int range")
         if option != MATCH:
             return real(*args)
         if len(args) != 5 or any(_c_int(a) is None for a in args):
-            raise TypeError("prctl_shim answers only prctl(option, arg2, arg3, arg4, arg5), five C ints, as a policy "
-                            "would")
+            _refuse("answers only prctl(option, arg2, arg3, arg4, arg5), five C ints, as a policy would")
         type(self).answered += 1
+        _record(f"answered prctl({MATCH}, ...)")
         return 0
 
     def __getattr__(self, name):  # argtypes, restype, errcheck: the real function's
@@ -848,11 +863,14 @@ ctypes.CDLL = _CDLL
 It covers a library loaded through `ctypes.CDLL` after it runs, and `prctl` reached as that library's attribute; not
 `lib["prctl"]`, `ctypes.cdll` (whose loader kept the class it was made with), `ctypes.pythonapi`, or a library loaded
 before it. Check that the code's call site is one it covers, and that the answer was given: count the answers, and
-read the real state back. The neutral control is the same shim with `MATCH = None`, under which every call is made and
+read the real state back. A refusal raises `TypeError`, which the code under test may catch (`except Exception`) and
+then take another branch, so name a file in `BT_PRCTL_LOG` and read it after the run: a `refused` line means the run
+did not model the policy, whatever its outcome, and the `answered` lines count answers in every process the shim
+acted in. The neutral control is the same shim with `MATCH = None`, under which every call is made and
 the state changes:
 
 ```sh
-cd "$S" && python3 -I -c '
+cd "$S" && : > prctl.log && BT_PRCTL_LOG="$S/prctl.log" python3 -I -c '
 import ctypes, sys; sys.path.insert(0, sys.argv[1]); import prctl_shim as shim
 shim.MATCH = None if sys.argv[2] == "None" else int(sys.argv[2])
 libc = ctypes.CDLL(None, use_errno=True)
@@ -865,10 +883,12 @@ if shim.MATCH is not None:  # a c_int subclass whose value says another number t
         libc.prctl(Option(4), 0, 0, 0, 0)
     except TypeError:
         print("a c_int subclass: TypeError, dumpable", libc.prctl(3, 0, 0, 0, 0))' "$S" 4
+echo "log: $(grep -c ' answered' prctl.log) answered, $(grep -c ' refused' prctl.log) refused"
 ```
 
-It prints `0 0 answered 2 dumpable 1 same object True` and `a c_int subclass: TypeError, dumpable 1`; with `None` for
-the last `4`, `0 0 answered 0 dumpable 0 same object True`. While it is active, a call through a typed prctl (`argtypes`, `errcheck` or a `restype` of its own: a
+It prints `0 0 answered 2 dumpable 1 same object True`, `a c_int subclass: TypeError, dumpable 1` and `log: 2
+answered, 1 refused`; with `None` for the last `4`, `0 0 answered 0 dumpable 0 same object True` and `log: 0
+answered, 0 refused`. While it is active, a call through a typed prctl (`argtypes`, `errcheck` or a `restype` of its own: a
 `c_ubyte` would turn 260 into 4) raises `TypeError`, as do a call whose option is passed in another form (`2**32 + 4`,
 which the native call would receive as 4, or a `c_int` subclass whose `value` says another number than ctypes passes)
 and a matched call that is not five C ints (`1 << 100`, a string, two arguments, 1025 of them); the state is then left
@@ -878,13 +898,20 @@ This models the answer, not the mechanism. Where the mechanism matters, install 
 thread that installs it and every thread and process that thread starts afterwards (not threads already running), so
 match it on the call's arguments, or install it once those processes have started. Here `getdents64` answers 0 (an
 empty listing, no error) on descriptors 6 and up only (x86_64). A descriptor is a C `int`: the filter reads the
-argument's low 32 bits, lets a negative one through, and compares the rest unsigned:
+argument's low 32 bits, lets a negative one through, and compares the rest unsigned. Every listing it matches answers
+empty, not only the one the probe means: CPython's `os.listdir(fd)` lists a duplicate of the descriptor (a new,
+higher one), and the interpreter's own module search lists directories. So import every module the run needs before
+installing it, and show that the answer reached the call meant. As root it is installed alone; without
+`CAP_SYS_ADMIN` the kernel requires `NO_NEW_PRIVS` as well, which every descendant inherits (`errno0.nnp` says
+which, and the report says so):
 
 ```python
 # $S/errno0.py: SECCOMP_RET_ERRNO with data 0 for one system call (x86_64) whose first argument, a C int such as a
 # descriptor, is at least MIN: the call returns 0 and is not made. The low 32 bits are read as the int; a negative one
 # (sign bit set) is let through, and the rest are compared unsigned. The filter binds the calling thread and every
-# thread and process it starts afterwards; threads already running are not filtered (no SECCOMP_FILTER_FLAG_TSYNC).
+# thread and process it starts afterwards; threads already running are not filtered (no SECCOMP_FILTER_FLAG_TSYNC). With
+# CAP_SYS_ADMIN (root) it is installed alone; without, the kernel asks for NO_NEW_PRIVS too (errno0.nnp is then True),
+# which every descendant inherits: a setuid or file-capability program then runs without its privileges.
 import ctypes, struct
 
 
@@ -900,8 +927,11 @@ def errno0(nr, minimum=0):
     code = ctypes.create_string_buffer(b"".join(struct.pack("HBBI", *i) for i in ins))
     prog = Prog(len(ins), ctypes.addressof(code))
     libc = ctypes.CDLL(None, use_errno=True)
-    if libc.prctl(38, 1, 0, 0, 0) or libc.prctl(22, 2, ctypes.byref(prog), 0, 0):  # NO_NEW_PRIVS; SECCOMP_MODE_FILTER
-        raise OSError(ctypes.get_errno(), "the filter was not installed")
+    errno0.nnp = False
+    if libc.prctl(22, 2, ctypes.byref(prog), 0, 0):  # SECCOMP_MODE_FILTER, as root with no NO_NEW_PRIVS
+        if ctypes.get_errno() != 13 or libc.prctl(38, 1, 0, 0, 0) or libc.prctl(22, 2, ctypes.byref(prog), 0, 0):
+            raise OSError(ctypes.get_errno(), "the filter was not installed")
+        errno0.nnp = True  # EACCES: no CAP_SYS_ADMIN, so NO_NEW_PRIVS first
     errno0.keep = (code, prog)
 ```
 
@@ -914,10 +944,11 @@ print("listing on fd 6:", len(os.listdir("/proc")), "entries, no error")
 os.close(held[0])                                     # the next listing gets descriptor 3
 print("listing on fd 3:", len(os.listdir("/proc")) > 0)
 libc, buf = ctypes.CDLL(None, use_errno=True), ctypes.create_string_buffer(4096)
-print("fd -1:", libc.syscall(217, -1, buf, 4096), "errno", ctypes.get_errno())' "$S"
+print("fd -1:", libc.syscall(217, -1, buf, 4096), "errno", ctypes.get_errno(), "| no_new_privs:", errno0.nnp)' "$S"
 ```
 
-It prints `0 entries, no error`, then `True`, then `fd -1: -1 errno 9`: a negative descriptor is let through. Each such answer is worth a hypothesis wherever code observes its own
+It prints `0 entries, no error`, then `True`, then `fd -1: -1 errno 9 | no_new_privs: False` as root: a negative
+descriptor is let through. Each such answer is worth a hypothesis wherever code observes its own
 state through a call: a readback, its own pid, a directory listing, its uid. Look for an observation the kernel makes
 without an answer the policy picks, such as a path through `/proc/self`, or an entry the code knows must be listed.
 
@@ -997,15 +1028,20 @@ launcher its configuration) behaves differently. Overlay the directories that ho
 plus a whiteout for the tool, in a mount namespace of the run's own:
 
 ```sh
-# $S/hide.sh TOOL CMD...: CMD run with TOOL absent. In a mount namespace of CMD's own, each PATH directory that holds
-# TOOL is overlaid with itself plus a whiteout for TOOL, and the working directory is taken again through the overlays:
-# TOOL is then not there (a lookup, a run by name, by path or as ./TOOL from an overlaid working directory: ENOENT, as
-# for a missing command), while PATH, and every other file at its own path, stay as they were. The script's own
-# commands come from the system's directories, never from PATH, which CMD gets back as it was. Needs root where it
-# starts (the namespace, the mounts, the whiteout). Exit 4: not possible here (NOT PROBED); 3: TOOL could not be hidden;
-# otherwise CMD's status. Its neutral control names a TOOL that nothing has.
+# $S/hide.sh [-n] TOOL CMD...: CMD run with TOOL absent. In a mount namespace of CMD's own, each PATH directory that
+# holds TOOL is overlaid with itself plus a whiteout for TOOL, and the working directory is taken again through the
+# overlays: TOOL is then not there (a lookup, a run by name, by path or as ./TOOL from an overlaid working directory:
+# ENOENT, as for a missing command), while PATH, and every other file at its own path, stay as they were. -n is its
+# neutral control: the same namespace and the same overlays, with no whiteout, so TOOL is still there. A write into an
+# overlaid directory goes to the namespace's own tmpfs, and is gone when CMD ends. The script's own commands come from
+# the system's directories, never from PATH, which CMD gets back as it was; S, the scratch directory, must be exported.
+# Needs root where it starts (the namespace, the mounts, the whiteout). Its verdict is a line on standard error that
+# starts "hide:": NOT PROBED (exit 4) or "could not" (exit 3) when CMD did not run; "running CMD" just before CMD runs,
+# after which the exit status is CMD's own.
+neutral=; [ "$1" = -n ] && { neutral=1; shift; }
 tool=$1; shift
 orig=$PATH; PATH=/usr/sbin:/usr/bin:/sbin:/bin
+[ -n "${S:-}" ] || { echo "hide: NOT PROBED: S is not set: export S, the scratch directory" >&2; exit 4; }
 case $tool in
   */* | "" | mount | mknod | mkdir)  # not a name, or one this script still runs once the first overlay is in place
     echo "hide: NOT PROBED: '$tool' is not a command name this script can hide" >&2; exit 4 ;;
@@ -1014,43 +1050,69 @@ u=$(command -v unshare) && m=$(command -v mount) && k=$(command -v mknod) && d=$
   { echo "hide: NOT PROBED: no unshare, mount, mknod or mkdir" >&2; exit 4; }
 "$u" -m /bin/true 2> /dev/null || { echo "hide: NOT PROBED: no mount namespace here" >&2; exit 4; }
 grep -qw overlay /proc/filesystems || { echo "hide: NOT PROBED: no overlayfs here" >&2; exit 4; }
-t=$(mktemp -d "${S:?}/hide.XXXXXX") || exit 3
+t=$(mktemp -d "$S/hide.XXXXXX") || { echo "hide: could not make a directory under S" >&2; exit 3; }
 exec "$u" -m /bin/sh -c '
-  m=$1 k=$2 d=$3 t=$4 tool=$5 orig=$6; shift 6
+  m=$1 k=$2 d=$3 t=$4 tool=$5 orig=$6 neutral=$7; shift 7
   here=$(pwd -P) || exit 3
-  "$m" -t tmpfs none "$t" || exit 3
+  "$m" -t tmpfs none "$t" || { echo "hide: could not mount its tmpfs" >&2; exit 3; }
   rest=$orig n=0 hidden="
 "
   while :; do
     p=${rest%%:*}
+    case $p in  # as bash reads a PATH entry in a lookup: a leading ~ is the home directory
+      "~") p=$HOME ;;
+      "~/"*) p=$HOME/${p#"~/"} ;;
+      "~"*) echo "hide: NOT PROBED: the PATH entry $p names another home than HOME" >&2; exit 4 ;;
+    esac
     if [ -e "${p:-.}/$tool" ]; then
-      dir=$(cd "${p:-.}" && pwd -P) && n=$((n + 1)) && "$d" "$t/u$n" "$t/w$n" &&
-        "$k" "$t/u$n/$tool" c 0 0 &&
-        "$m" -t overlay overlay -o "lowerdir=$dir,upperdir=$t/u$n,workdir=$t/w$n" "$dir" || exit 3
-      hidden="$hidden$dir
-"
+      dir=$(cd "${p:-.}" && pwd -P) || exit 3
+      case $hidden in *"
+$dir
+"*) ;;  # overlaid already, through another entry (/bin and /usr/bin): once, in the control as well
+      *)
+        while read -r _ _ _ _ point _; do  # a mount inside the directory: the overlay would show what lies beneath it
+          case $point in "$dir"/*) echo "hide: NOT PROBED: a mount at $point, inside $dir" >&2; exit 4 ;; esac
+        done < /proc/self/mountinfo
+        n=$((n + 1)); "$d" "$t/u$n" "$t/w$n" || exit 3
+        if [ -z "$neutral" ]; then "$k" "$t/u$n/$tool" c 0 0 || exit 3; fi
+        "$m" -t overlay overlay -o "lowerdir=$dir,upperdir=$t/u$n,workdir=$t/w$n" "$dir" ||
+          { echo "hide: could not overlay $dir" >&2; exit 3; }
+        hidden="$hidden$dir
+" ;;
+      esac
     fi
     case $rest in *:*) rest=${rest#*:} ;; *) break ;; esac
   done
   cd "$here" || exit 3  # through the overlays: the old working directory was the directory beneath one
   PATH=$orig
-  if command -v "$tool" > /dev/null; then echo "hide: $tool is still found" >&2; exit 3; fi
-  case $hidden in *"
+  if [ -z "$neutral" ]; then  # found by neither the POSIX lookup nor bash'"'"'s, which reads ~ in PATH
+    if command -v "$tool" > /dev/null ||
+        { [ -x /bin/bash ] && /bin/bash -c "command -v \"\$0\"" "$tool" > /dev/null; }; then
+      echo "hide: could not hide $tool: still found" >&2; exit 3
+    fi
+    case $hidden in *"
 $here
-"*) if [ -e "./$tool" ]; then echo "hide: ./$tool is still there" >&2; exit 3; fi ;; esac
-  exec "$@"' sh "$m" "$k" "$d" "$t" "$tool" "$orig" "$@"
+"*) if [ -e "./$tool" ]; then echo "hide: could not hide ./$tool" >&2; exit 3; fi ;; esac
+  fi
+  echo "hide: $n directories overlaid${neutral:+ (the neutral control)}; running CMD" >&2
+  exec "$@"' sh "$m" "$k" "$d" "$t" "$tool" "$orig" "$neutral" "$@"
 ```
 
-`sh "$S/hide.sh" unshare python3 tools/test_x.py -v Case.test` then runs with no `unshare` anywhere on PATH: a lookup
+`export S; sh "$S/hide.sh" unshare python3 tools/test_x.py -v Case.test` then runs with no `unshare` anywhere on PATH: a lookup
 finds nothing (`command -v` in bash and in dash, `shutil.which`), and a run by name, by its absolute path, or as
 `./unshare` from an overlaid working directory answers ENOENT, as for a missing command. The working directory is
 taken again by its path once the overlays are in place, since a process's working directory is the directory beneath
 an overlay mounted on it. Every other command runs from its own path, beside its own files, with PATH as it was.
 The script refuses to hide `mount`, `mknod` or `mkdir`, which it still runs after the first overlay. Each run leaves an
 empty directory under `$S` (its mount point, inside the namespace only). Read the skip's reason before the result: the
-real case must skip for the missing tool, and the stand-in's row must have run. The neutral control is the same
-command hiding a tool nothing has (`sh "$S/hide.sh" no-such-command-here ...`): the same namespace and mounts, nothing
-absent, and the real case runs and catches the regression.
+real case must skip for the missing tool, and the stand-in's row must have run. The neutral control is `sh
+"$S/hide.sh" -n unshare ...`: the same namespace and the same overlays, with no whiteout, so the real case runs and
+catches the regression, and what the overlays alone change (a directory's device number, a rename across directories
+answering EXDEV) shows in both runs. A write into an overlaid directory goes to the namespace's tmpfs and is gone
+when the run ends. A leading `~` in a PATH entry is read as bash reads it, as HOME. The script's verdict is a line on
+standard error that starts `hide:`. `NOT PROBED` (exit 4: not root, no namespace or overlayfs, S not exported, a
+mount inside a directory it would overlay, a `~user` entry) and `could not` (exit 3) mean the command did not run;
+after `hide: ... running CMD`, the exit status is the command's own (pytest's 4 for a usage error stays pytest's).
 
 **Probe defects to avoid.** Each of these made a probe report something its condition did not cause:
 - a helper ended before it was in place (a group kill reached it before its interpreter started): wait on a file it
@@ -1068,7 +1130,9 @@ absent, and the real case runs and catches the regression.
 - a random-order harness that loaded the test module under a name of its own: the tests that patch the module through
   `sys.modules` failed. Register it under the name the tests import;
 - commands nested in quotes inside a queued chain, which broke twice: put each probe's commands in a script file and
-  queue the files.
+  queue the files;
+- a filter's answer reaching the interpreter itself: after `errno0` on descriptors 6 and up, an import that had to list
+  a package's directory found nothing (`ModuleNotFoundError`). Import first.
 
 ## What the first run taught
 
