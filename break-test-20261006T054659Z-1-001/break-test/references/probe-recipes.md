@@ -1028,7 +1028,7 @@ command after it, so the shell, not the code under test, is the namespace's firs
 mkdir -p "$S/u/tree" "$S/u/tmp" && chown -R 1000:1000 "$S/u"
 py=$(python3 -c "import sys; print(sys.executable + 'x')") && py=${py%x}  # x: a trailing newline kept; absolute,
 # the interpreter itself: a venv's link, not a shim
-case $py in /*) ;; *) echo "NOT PROBED: no interpreter path ('$py')"; exit 4 ;; esac
+case $py in /*) ;; *) printf '%s\n' "NOT PROBED: no interpreter path ('$py')"; exit 4 ;; esac
 m=$(cd -P /mnt && pwd -P && echo x) && m=${m%?x} ||  # x: a trailing newline kept
   m=/mnt  # where the mount lands: /mnt can be a link (ostree's /mnt -> var/mnt)
 rest=$py res= n=0  # resolved one component at a time: every path a link leads through is kept out of /mnt
@@ -1037,10 +1037,10 @@ while [ -n "$rest" ]; do
   c=${rest%%/*}; case $rest in */*) rest=${rest#*/} ;; *) rest= ;; esac
   case $c in "" | .) continue ;; ..) res=${res%/*}; continue ;; esac
   case $res/$c in /mnt | /mnt/* | "$m" | "$m"/*)
-    echo "NOT PROBED: $py is under /mnt, which this run mounts over"; exit 4 ;; esac
+    printf '%s\n' "NOT PROBED: $py is under /mnt, which this run mounts over"; exit 4 ;; esac
   if [ -L "$res/$c" ]; then  # a link: its target walked in its place, from / or from here
     n=$((n + 1)); l=$(readlink -- "$res/$c" && echo x) && [ "$n" -le 40 ] ||  # x: a trailing newline kept
-      { echo "NOT PROBED: $py: cannot resolve $res/$c (or more than 40 links)"; exit 4; }
+      { printf '%s\n' "NOT PROBED: $py: cannot resolve $res/$c (or more than 40 links)"; exit 4; }
     l=${l%?x}; case $l in /*) res= ;; esac; rest=$l/$rest
   else
     res=$res/$c
@@ -1193,7 +1193,7 @@ plus a whiteout for the tool, in a mount namespace of the run's own:
 # the line; otherwise the exit status is CMD's own.
 _hide_pc=${POSIXLY_CORRECT-} _hide_pcset=${POSIXLY_CORRECT+1}  # bash: an assignment, which no function can replace,
 POSIXLY_CORRECT=1  # puts it in POSIX mode, where unset, a special builtin, comes before a function of any name
-unset -f [ cd chmod chown command echo env grep ls mkdir mknod mktemp mount printf pwd read test unshare \
+unset -f [ cd chmod chown command echo env grep ls mkdir mknod mktemp mount printf pwd read test type unshare \
   : . break continue eval exec exit export readonly return set shift times trap unset  # imported (bash): dropped
 if [ -n "$_hide_pcset" ]; then POSIXLY_CORRECT=$_hide_pc; else unset POSIXLY_CORRECT; fi  # as it was
 _hide_neutral=; [ "$1" = -n ] && { _hide_neutral=1; shift; }
@@ -1208,7 +1208,7 @@ fi
 [ -n "${S:-}" ] || { echo "hide: NOT PROBED: S is not set: export S, the scratch directory" >&2; exit 4; }
 case $_hide_tool in
   */* | "" | mount | mknod | mkdir | chown | chmod)  # not a name, or one this script still runs after an overlay
-    echo "hide: NOT PROBED: '$_hide_tool' is not a command name this script can hide" >&2; exit 4 ;;
+    printf '%s\n' "hide: NOT PROBED: '$_hide_tool' is not a command name this script can hide" >&2; exit 4 ;;
 esac
 _hide_u=$(command -v unshare) && _hide_m=$(command -v mount) && _hide_k=$(command -v mknod) &&
   _hide_d=$(command -v mkdir) && _hide_co=$(command -v chown) && _hide_cm=$(command -v chmod) ||
@@ -1243,7 +1243,8 @@ exec "$_hide_u" -m /bin/sh -c '
       _hide_dir=${_hide_dir%?x}
       case $_hide_dir in //*) _hide_dir=/${_hide_dir#"${_hide_dir%%[!/]*}"} ;; esac  # bash keeps a leading //
       [ "$_hide_dir" != / ] ||  # every mount is inside it, and an overlay of / would hide them all
-        { echo "hide: NOT PROBED: the PATH entry $_hide_p is /, which this script will not overlay" >&2; exit 4; }
+        { printf "%s\n" "hide: NOT PROBED: the PATH entry $_hide_p is /, which this script will not overlay" >&2
+          exit 4; }
       case $_hide_dir in *[" ""	"\\,:\"]* | *"
 "*)  # mountinfo writes these escaped (\040); the options cannot carry a comma or a double quote; lowerdir splits at :
         printf "hide: NOT PROBED: the directory %s has a %s in its name\n" "$_hide_dir" \
@@ -1267,12 +1268,12 @@ $_hide_dir
   while :; do  # first the list, then the overlays: a whiteout must not change which entries qualify
     _hide_e=${_hide_rest%%:*}
     case $_hide_e in "~" | "~/"*) [ -n "${HOME:-}" ] ||  # bash would read the account'"'"'s home: not this script
-      { echo "hide: NOT PROBED: the PATH entry $_hide_e starts with ~ and HOME is not set" >&2; exit 4; } ;;
+      { printf "%s\n" "hide: NOT PROBED: the PATH entry $_hide_e starts with ~ and HOME is not set" >&2; exit 4; } ;;
     esac
     case $_hide_e in  # a leading ~: bash reads the home directory, other programs (execvp, Python) the name itself
       "~") _hide_entry "$HOME"; _hide_entry "~" ;;
       "~/"*) _hide_entry "$HOME/${_hide_e#"~/"}"; _hide_entry "$_hide_e" ;;
-      "~"*) echo "hide: NOT PROBED: the PATH entry $_hide_e names another home than HOME" >&2; exit 4 ;;
+      "~"*) printf "%s\n" "hide: NOT PROBED: the PATH entry $_hide_e names another home than HOME" >&2; exit 4 ;;
       -) _hide_entry ./- ;;  # a directory named -, not cd'"'"'s OLDPWD
       *) _hide_entry "$_hide_e" ;;
     esac
@@ -1282,7 +1283,7 @@ $_hide_dir
     [ -n "$_hide_dir" ] || continue
     while IFS=" " read -r _hide_x _hide_x _hide_x _hide_x _hide_point _hide_x; do  # a mount inside the directory:
       case $_hide_point in "${_hide_dir%/}"/*)  # the overlay would show what lies beneath it
-        echo "hide: NOT PROBED: a mount at $_hide_point, inside $_hide_dir" >&2; exit 4 ;;
+        printf "%s\n" "hide: NOT PROBED: a mount at $_hide_point, inside $_hide_dir" >&2; exit 4 ;;
       esac
     done < /proc/self/mountinfo
     _hide_n=$((_hide_n + 1))
@@ -1317,7 +1318,7 @@ $_hide_dir
 $_hide_list
 _HIDE_LIST_
   [ "$_hide_n" -gt 0 ] ||
-    { echo "hide: NOT PROBED: no PATH directory holds $_hide_tool: nothing to hide" >&2; exit 4; }
+    { printf "%s\n" "hide: NOT PROBED: no PATH directory holds $_hide_tool: nothing to hide" >&2; exit 4; }
   CDPATH= cd -P -- "$_hide_here" || _hide_fail "enter the working directory again"  # through the overlays
   if [ -n "$_hide_pwdset" ]; then PWD=$_hide_pwd; else unset PWD; fi  # as CMD would have had them
   if [ -n "$_hide_oldset" ]; then OLDPWD=$_hide_old; else unset OLDPWD; fi
@@ -1325,14 +1326,15 @@ _HIDE_LIST_
   if [ -z "$_hide_neutral" ]; then  # found by neither the POSIX lookup nor bash'"'"'s, which reads ~ in PATH
     _hide_hit=$(command -v "$_hide_tool") || _hide_hit=  # a file only: a builtin of that name (kill) is not one
     case $_hide_hit in */*) ;; *) _hide_hit= ;; esac
-    if [ -n "$_hide_hit" ] || { [ -x /bin/bash ] && /bin/bash -c "type -P \"\$0\"" "$_hide_tool" > /dev/null; }; then
+    if [ -n "$_hide_hit" ] || { [ -x /bin/bash ] &&  # no BASH_ENV read: a function of its own would answer for type
+        BASH_ENV= ENV= /bin/bash -c "type -P \"\$0\"" "$_hide_tool" > /dev/null; }; then
       _hide_fail "hide $_hide_tool: still found"
     fi
     case $_hide_list in *"
 $_hide_here
 "*) if [ -e "./$_hide_tool" ]; then _hide_fail "hide ./$_hide_tool"; fi ;; esac
   fi
-  echo "hide: $_hide_n directories overlaid${_hide_neutral:+ (the neutral control)}; running CMD" >&2
+  printf "%s\n" "hide: $_hide_n directories overlaid${_hide_neutral:+ (the neutral control)}; running CMD" >&2
   exec "$@"' sh "$_hide_m" "$_hide_k" "$_hide_d" "$_hide_t" "$_hide_tool" "$_hide_orig" "$_hide_neutral" \
   "$_hide_co" "$_hide_cm" "$@"
 ```
@@ -1373,19 +1375,20 @@ for any command a shell starts: `IFS` reset to its default, `SHLVL`, `_`, `PWD` 
 unset or named another, and, where `/bin/sh` is dash, entries whose names are not shell names dropped (exported bash
 functions, `BASH_FUNC_f%%`, among them). Run by bash, it first drops every exported function named like a command it
 runs, or like a special builtin (it sets `POSIXLY_CORRECT` for that step, an assignment no function can intercept, so
-that `unset` comes before any function, then puts it back as it was): neither the script nor the command runs one. Its
-own inner shell is `/bin/sh`, so running hide.sh from bash does not keep them: where the command needs one, pass it
-another way (a file the command reads, or a wrapper that defines it); the script's own names all start `_hide_`, and it
-puts PATH, PWD and OLDPWD back. A PATH entry with a leading `~` is read both ways: as bash reads it, as HOME, and as
-other programs (`execvp`, Python's `subprocess`) do, as a directory named `~`. The script's verdict is a line on
-standard error that starts `hide:`. `NOT PROBED` (exit 4: not root, no namespace or overlayfs, S not exported, a mount
-inside a directory it would overlay, `/` as a directory to overlay, a name starting `_hide_` in the environment, a
-`~user` entry, a `~` entry with HOME unset or empty, an entry that cannot be searched, no PATH directory holding the
-tool, an entry of the tool's name that is a directory, a directory to overlay, or an S, whose name has a space, tab,
-newline, backslash, comma, colon or double quote, which `/proc/self/mountinfo` writes escaped, the overlay's options
-cannot carry (a double quote is read as quoting them), or `lowerdir` reads as a separator) and `could not` (exit 3) mean
-the command did not run; `hide: ... running CMD` is printed just before the shell execs the command, so it says the
-command was tried, not that it started: one that cannot start exits from that shell (not found: 127, not executable:
+that `unset` comes before any function, then puts it back as it was): neither the script nor the command runs one, and
+its last lookup, by bash, reads no `BASH_ENV`. Its messages print their text with `printf`, so a backslash in a name is
+shown as it is. Its own inner shell is `/bin/sh`, so running hide.sh from bash does not keep them: where the command
+needs one, pass it another way (a file the command reads, or a wrapper that defines it); the script's own names all
+start `_hide_`, and it puts PATH, PWD and OLDPWD back. A PATH entry with a leading `~` is read both ways: as bash reads
+it, as HOME, and as other programs (`execvp`, Python's `subprocess`) do, as a directory named `~`. The script's verdict
+is a line on standard error that starts `hide:`. `NOT PROBED` (exit 4: not root, no namespace or overlayfs, S not
+exported, a mount inside a directory it would overlay, `/` as a directory to overlay, a name starting `_hide_` in the
+environment, a `~user` entry, a `~` entry with HOME unset or empty, an entry that cannot be searched, no PATH directory
+holding the tool, an entry of the tool's name that is a directory, a directory to overlay, or an S, whose name has a
+space, tab, newline, backslash, comma, colon or double quote, which `/proc/self/mountinfo` writes escaped, the overlay's
+options cannot carry (a double quote is read as quoting them), or `lowerdir` reads as a separator) and `could not` (exit
+3) mean the command did not run; `hide: ... running CMD` is printed just before the shell execs the command, so it says
+the command was tried, not that it started: one that cannot start exits from that shell (not found: 127, not executable:
 126), with the shell's message after the line, so show that the test itself ran (its own output) before reading its
 result. Otherwise the exit status is the command's own (pytest's 4 for a usage error stays pytest's).
 
