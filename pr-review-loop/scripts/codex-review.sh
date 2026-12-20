@@ -31,6 +31,10 @@ done
 [ -n "$repo" ] && [ -n "$pr" ] || { echo "usage: codex-review.sh <owner/repo> <pr> [--note t] [--timeout s] [--no-post]" >&2; exit 5; }
 command -v gh >/dev/null || { echo "gh not installed" >&2; exit 5; }
 
+# gh api prints the error body (rate limit, 404, 5xx) on stdout when a call fails, --jq or not.
+# Pass output on only when the call succeeded, so an error is never read as a review id or a +1.
+api() { local out; out=$(gh api "$@") || return 1; [ -z "$out" ] || printf '%s\n' "$out"; }
+
 state=$(gh pr view "$pr" -R "$repo" --json state,headRefOid --jq '.state + " " + .headRefOid') || exit 5
 set -- $state
 [ "$1" = "OPEN" ] || { echo "PR $repo#$pr is $1, not OPEN" >&2; exit 5; }
@@ -45,8 +49,10 @@ Please review head \`$head\`."
 $note"
   req=$(gh api "repos/$repo/issues/$pr/comments" -f body="$body" --jq '(.id|tostring) + " " + .created_at') || exit 5
 else
-  req=$(gh api --paginate "repos/$repo/issues/$pr/comments" \
-        --jq '.[] | select(.body|test("^@codex review")) | (.id|tostring) + " " + .created_at + " " + ((.body|capture("Please review head `(?<s>[0-9a-f]{40})`").s) // "none")' | tail -n 1)
+  reqs=$(api --paginate "repos/$repo/issues/$pr/comments" \
+        --jq '.[] | select(.body|test("^@codex review")) | (.id|tostring) + " " + .created_at + " " + ((.body|capture("Please review head `(?<s>[0-9a-f]{40})`").s) // "none")') \
+    || { echo "cannot read the PR's comments" >&2; exit 5; }
+  req=$(printf '%s\n' "$reqs" | tail -n 1)
   [ -n "$req" ] || { echo "no existing @codex review comment" >&2; exit 5; }
   # A resumed request counts only for the head it named: an answer to it says nothing about a later push.
   req_head="${req##* }"
@@ -65,19 +71,20 @@ while :; do
   if [ "$now_head" != "$head" ]; then echo "MOVED: head is now $now_head (was $head)"; exit 4; fi
 
   # 1. A review on this head after the request = findings.
-  rid=$(gh api --paginate "repos/$repo/pulls/$pr/reviews" --jq \
+  rid=$(api --paginate "repos/$repo/pulls/$pr/reviews" --jq \
     ".[] | select(.user.login==\"$BOT\" and .commit_id==\"$head\" and .submitted_at > \"$since\") | .id" 2>/dev/null | tail -n 1)
   if [ -n "$rid" ]; then
     echo "FINDINGS: Codex review $rid on $head"
-    gh api --paginate "repos/$repo/pulls/$pr/comments" --jq \
-      ".[] | select(.pull_request_review_id==$rid and .user.login==\"$BOT\") | \"--- id=\(.id) \(.path):\(.line // .original_line)\n\(.body)\n\""
+    api --paginate "repos/$repo/pulls/$pr/comments" --jq \
+      ".[] | select(.pull_request_review_id==$rid and .user.login==\"$BOT\") | \"--- id=\(.id) \(.path):\(.line // .original_line)\n\(.body)\n\"" \
+      || echo "(could not read the inline comments; open review $rid on the PR)"
     exit 1
   fi
 
   # 2. Issue comments by Codex after the request (the running summary comment is older and only edited).
   # The summary comment ("codex-pull-request-review-summary") is a live status board, created on
   # a PR's first review and edited after: read its state, never treat it as a reply.
-  state=$(gh api --paginate "repos/$repo/issues/$pr/comments" --jq \
+  state=$(api --paginate "repos/$repo/issues/$pr/comments" --jq \
     ".[] | select(.user.login==\"$BOT\" and (.body|contains(\"codex-pull-request-review-summary\"))) | .body" 2>/dev/null \
     | grep -o 'codex-review-state:v1 {.*}' | head -n 1 | sed 's/^codex-review-state:v1 //')
   if [ -n "$state" ]; then
@@ -87,7 +94,7 @@ while :; do
       echo "CLEAN: Codex review state says no findings on $head (status ${2:-})"; exit 0
     fi
   fi
-  comments=$(gh api --paginate "repos/$repo/issues/$pr/comments" --jq \
+  comments=$(api --paginate "repos/$repo/issues/$pr/comments" --jq \
     ".[] | select(.user.login==\"$BOT\" and .created_at > \"$since\" and (.body|contains(\"codex-pull-request-review-summary\")|not)) | .body + \"\n<<END>>\"" 2>/dev/null)
   if [ -n "$comments" ]; then
     if printf '%s' "$comments" | grep -q "Didn't find any major issues" && printf '%s' "$comments" | grep -qi "$short"; then
@@ -100,7 +107,7 @@ while :; do
   fi
 
   # 3. A +1 reaction by Codex on the request comment = clean.
-  plus=$(gh api "repos/$repo/issues/comments/$req_id/reactions" --jq \
+  plus=$(api "repos/$repo/issues/comments/$req_id/reactions" --jq \
     ".[] | select(.user.login==\"$BOT\" and .content==\"+1\") | .id" 2>/dev/null | head -n 1)
   if [ -n "$plus" ]; then echo "CLEAN: Codex reacted +1 on head $head"; exit 0; fi
 
