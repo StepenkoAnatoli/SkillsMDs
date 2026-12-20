@@ -1081,14 +1081,14 @@ if len(sys.argv) != 3 or sys.stdout is None:  # a usage error, or no stdout to r
 old, new = load(sys.argv[1]), load(sys.argv[2])
 changed = [n for n in sorted(new) if n in old and old[n] != new[n]]
 missing = sorted(old.keys() - new.keys())
-try:
-    for n in changed:
-        print(f"{n}: was {old[n]}, now {new[n]}")
-    for n in missing:
-        print(f"{n}: not rerun")
-    print(f"{len(new.keys() & old.keys())} compared, {len(changed)} changed, {len(new.keys() - old.keys())} new")
+report = [f"{n}: was {old[n]}, now {new[n]}" for n in changed] + [f"{n}: not rerun" for n in missing]
+report.append(f"{len(new.keys() & old.keys())} compared, {len(changed)} changed, {len(new.keys() - old.keys())} new")
+data = "".join(line + "\n" for line in report).encode(sys.stdout.encoding or "utf-8", errors="backslashreplace")
+try:  # written to the descriptor, each byte accounted for: a buffered or unbuffered write can lose it silently
     sys.stdout.flush()
-except OSError as error:  # the report did not reach its reader (a full disk, a closed pipe): not exit 1
+    while data:
+        data = data[os.write(sys.stdout.fileno(), data):]  # BlockingIOError (a full nonblocking pipe) is an OSError
+except OSError as error:  # the report did not reach its reader (a full disk, a closed or full pipe): not exit 1
     say(f"compare_runs.py: could not write the report: {error.strerror or error}")
     os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())  # else the flush at exit fails again: exit 120
     sys.exit(2)
