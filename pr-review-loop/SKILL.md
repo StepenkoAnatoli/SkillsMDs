@@ -77,6 +77,14 @@ All on the same SHA: Codex CLEAN, break-test clean, head unchanged since both.
 2. `gh pr view "$PR" -R "$REPO" --json mergeable,mergeStateStatus,reviewDecision,headRefOid` -
    `MERGEABLE`, not `CHANGES_REQUESTED`, head still the SHA. If the base moved and the PR is
    behind or conflicting, merge or rebase the base in, push, and go back to step 2.
+   If it is `BLOCKED` with checks green, look for unresolved review threads (the base may
+   require conversation resolution):
+   ```
+   gh api graphql -f query='{repository(owner:"<owner>",name:"<repo>"){pullRequest(number:<n>){reviewThreads(first:100){nodes{id isResolved comments(first:1){nodes{author{login}}}}}}}}'
+   ```
+   Resolve only Codex's threads whose finding you fixed and replied to
+   (`gh api graphql -f query='mutation{resolveReviewThread(input:{threadId:"<id>"}){thread{isResolved}}}'`).
+   A human's thread, or a finding you disputed, is not yours to resolve: stop and ask.
 3. Comment on the PR: "Codex clean on `<sha>` (round N), break-test clean on `<sha>` (report:
    <path>). Merging."
 4. `gh pr merge "$PR" -R "$REPO" --merge --match-head-commit "<sha>"` (use `--squash`/`--rebase`
