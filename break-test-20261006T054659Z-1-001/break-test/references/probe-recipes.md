@@ -1009,13 +1009,18 @@ command after it, so the shell, not the code under test, is the namespace's firs
 ```sh
 mkdir -p "$S/u/tree" "$S/u/tmp" && chown -R 1000:1000 "$S/u"
 py=$(python3 -c "import sys; print(sys.executable)")  # absolute, the interpreter itself: a venv's link, not a shim
-p=$py n=0  # each link on the way to the interpreter, and each one's directory resolved, kept out of /mnt
-while d=$(cd -P -- "${p%/*}/" 2> /dev/null && pwd -P); do
-  case $p:$d/ in /mnt:* | /mnt/*:* | *:/mnt/*)
-    echo "NOT PROBED: $py is under /mnt, which this run mounts over"; exit 4 ;;
-  esac
-  [ -L "$p" ] && [ "$n" -lt 40 ] || break
-  l=$(readlink -- "$p") && case $l in /*) p=$l ;; *) p=$d/$l ;; esac; n=$((n + 1))
+rest=$py res= n=0  # resolved one component at a time: every path a link leads through is kept out of /mnt
+while [ -n "$rest" ]; do
+  while case $rest in /*) true ;; *) false ;; esac; do rest=${rest#/}; done
+  c=${rest%%/*}; case $rest in */*) rest=${rest#*/} ;; *) rest= ;; esac
+  case $c in "" | .) continue ;; ..) res=${res%/*}; continue ;; esac
+  case $res/$c in /mnt | /mnt/*) echo "NOT PROBED: $py is under /mnt, which this run mounts over"; exit 4 ;; esac
+  if [ -L "$res/$c" ] && [ "$n" -lt 40 ]; then  # a link: its target walked in its place, from / or from here
+    l=$(readlink -- "$res/$c") && n=$((n + 1)) || break
+    case $l in /*) res= ;; esac; rest=$l/$rest
+  else
+    res=$res/$c
+  fi
 done
 unshare -pf --mount-proc --kill-child=SIGKILL bash -c '
   mount --bind "$0" /mnt && cd /mnt/tree || exit 3
