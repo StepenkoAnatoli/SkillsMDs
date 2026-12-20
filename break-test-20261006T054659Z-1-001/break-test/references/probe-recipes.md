@@ -824,9 +824,9 @@ class _Prctl:
     def __init__(self, real):
         object.__setattr__(self, "_real", real)
 
-    def __call__(self, *args):
+    def __call__(self, *args, **kwargs):  # keywords too: ctypes accepts them on an untyped function
         if MATCH is None:
-            return self._real(*args)
+            return self._real(*args, **kwargs)
         real = self._real
         if real.argtypes is not None or real.errcheck is not None or real.restype is not ctypes.c_int:
             _refuse("cannot answer through a typed prctl: ctypes converts the values first")
@@ -834,8 +834,8 @@ class _Prctl:
         if option is None:
             _refuse("cannot tell which option this call passes: pass it as an int in C int range")
         if option != MATCH:
-            return real(*args)
-        if len(args) != 5 or any(_c_int(a) is None for a in args):
+            return real(*args, **kwargs)
+        if len(args) != 5 or kwargs or any(_c_int(a) is None for a in args):
             _refuse("answers only prctl(option, arg2, arg3, arg4, arg5), five C ints, as a policy would")
         type(self).answered += 1
         _record(f"answered prctl({MATCH}, ...)")
@@ -889,13 +889,13 @@ if shim.MATCH is not None:  # a c_int subclass whose value says another number t
 echo "log: $(grep -c ' answered' prctl.log) answered, $(grep -c ' refused' prctl.log) refused"
 ```
 
-It prints `0 0 answered 2 dumpable 1 same object True`, `a c_int subclass: TypeError, dumpable 1` and `log: 2
-answered, 1 refused`; with `None` for the last `4`, `0 0 answered 0 dumpable 0 same object True` and `log: 0
-answered, 0 refused`. While it is active, a call through a typed prctl (`argtypes`, `errcheck` or a `restype` of its own: a
-`c_ubyte` would turn 260 into 4) raises `TypeError`, as do a call whose option is passed in another form (`2**32 + 4`,
-which the native call would receive as 4, or a `c_int` subclass whose `value` says another number than ctypes passes)
-and a matched call that is not five C ints (`1 << 100`, a string, two arguments, 1025 of them); the state is then left
-as it was.
+It prints `0 0 answered 2 dumpable 1 same object True`, `a c_int subclass: TypeError, dumpable 1` and `log: 2 answered,
+1 refused`; with `None` for the last `4`, `0 0 answered 0 dumpable 0 same object True` and `log: 0 answered, 0 refused`.
+While it is active, a call through a typed prctl (`argtypes`, `errcheck` or a `restype` of its own: a `c_ubyte` would
+turn 260 into 4) raises `TypeError`, as do a call whose option is passed in another form (`2**32 + 4`, which the native
+call would receive as 4, or a `c_int` subclass whose `value` says another number than ctypes passes) and a matched call
+that is not five C ints (`1 << 100`, a string, two arguments, 1025 of them, a keyword argument); every other call,
+keywords included, goes to the real function unchanged; the state is then left as it was.
 
 This models the answer, not the mechanism. Where the mechanism matters, install a real filter. A filter binds the
 thread that installs it and every thread and process that thread starts afterwards (not threads already running), so
