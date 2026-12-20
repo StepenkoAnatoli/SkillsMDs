@@ -999,9 +999,11 @@ run's lines with this run's:
 # $S/compare_runs.py OLD NEW: each file has one tab-separated line per run: its name, its outcome (passed, skipped,
 # failed), the reason's whole text, and what it left running (a backslash, tab, newline and carriage return in a field
 # written as \\, \t, \n and \r). Prints each run whose line changed, and the runs OLD had that NEW lacks; exit 1 if any.
-# A file with a line of another shape (an empty line is allowed), or a name twice, is refused: exit 2.
-import sys
+# A file with a line of another shape (an empty line is allowed), a backslash in a field that is not one of those
+# escapes, or a name twice, is refused: exit 2.
+import re, sys
 
+ESCAPED = re.compile(r"(?:[^\\]|\\[\\tnr])*")  # a field: no backslash but \\, \t, \n and \r
 sys.stdout.reconfigure(errors="backslashreplace")  # a reason in UTF-8, printed under an ASCII locale: never a crash
 OUTCOMES = ("passed", "skipped", "failed")
 
@@ -1012,7 +1014,8 @@ def load(path):
         if line in ("\n", ""):  # an empty line; one of spaces or tabs is not a record, and is refused below
             continue
         fields = line.rstrip("\n").split("\t")  # lines end at \n alone: a raw \r stays in its field, and is refused
-        if len(fields) != 4 or not fields[0] or fields[1] not in OUTCOMES or "\r" in line:
+        if (len(fields) != 4 or not fields[0] or fields[1] not in OUTCOMES or "\r" in line
+                or not all(ESCAPED.fullmatch(f) for f in fields)):
             print(f"{path}:{number}: not a record (name, outcome, reason, left running): {line!r}", file=sys.stderr)
             sys.exit(2)
         if fields[0] in runs:
@@ -1034,8 +1037,9 @@ sys.exit(1 if changed or missing else 0)
 ```
 
 A changed line is not a failure by itself: a fix can change a reason's text. Each one is read and explained in the
-report. A damaged file (a line of another shape, one of only spaces or tabs among them, a raw carriage return, or a name
-recorded twice) is refused with exit 2, so it cannot read as unchanged.
+report. A damaged file (a line of another shape, one of only spaces or tabs among them, a raw carriage return, a
+backslash that is not one of the four escapes, a lone one at a field's end included, or a name recorded twice) is
+refused with exit 2, so it cannot read as unchanged.
 
 **A stand-in probed where the real case is unavailable (step 2).** Where the test's case for the real condition needs
 a tool (`unshare` for a namespace, say), make that tool absent and run the regression against the stand-in. Links to
