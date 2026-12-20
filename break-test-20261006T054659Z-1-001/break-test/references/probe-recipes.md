@@ -793,9 +793,9 @@ Here `prctl(PR_SET_DUMPABLE, ...)` answers 0 and is not made:
 # still shows there, and so do answers and refusals in other processes the shim acts in.
 import ctypes
 import os
-import sys
 
 MATCH = 4  # PR_SET_DUMPABLE
+LOG_LOST = 0  # lines BT_PRCTL_LOG did not get: nonzero means the log is not the whole record
 _Real = ctypes.CDLL
 
 
@@ -808,14 +808,19 @@ def _c_int(a):  # the C int a native int parameter receives from A, where that i
 
 
 def _record(line):
+    global LOG_LOST
     path = os.environ.get("BT_PRCTL_LOG")
     if path:
         try:
             with open(path, "a") as log:
                 log.write(f"{os.getpid()} {line}\n")
-        except OSError as error:  # the answer or refusal stands; the log is incomplete, and says so on stderr
-            print(f"prctl_shim: BT_PRCTL_LOG {path}: {error.strerror or error}: this line is not in it: {line}",
-                  file=sys.stderr)
+        except OSError as error:  # the answer or refusal stands; the log is incomplete: LOG_LOST counts it, and
+            LOG_LOST += 1             # stderr says so where it can
+            try:  # straight to descriptor 2: a buffered write that failed would fail again at exit (status 120)
+                os.write(2, f"prctl_shim: BT_PRCTL_LOG {path}: {error.strerror or error}: not logged: {line}\n"
+                         .encode())
+            except OSError:
+                pass
 
 
 def _refuse(why):
@@ -874,9 +879,10 @@ library loaded before it, or one loaded through a name bound to the class before
 replaces the class, so `isinstance(lib, ctypes.CDLL)` is false for a library loaded any of those other ways. Check that
 the code's call site is one it covers, and that the answer was given: count the answers, and read the real state back. A
 refusal raises `TypeError`, which the code under test may catch (`except Exception`) and then take another branch, so
-name a file in `BT_PRCTL_LOG` and read it after the run (one the shim cannot write is said on standard error, each line
-it lost with it, and the answer or refusal is given all the same): a `refused` line means the run did not model the
-policy, whatever its outcome, and the `answered` lines count answers in every process the shim acted in. The neutral
+name a file in `BT_PRCTL_LOG` and read it after the run (one the shim cannot write is counted in `shim.LOG_LOST` and
+said on standard error where it can be, each line it lost with it, and the answer or refusal is given all the same; read
+`LOG_LOST` too, since a log with lines missing reads as fewer refusals): a `refused` line means the run did not model
+the policy, whatever its outcome, and the `answered` lines count answers in every process the shim acted in. The neutral
 control is the same shim with `MATCH = None`, under which every call is made and the state changes:
 
 ```sh
@@ -988,18 +994,20 @@ command after it, so the shell, not the code under test, is the namespace's firs
 
 ```sh
 mkdir -p "$S/u/tree" "$S/u/tmp" && chown -R 1000:1000 "$S/u"
+py=$(command -v python3) && case $py in /*) ;; *) py=$PWD/$py ;; esac  # absolute, its last link kept (a venv's)
 unshare -pf --mount-proc --kill-child=SIGKILL bash -c '
   mount --bind "$0" /mnt && cd /mnt/tree || exit 3
   setpriv --reuid=1000 --regid=1000 --clear-groups env -i PATH=/usr/bin:/bin HOME=/mnt/tmp \
     "$1" -c "import os; print(\"uid\", os.getuid(), \"pid\", os.getpid(), \"cwd\", os.getcwd())"
-  rc=$?; echo "rc=$rc"; exit "$rc"' "$S/u" "$(command -v python3)"  # the interpreter under test, by its path
+  rc=$?; echo "rc=$rc"; exit "$rc"' "$S/u" "$py"  # the interpreter under test, by its path
 ```
 
-It prints `uid 1000 pid 3 cwd /mnt/tree` and `rc=0`, run by the interpreter passed by its path (`env -i`'s PATH would
-choose `/usr/bin`'s otherwise, which need not be the one under test, and uid 1000 must be able to reach it), and
-`unshare` exits with the command's status. It needs root where it starts (creating the PID and mount namespaces, and the
-bind mount, take `CAP_SYS_ADMIN`); as an ordinary user `unshare` fails with `Operation not permitted`, and the probe is
-then NOT PROBED with that message, never a pass.
+It prints `uid 1000 pid 3 cwd /mnt/tree` and `rc=0`, run by the interpreter passed by its absolute path, made so before
+`cd /mnt/tree` (a relative one from a `.` in PATH would name another file there; `env -i`'s PATH would choose
+`/usr/bin`'s otherwise, which need not be the one under test, and uid 1000 must be able to reach it), and `unshare`
+exits with the command's status. It needs root where it starts (creating the PID and mount namespaces, and the bind
+mount, take `CAP_SYS_ADMIN`); as an ordinary user `unshare` fails with `Operation not permitted`, and the probe is then
+NOT PROBED with that message, never a pass.
 
 Against the host's `/proc`, as an ordinary user and as CI runs one, use a mount namespace alone (`unshare -m`, which needs root as well). In a
 user namespace that maps only that uid (`unshare --user --map-current-user`, util-linux 2.38 or later), a check that
@@ -1021,6 +1029,19 @@ run's lines with this run's:
 # is refused: exit 2.
 import os, re, sys
 
+
+def say(message):  # a diagnostic, best effort: a stream that cannot be written must not turn exit 2 into 120
+    if sys.stderr is None:
+        return
+    try:
+        print(message, file=sys.stderr, flush=True)
+    except (OSError, ValueError):
+        try:
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stderr.fileno())  # else the flush at exit fails again
+        except (OSError, ValueError):
+            pass
+
+
 if sys.stdout is not None:
     sys.stdout.reconfigure(errors="backslashreplace")  # a reason in UTF-8, printed under an ASCII locale: never a crash
 ESCAPED = re.compile(r"(?:[^\\]|\\[\\tnr])*")  # a field: no backslash but \\, \t, \n and \r
@@ -1032,10 +1053,10 @@ def load(path):
         with open(path, encoding="utf-8", errors="surrogateescape", newline="\n") as source:
             lines = source.readlines()
     except OSError as error:  # missing or unreadable: no comparison was made, so not exit 1 (a change)
-        print(f"{path}: cannot be read: {error.strerror or error}", file=sys.stderr)
+        say(f"{path}: cannot be read: {error.strerror or error}")
         sys.exit(2)
     if not any(line != "\n" for line in lines) or lines[0].startswith("\ufeff"):  # nothing recorded, or a BOM
-        print(f"{path}: no record, or a byte order mark before the first: refused", file=sys.stderr)
+        say(f"{path}: no record, or a byte order mark before the first: refused")
         sys.exit(2)
     runs = {}
     for number, line in enumerate(lines, 1):
@@ -1044,17 +1065,17 @@ def load(path):
         fields = line.rstrip("\n").split("\t")  # lines end at \n alone: a raw \r stays in its field, and is refused
         if (len(fields) != 4 or not fields[0] or fields[1] not in OUTCOMES or "\r" in line
                 or not all(ESCAPED.fullmatch(f) for f in fields)):
-            print(f"{path}:{number}: not a record (name, outcome, reason, left running): {line!r}", file=sys.stderr)
+            say(f"{path}:{number}: not a record (name, outcome, reason, left running): {line!r}")
             sys.exit(2)
         if fields[0] in runs:
-            print(f"{path}:{number}: {fields[0]} recorded twice", file=sys.stderr)
+            say(f"{path}:{number}: {fields[0]} recorded twice")
             sys.exit(2)
         runs[fields[0]] = fields[1:]
     return runs
 
 
 if len(sys.argv) != 3 or sys.stdout is None:  # a usage error, or no stdout to report on: no comparison
-    print("usage: compare_runs.py OLD NEW, with a standard output", file=sys.stderr)
+    say("usage: compare_runs.py OLD NEW, with a standard output")
     sys.exit(2)
 old, new = load(sys.argv[1]), load(sys.argv[2])
 changed = [n for n in sorted(new) if n in old and old[n] != new[n]]
@@ -1067,7 +1088,7 @@ try:
     print(f"{len(new.keys() & old.keys())} compared, {len(changed)} changed, {len(new.keys() - old.keys())} new")
     sys.stdout.flush()
 except OSError as error:  # the report did not reach its reader (a full disk, a closed pipe): not exit 1
-    print(f"compare_runs.py: could not write the report: {error.strerror or error}", file=sys.stderr)
+    say(f"compare_runs.py: could not write the report: {error.strerror or error}")
     os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())  # else the flush at exit fails again: exit 120
     sys.exit(2)
 sys.exit(1 if changed or missing else 0)
@@ -1237,14 +1258,15 @@ and the control overlays the same ones. A write into an overlaid directory goes 
 when the run ends. The command gets the environment it was given, in both runs, apart from what a shell changes on the
 way, as for any command a shell starts: `IFS` reset to its default, `SHLVL`, `_`, `PWD` set to the working directory
 when it was unset or named another, and, where `/bin/sh` is dash, entries whose names are not shell names dropped
-(exported bash functions, `BASH_FUNC_f%%`, among them). Run hide.sh from bash, or pass such an entry another way, where
-the command needs one; the script's own names all start `_hide_`, and it puts PATH, PWD and OLDPWD back. A PATH entry
-with a leading `~` is read both ways: as bash reads it, as HOME, and as other programs (`execvp`, Python's `subprocess`)
-do, as a directory named `~`. The script's verdict is a line on standard error that starts `hide:`. `NOT PROBED` (exit
-4: not root, no namespace or overlayfs, S not exported, a mount inside a directory it would overlay, a name starting
-`_hide_` in the environment, a `~user` entry, a `~` entry with HOME unset or empty, an entry that cannot be searched, no
-PATH directory holding the tool, an entry of the tool's name that is a directory, a directory to overlay whose name has
-a space, tab, newline, backslash or comma, which `/proc/self/mountinfo` writes escaped or the overlay's options cannot
+(exported bash functions, `BASH_FUNC_f%%`, among them). Its own inner shell is `/bin/sh`, so running hide.sh from bash
+does not keep them: where the command needs one, pass it another way (a file the command reads, or a wrapper that
+defines it); the script's own names all start `_hide_`, and it puts PATH, PWD and OLDPWD back. A PATH entry with a
+leading `~` is read both ways: as bash reads it, as HOME, and as other programs (`execvp`, Python's `subprocess`) do, as
+a directory named `~`. The script's verdict is a line on standard error that starts `hide:`. `NOT PROBED` (exit 4: not
+root, no namespace or overlayfs, S not exported, a mount inside a directory it would overlay, a name starting `_hide_`
+in the environment, a `~user` entry, a `~` entry with HOME unset or empty, an entry that cannot be searched, no PATH
+directory holding the tool, an entry of the tool's name that is a directory, a directory to overlay whose name has a
+space, tab, newline, backslash or comma, which `/proc/self/mountinfo` writes escaped or the overlay's options cannot
 carry) and `could not` (exit 3) mean the command did not run; after `hide: ... running CMD`, the exit status is the
 command's own (pytest's 4 for a usage error stays pytest's).
 
