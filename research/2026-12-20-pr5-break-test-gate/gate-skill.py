@@ -63,13 +63,13 @@ crlf = os.path.join(WORK, "crlf-self-test.md")
 with open(crlf, "wb") as f:
     f.write(b"a\r\n")
 check("line endings: the check sees a CRLF file (R56-F2)", not lf_only(crlf))
-def attr_mismatches(tree):  # the files git must keep LF, and what git applies to each that is not text: set, eol: lf
+def attr_mismatches(tree, env=None):  # the files git must keep LF; each attribute git applies that is not text, eol=lf
     roots = [os.path.join(tree, "break-test-20261006T054659Z-1-001", "break-test"),
              os.path.join(tree, "research", "2026-12-20-pr5-break-test-gate")]  # the kept gate too (autocrlf)
     files = sorted(os.path.relpath(os.path.join(d, f), tree) for r in roots if os.path.isdir(r)
                    for d, _, fs in os.walk(r) for f in fs)  # R67-F1: every file below, not one level
     p = subprocess.run(["git", "-C", tree, "check-attr", "-z", "text", "eol", "--"] + files,
-                       capture_output=True, stdin=subprocess.DEVNULL)  # R65-F1: what git applies; R66-F1: -z, so a
+                       capture_output=True, stdin=subprocess.DEVNULL, env=env)  # R65-F1: what git applies; R66-F1: -z: a
     fields = p.stdout.decode("utf-8", "surrogateescape").split("\0")[:-1]  # name is not quoted
     got = sorted(tuple(fields[k:k + 3]) for k in range(0, len(fields), 3))
     want = sorted((f, a, v) for f in files for a, v in (("text", "set"), ("eol", "lf")))
@@ -83,12 +83,16 @@ check(".gitattributes keeps the skill and the kept gate LF, as git applies it to
       bad_attrs == [], str(bad_attrs[:4]))
 
 
-def attr_fixture(name, rule, extra):  # R68-F1: the counterexamples of rounds 65 to 67, kept as repositories of their own
+def attr_fixture(name, rule, extra):  # R68-F1: the counterexamples of rounds 65 to 67, as repositories of their own
     repo = os.path.join(WORK, "attr-" + name)
     gate = os.path.join(repo, "research", "2026-12-20-pr5-break-test-gate")
     os.makedirs(os.path.join(repo, "break-test-20261006T054659Z-1-001", "break-test"), exist_ok=True)
     os.makedirs(gate, exist_ok=True)
-    run(["git", "init", "-q", repo])
+    home = os.path.join(WORK, "attr-home")  # R69-F1: no user, system or XDG config or attributes reach the fixtures
+    os.makedirs(home, exist_ok=True)
+    fenv = dict(os.environ, HOME=home, XDG_CONFIG_HOME=home, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+                GIT_ATTR_NOSYSTEM="1")
+    run(["git", "init", "-q", repo], env=fenv)
     with open(os.path.join(repo, ".gitattributes"), "w") as f:
         f.write("break-test-20261006T054659Z-1-001/** text eol=lf\n" + rule)
     with open(os.path.join(repo, "break-test-20261006T054659Z-1-001", "break-test", "SKILL.md"), "w") as f:
@@ -97,7 +101,7 @@ def attr_fixture(name, rule, extra):  # R68-F1: the counterexamples of rounds 65
         os.makedirs(os.path.dirname(os.path.join(gate, rel)), exist_ok=True)
         with open(os.path.join(gate, rel), "w") as f:
             f.write(body)
-    return attr_mismatches(repo)
+    return attr_mismatches(repo, fenv)
 
 
 GATE_RULE = "research/2026-12-20-pr5-break-test-gate/** text eol=lf\n"

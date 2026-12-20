@@ -90,4 +90,4 @@ Each row is one check in `gate-skill.py`, named by the identifier of the finding
 | .gitattributes keeps the skill and the kept gate LF, as git applies it to each file (R65-F1, R66-F1) | R65-F1: GPT round 65, on c0d10d9; R66-F1: GPT round 66, on a394204; R67-F1: GPT round 67, on 5a19745 |
 | attributes: a non-ASCII name with the right attributes passes (R66-F1 fixture) | R66-F1: GPT round 66, on a394204; R68-F1: GPT round 68, on 01f7205 |
 | attributes: a nested file git makes CRLF is caught (R67-F1 fixture) | R67-F1: GPT round 67, on 5a19745; R68-F1: GPT round 68, on 01f7205 |
-| attributes: a commented-out rule is caught (R65-F1 fixture) | R65-F1: GPT round 65, on c0d10d9; R68-F1: GPT round 68, on 01f7205 |
+| attributes: a commented-out rule is caught (R65-F1 fixture) | R65-F1: GPT round 65, on c0d10d9; R68-F1: GPT round 68, on 01f7205; R69-F1: GPT round 69, on d38af6a |
