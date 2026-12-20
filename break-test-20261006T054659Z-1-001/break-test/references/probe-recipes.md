@@ -1026,7 +1026,8 @@ mkdir -p "$S/u/tree" "$S/u/tmp" && chown -R 1000:1000 "$S/u"
 py=$(python3 -c "import sys; print(sys.executable + 'x')") && py=${py%x}  # x: a trailing newline kept; absolute,
 # the interpreter itself: a venv's link, not a shim
 case $py in /*) ;; *) echo "NOT PROBED: no interpreter path ('$py')"; exit 4 ;; esac
-m=$(cd -P /mnt && pwd -P) || m=/mnt  # where the mount lands: /mnt can be a link (ostree's /mnt -> var/mnt)
+m=$(cd -P /mnt && pwd -P && echo x) && m=${m%?x} ||  # x: a trailing newline kept
+  m=/mnt  # where the mount lands: /mnt can be a link (ostree's /mnt -> var/mnt)
 rest=$py res= n=0  # resolved one component at a time: every path a link leads through is kept out of /mnt
 while [ -n "$rest" ]; do
   while case $rest in /*) true ;; *) false ;; esac; do rest=${rest#/}; done
