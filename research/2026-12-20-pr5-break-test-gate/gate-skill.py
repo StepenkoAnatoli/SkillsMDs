@@ -1132,10 +1132,11 @@ else:
             got.append(f"cleanup: {error}")
         check("run-contained.sh: the command's status, 9 for a process left (R56-F1)", got == [0, 1, 7, 9], str(got))
     fake = os.path.join(WORK, "fakecg")  # R57-F2, R57-F3, R58-F1: a directory standing in for the cgroup files
-    for sub in ("f2", "f3", "f4"):
+    for sub in ("f2", "f3", "f4", "f5", "f6"):
         os.makedirs(os.path.join(fake, sub), exist_ok=True)
-        for f in ("pids.max", "pids.current", "cgroup.procs"):
-            open(os.path.join(fake, sub, f), "w").close()
+        for f, v in (("pids.max", ""), ("pids.current", "0\n"), ("cgroup.procs", "")):
+            with open(os.path.join(fake, sub, f), "w") as fh:
+                fh.write(v)
     q = shlex.quote  # R58-F2: every path given to a shell, quoted
     f2 = os.path.join(fake, "f2")
     rc2, out2 = run(["sh", rcw, os.devnull, "sh", "-c", 'mv "$0/cgroup.procs" "$0/moved"', f2], env=envw(BT_CGROUP=f2))
@@ -1154,6 +1155,21 @@ else:
           and "cannot read" in out2, f"rc {rc2}: {out2!r}")
     check("run-contained.sh: a command that cannot join the cgroup is 9, and never runs (R57-F3)", rc3 == 9
           and not os.path.exists(ran) and "could not join" in out3, f"rc {rc3}: {out3!r}")
+    f5 = os.path.join(fake, "f5")  # R59-F1: a process only in a cgroup below it, which pids.current counts
+    with open(os.path.join(f5, "pids.max"), "w") as f:
+        f.write("42\n")
+    with open(os.path.join(f5, "pids.current"), "w") as f:
+        f.write("1\n")
+    os.makedirs(os.path.join(f5, "child"), exist_ok=True)
+    with open(os.path.join(f5, "child", "cgroup.procs"), "w") as f:
+        f.write("12345\n")
+    rc5, out5 = run(["sh", rcw, os.devnull, "true"], env=envw(BT_CGROUP=f5))
+    check("run-contained.sh: a cgroup in use only below it is refused, its limit left as it was (R59-F1)", rc5 == 9
+          and "in it or in a cgroup below it" in out5 and open(os.path.join(f5, "pids.max")).read() == "42\n", f"rc {rc5}: {out5!r}")
+    f6 = os.path.join(fake, "f6")  # R59-F1: after the run, one left only below it
+    rc6, out6 = run(["sh", rcw, os.devnull, "sh", "-c", 'echo 1 > "$0/pids.current"; : > "$0/cgroup.procs"', f6],
+                    env=envw(BT_CGROUP=f6))
+    check("run-contained.sh: a process left only below it is 9 (R59-F1)", rc6 == 9 and "left=1" in out6, f"rc {rc6}: {out6!r}")
     check("run-contained.sh: a cgroup in use is refused, its limit left as it was (R58-F1)", rc4 == 9
           and "holds processes already" in out4 and open(os.path.join(f4, "pids.max")).read() == "42\n", f"rc {rc4}: {out4!r}")
 check("hide.sh: nothing left mounted here", open("/proc/self/mountinfo").read().count(" overlay ") == overlays_before

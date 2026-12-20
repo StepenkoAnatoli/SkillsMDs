@@ -5,7 +5,7 @@
 ## Files
 
 - `gate-skill.py TREE WORK`: the gate. `TREE` is a checkout of this repository, `WORK` an empty scratch directory. Each check prints `CHECK <name>: PASS|FAIL|NOT PROBED <detail>`, and the last line is `GATE: <passed> PASS, <failed> FAIL, <n> NOT PROBED, <run> run`; it exits 1 on any FAIL.
-- `run-contained.sh LOG CMD...`: runs CMD in the pids cgroup `/sys/fs/cgroup/pids/btgate` (made if missing), writes its output to LOG, and prints `rc=<status> left=<processes left> peak=<pids.peak>`. It exits with CMD's status, or 9 when it could not run CMD contained (no cgroup, a process in it already, CMD could not join it), when it could not read the cgroup's process list, or when CMD left a process behind, which it then prints. `BT_CGROUP` names another cgroup; the gate's own self-test makes one of its own, under a name no other run has, and cleans up only that one.
+- `run-contained.sh LOG CMD...`: runs CMD in the pids cgroup `/sys/fs/cgroup/pids/btgate` (made if missing), writes its output to LOG, and prints `rc=<status> left=<processes left> peak=<pids.peak>`. It exits with CMD's status, or 9 when it could not run CMD contained (no cgroup, a process in it or in a cgroup below it already, CMD could not join it), when it could not read the cgroup's process list or its `pids.current`, or when CMD left a process behind, in it or below it (it prints the ones in the cgroup itself). It counts by `pids.current`, which counts the cgroups below too, and drops a moment after a process is reaped. `BT_CGROUP` names another cgroup; the gate's own self-test makes one of its own, under a name no other run has, and cleans up only that one.
 - `inventory.md`: one row per kept counterexample.
 
 ## Running it

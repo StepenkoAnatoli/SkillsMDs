@@ -2,7 +2,7 @@
 
 Each row is one check in `gate-skill.py`, named by the identifier of the finding it keeps. The identifier says where the finding came from: `R<n>-F<m>`, a GPT review round on the head it reviewed; `BT<k>-H<m>` (and `H<m>`, `BT-1` for the first), a break test's hypothesis or finding on the head it tested. Command, for every row: `python3 -I gate-skill.py TREE WORK` (see README.md). Expected on PR #5's fixed head: `PASS`, or `NOT PROBED` with the reason the check gives (not root; uid 1000 cannot reach the interpreter; no relocatable interpreter given). Checks without an identifier in their name (the skill's form, the recipes' own runs) are not listed.
 
-76 checks.
+78 checks.
 
 | Check | Found |
 |---|---|
@@ -82,3 +82,5 @@ Each row is one check in `gate-skill.py`, named by the identifier of the finding
 | run-contained.sh: a process list it cannot read after the run is 9 (R57-F2) | R57-F2: GPT round 57, on 043c432 |
 | run-contained.sh: a command that cannot join the cgroup is 9, and never runs (R57-F3) | R57-F3: GPT round 57, on 043c432 |
 | run-contained.sh: a cgroup in use is refused, its limit left as it was (R58-F1) | R58-F1: GPT round 58, on 2596573 |
+| run-contained.sh: a cgroup in use only below it is refused, its limit left as it was (R59-F1) | R59-F1: GPT round 59, on 9ee320c |
+| run-contained.sh: a process left only below it is 9 (R59-F1) | R59-F1: GPT round 59, on 9ee320c |
