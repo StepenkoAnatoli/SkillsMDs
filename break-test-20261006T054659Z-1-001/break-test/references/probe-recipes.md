@@ -1031,16 +1031,11 @@ run's lines with this run's:
 import os, re, sys
 
 
-def say(message):  # a diagnostic, best effort: a stream that cannot be written must not turn exit 2 into 120
-    if sys.stderr is None:
-        return
-    try:
-        print(message, file=sys.stderr, flush=True)
-    except (OSError, ValueError):
-        try:
-            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stderr.fileno())  # else the flush at exit fails again
-        except (OSError, ValueError):
-            pass
+def say(message):  # a diagnostic, best effort, straight to descriptor 2: nothing buffered that could fail again at
+    try:           # exit and turn exit 2 into 120
+        os.write(2, f"{message}\n".encode(getattr(sys.stderr, "encoding", None) or "utf-8", errors="backslashreplace"))
+    except OSError:
+        pass
 
 
 if sys.stdout is not None:
@@ -1090,8 +1085,7 @@ try:  # written to the descriptor, each byte accounted for: a buffered or unbuff
         data = data[os.write(sys.stdout.fileno(), data):]  # BlockingIOError (a full nonblocking pipe) is an OSError
 except OSError as error:  # the report did not reach its reader (a full disk, a closed or full pipe): not exit 1
     say(f"compare_runs.py: could not write the report: {error.strerror or error}")
-    os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())  # else the flush at exit fails again: exit 120
-    sys.exit(2)
+    sys.exit(2)  # nothing is left in stdout's buffer (written with os.write), so the flush at exit cannot fail
 sys.exit(1 if changed or missing else 0)
 ```
 
