@@ -812,12 +812,13 @@ def _record(line):
     path = os.environ.get("BT_PRCTL_LOG")
     if path:
         try:
-            with open(path, "a") as log:
-                log.write(f"{os.getpid()} {line}\n")
-        except OSError as error:  # the answer or refusal stands; the log is incomplete: LOG_LOST counts it, and
-            LOG_LOST += 1             # stderr says so where it can
+            with open(path, "a", encoding="utf-8", errors="backslashreplace") as log:  # no locale default: no
+                log.write(f"{os.getpid()} {line}\n")                                  # EncodingWarning to raise
+        except Exception as error:  # the answer or refusal stands; the log is incomplete: LOG_LOST counts it, and
+            LOG_LOST += 1           # stderr says so where it can
             try:  # straight to descriptor 2: a buffered write that failed would fail again at exit (status 120)
-                os.write(2, f"prctl_shim: BT_PRCTL_LOG {path}: {error.strerror or error}: not logged: {line}\n"
+                why = getattr(error, "strerror", None) or error
+                os.write(2, f"prctl_shim: BT_PRCTL_LOG {path}: {why}: not logged: {line}\n"
                          .encode("utf-8", errors="backslashreplace"))  # a path's non-UTF-8 bytes too
             except Exception:  # the note is best effort: nothing here may replace the answer or the refusal
                 pass
