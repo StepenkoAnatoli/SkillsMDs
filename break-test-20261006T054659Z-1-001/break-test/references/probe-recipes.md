@@ -1201,6 +1201,8 @@ exec "$_hide_u" -m /bin/sh -c '
       _hide_dir=$(CDPATH= cd -P -- "${_hide_p:-.}" && pwd -P && echo x) ||  # as [ -e ] reads it: link/..
         _hide_fail "enter $_hide_p"
       _hide_dir=${_hide_dir%?x}
+      [ "$_hide_dir" != / ] ||  # every mount is inside it, and an overlay of / would hide them all
+        { echo "hide: NOT PROBED: the PATH entry $_hide_p is /, which this script will not overlay" >&2; exit 4; }
       case $_hide_dir in *[" ""	"\\,]* | *"
 "*)  # mountinfo writes these escaped (\040), and the overlay options cannot carry a comma
         printf "hide: NOT PROBED: the directory %s has a space, tab, newline, backslash or comma in its name\n" \
@@ -1238,7 +1240,7 @@ $_hide_dir
   while IFS= read -r _hide_dir; do  # the same list in the control: each name has no newline, so one per line
     [ -n "$_hide_dir" ] || continue
     while IFS=" " read -r _hide_x _hide_x _hide_x _hide_x _hide_point _hide_x; do  # a mount inside the directory:
-      case $_hide_point in "$_hide_dir"/*)  # the overlay would show what lies beneath it
+      case $_hide_point in "${_hide_dir%/}"/*)  # the overlay would show what lies beneath it
         echo "hide: NOT PROBED: a mount at $_hide_point, inside $_hide_dir" >&2; exit 4 ;;
       esac
     done < /proc/self/mountinfo
@@ -1318,12 +1320,12 @@ one, pass it another way (a file the command reads, or a wrapper that defines it
 `_hide_`, and it puts PATH, PWD and OLDPWD back. A PATH entry with a leading `~` is read both ways: as bash reads it, as
 HOME, and as other programs (`execvp`, Python's `subprocess`) do, as a directory named `~`. The script's verdict is a
 line on standard error that starts `hide:`. `NOT PROBED` (exit 4: not root, no namespace or overlayfs, S not exported, a
-mount inside a directory it would overlay, a name starting `_hide_` in the environment, a `~user` entry, a `~` entry
-with HOME unset or empty, an entry that cannot be searched, no PATH directory holding the tool, an entry of the tool's
-name that is a directory, a directory to overlay whose name has a space, tab, newline, backslash or comma, which
-`/proc/self/mountinfo` writes escaped or the overlay's options cannot carry) and `could not` (exit 3) mean the command
-did not run; after `hide: ... running CMD`, the exit status is the command's own (pytest's 4 for a usage error stays
-pytest's).
+mount inside a directory it would overlay, `/` as a directory to overlay, a name starting `_hide_` in the environment, a
+`~user` entry, a `~` entry with HOME unset or empty, an entry that cannot be searched, no PATH directory holding the
+tool, an entry of the tool's name that is a directory, a directory to overlay whose name has a space, tab, newline,
+backslash or comma, which `/proc/self/mountinfo` writes escaped or the overlay's options cannot carry) and `could not`
+(exit 3) mean the command did not run; after `hide: ... running CMD`, the exit status is the command's own (pytest's 4
+for a usage error stays pytest's).
 
 **Probe defects to avoid.** Each of these made a probe report something its condition did not cause:
 - a helper ended before it was in place (a group kill reached it before its interpreter started): wait on a file it
