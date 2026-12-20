@@ -1109,6 +1109,9 @@ $_hide_dir
   }
   while :; do  # first the list, then the overlays: a whiteout must not change which entries qualify
     _hide_e=${_hide_rest%%:*}
+    case $_hide_e in "~" | "~/"*) [ -n "${HOME:-}" ] ||  # bash would read the account'"'"'s home: not this script
+      { echo "hide: NOT PROBED: the PATH entry $_hide_e starts with ~ and HOME is not set" >&2; exit 4; } ;;
+    esac
     case $_hide_e in  # a leading ~: bash reads the home directory, other programs (execvp, Python) the name itself
       "~") _hide_entry "$HOME"; _hide_entry "~" ;;
       "~/"*) _hide_entry "$HOME/${_hide_e#"~/"}"; _hide_entry "$_hide_e" ;;
@@ -1181,11 +1184,11 @@ default, `SHLVL`, `_`), as for any command a shell starts: the script's own name
 PWD and OLDPWD back. A PATH entry with a leading `~` is read both ways: as bash reads it, as HOME, and as other programs
 (`execvp`, Python's `subprocess`) do, as a directory named `~`. The script's verdict is a line on standard error that
 starts `hide:`. `NOT PROBED` (exit 4: not root, no namespace or overlayfs, S not exported, a mount inside a directory it
-would overlay, a name starting `_hide_` in the environment, a `~user` entry, an entry that cannot be searched, no PATH
-directory holding the tool, an entry of the tool's name that is a directory, a directory to overlay whose name has a
-space, tab, newline, backslash or comma, which `/proc/self/mountinfo` writes escaped or the overlay's options cannot
-carry) and `could not` (exit 3) mean the command did not run; after `hide: ... running CMD`, the exit status is the
-command's own (pytest's 4 for a usage error stays pytest's).
+would overlay, a name starting `_hide_` in the environment, a `~user` entry, a `~` entry with HOME unset or empty, an
+entry that cannot be searched, no PATH directory holding the tool, an entry of the tool's name that is a directory, a
+directory to overlay whose name has a space, tab, newline, backslash or comma, which `/proc/self/mountinfo` writes
+escaped or the overlay's options cannot carry) and `could not` (exit 3) mean the command did not run; after `hide: ...
+running CMD`, the exit status is the command's own (pytest's 4 for a usage error stays pytest's).
 
 **Probe defects to avoid.** Each of these made a probe report something its condition did not cause:
 - a helper ended before it was in place (a group kill reached it before its interpreter started): wait on a file it
