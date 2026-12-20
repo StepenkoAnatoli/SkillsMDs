@@ -1,8 +1,8 @@
 # Kept counterexamples: inventory
 
-Each row is one check in `gate-skill.py`, named by the identifier of the finding it keeps. The identifier says where the finding came from: `R<n>-F<m>`, a GPT review round on the head it reviewed; `BT<k>-H<m>` (and `H<m>`, `BT-1` for the first), a break test's hypothesis or finding on the head it tested. Command, for every row: `python3 -I gate-skill.py TREE WORK` (see README.md). Expected on PR #5's fixed head: `PASS`, or `NOT PROBED` with the reason the check gives (not root; uid 1000 cannot reach the interpreter; no relocatable interpreter given). Checks without an identifier in their name (the skill's form, the recipes' own runs) are not listed.
+Each row is one check in `gate-skill.py`, named by the identifier of the finding it keeps. The identifier says where the finding came from: `R<n>-F<m>`, a GPT review round on the head it reviewed; `BT<k>-H<m>` (and `H<m>`, `BT-1` for the first), a break test's hypothesis or finding on the head it tested. Command, for every row: `python3 -I gate-skill.py TREE WORK` (see README.md). Expected on PR #5's fixed head: `PASS`, or `NOT PROBED` with the reason the check gives: not root; uid 1000 cannot reach the interpreter; no relocatable interpreter given (BT_RELOC_PY); `python3.11` and `python3.12` not both in `/usr/bin` (BT2-H8); no cgroup of its own could be made for the wrapper's self-test (R56-F1). Checks without an identifier in their name (the skill's form, the recipes' own runs) are not listed.
 
-85 checks.
+87 checks.
 
 | Check | Found |
 |---|---|
@@ -91,3 +91,5 @@ Each row is one check in `gate-skill.py`, named by the identifier of the finding
 | attributes: a non-ASCII name with the right attributes passes (R66-F1 fixture) | R66-F1: GPT round 66, on a394204; R68-F1: GPT round 68, on 01f7205 |
 | attributes: a nested file git makes CRLF is caught (R67-F1 fixture) | R67-F1: GPT round 67, on 5a19745; R68-F1: GPT round 68, on 01f7205 |
 | attributes: a commented-out rule is caught (R65-F1 fixture) | R65-F1: GPT round 65, on c0d10d9; R68-F1: GPT round 68, on 01f7205; R69-F1: GPT round 69, on d38af6a |
+| attributes: git config given in the environment does not reach the fixtures (R70-F1) | R70-F1: GPT round 70, on 10170b1 |
+| namespace run: the command's status passes through (R70-F2) | R70-F2: GPT round 70, on 10170b1 |

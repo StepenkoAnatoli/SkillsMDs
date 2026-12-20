@@ -83,15 +83,16 @@ check(".gitattributes keeps the skill and the kept gate LF, as git applies it to
       bad_attrs == [], str(bad_attrs[:4]))
 
 
-def attr_fixture(name, rule, extra):  # R68-F1: the counterexamples of rounds 65 to 67, as repositories of their own
+def attr_fixture(name, rule, extra, inherit={}):  # R68-F1: rounds 65 to 67's counterexamples, as repositories
     repo = os.path.join(WORK, "attr-" + name)
     gate = os.path.join(repo, "research", "2026-12-20-pr5-break-test-gate")
     os.makedirs(os.path.join(repo, "break-test-20261006T054659Z-1-001", "break-test"), exist_ok=True)
     os.makedirs(gate, exist_ok=True)
     home = os.path.join(WORK, "attr-home")  # R69-F1: no user, system or XDG config or attributes reach the fixtures
     os.makedirs(home, exist_ok=True)
-    fenv = dict(os.environ, HOME=home, XDG_CONFIG_HOME=home, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
-                GIT_ATTR_NOSYSTEM="1")
+    fenv = {k: v for k, v in dict(os.environ, **inherit).items() if not k.startswith("GIT_")}  # R70-F1: no GIT_CONFIG_*
+    fenv.update(HOME=home, XDG_CONFIG_HOME=home, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",  # or other
+                GIT_ATTR_NOSYSTEM="1")  # git setting from the environment either
     run(["git", "init", "-q", repo], env=fenv)
     with open(os.path.join(repo, ".gitattributes"), "w") as f:
         f.write("break-test-20261006T054659Z-1-001/** text eol=lf\n" + rule)
@@ -113,6 +114,14 @@ check("attributes: a nested file git makes CRLF is caught (R67-F1 fixture)",
       ("research/2026-12-20-pr5-break-test-gate/sub/x.sh", "eol", "crlf") in fix_nested, str(fix_nested))
 check("attributes: a commented-out rule is caught (R65-F1 fixture)",
       ("research/2026-12-20-pr5-break-test-gate/run.sh", "eol", "unspecified") in fix_off, str(fix_off))
+envattrs = os.path.join(WORK, "env-attributes")
+with open(envattrs, "w") as f:
+    f.write("*.sh text eol=lf\n")
+fix_envcfg = attr_fixture("envcfg", "# " + GATE_RULE, [("run.sh", "echo x\n")],  # R70-F1: config from the environment
+                          {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.attributesFile",
+                           "GIT_CONFIG_VALUE_0": envattrs, "GIT_CONFIG_PARAMETERS": f"'core.attributesFile={envattrs}'"})
+check("attributes: git config given in the environment does not reach the fixtures (R70-F1)",
+      ("research/2026-12-20-pr5-break-test-gate/run.sh", "eol", "unspecified") in fix_envcfg, str(fix_envcfg))
 check("code fences balanced", all(t.count("```") % 2 == 0 for t in text.values()))
 hist = text["references/probe-recipes.md"].split("## What #179's break tests taught")[1]
 rows = [l for l in hist.splitlines() if l.startswith("|")]
@@ -402,20 +411,26 @@ open(os.path.join(shimd, "python3"), "w").write('#!/bin/sh\nif [ -n "$PYENV_VERS
 os.chmod(os.path.join(shimd, "python3"), 0o755)
 if len(pyl) == 1 and os.path.exists("/usr/bin/python3.11") and os.path.exists("/usr/bin/python3.12"):
     rc, out = shell("sh", pyl[0] + '\nenv -i PATH=/usr/bin:/bin "$py" -c "import sys; print(sys.version_info[:2])"',
-                    env=envw(PATH=f"{shimd}:{P0}" if False else f"{shimd}:{os.environ['PATH']}", PYENV_VERSION="3.12"))
+                    env=envw(PATH=f"{shimd}:{os.environ['PATH']}", PYENV_VERSION="3.12"))
     check("namespace run: a version manager's shim resolved to the interpreter itself (BT2-H8)", rc == 0 and out == "(3, 12)",
           repr(out))
 else:
     check("namespace run: a version manager's shim resolved to the interpreter itself (BT2-H8)", None,
           f"py= line found {len(pyl)}; python3.11 and 3.12 needed in /usr/bin")
-    pyline = [l for l in found["ns_check.sh"].splitlines() if '-c "import os; print' in l]
-    if len(pyline) == 1:
-        open(os.path.join(WORK, "ns_fail.sh"), "w").write(found["ns_check.sh"].replace(
-            pyline[0], '    "$1" -c "raise SystemExit(5)"'))
-        rc, out = shell("sh", "sh ns_fail.sh", env=envw())
-        check("namespace run: the command's status passes through", rc == 5 and "rc=5" in out, f"rc {rc}")
+pyline = [l for l in found["ns_check.sh"].splitlines() if '-c "import os; print' in l]  # R70-F2: on its own, not in
+if len(pyline) != 1:                                                                  # the branch above
+    check("namespace run: the command's status passes through (R70-F2)", False, "its python3 line not found")
+elif not ROOT:
+    check("namespace run: the command's status passes through (R70-F2)", None, "not root")
+else:
+    open(os.path.join(WORK, "ns_fail.sh"), "w").write(found["ns_check.sh"].replace(
+        pyline[0], '    "$1" -c "raise SystemExit(5)"'))
+    rc, out = shell("sh", "sh ns_fail.sh", env=envw())
+    if "rc=126" in out and "Permission denied" in out:  # as the namespace run above: uid 1000 cannot reach it
+        check("namespace run: the command's status passes through (R70-F2)", None,
+              "uid 1000 cannot reach the interpreter under test, as the text says")
     else:
-        check("namespace run: the command's status passes through", False, "its python3 line not found")
+        check("namespace run: the command's status passes through (R70-F2)", rc == 5 and "rc=5" in out, f"rc {rc}: {out!r}")
 check("namespace run: nothing left mounted here", open("/proc/self/mountinfo").read().count(" /mnt ") == mounts_before)
 
 # compare_runs
