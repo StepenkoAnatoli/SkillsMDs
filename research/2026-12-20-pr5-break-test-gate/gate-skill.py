@@ -41,12 +41,60 @@ SYSADMIN = bool(int([l for l in open("/proc/self/status") if l.startswith("CapEf
 os.makedirs(WORK, exist_ok=True)
 
 
-def run(argv, env=None, cwd=None, timeout=90):
+def own_cgroup():  # the pids cgroup this gate runs in, when it is one of run-contained.sh's (btgate...), else None
     try:
-        p = subprocess.run(argv, capture_output=True, text=True, env=env, cwd=cwd or WORK, timeout=timeout,
-                           stdin=subprocess.DEVNULL)  # a socket on stdin makes bash read bash.bashrc
-        return p.returncode, (p.stdout + p.stderr).strip()
-    except subprocess.TimeoutExpired:
+        for line in open("/proc/self/cgroup"):
+            _, ctl, path = line.rstrip("\n").split(":", 2)
+            if "pids" in ctl.split(",") and os.path.basename(path).startswith("btgate"):
+                return os.path.join("/sys/fs/cgroup/pids", path.lstrip("/"))
+    except OSError:
+        pass
+    return None
+
+
+def ancestors():  # the gate's own parents (run-contained.sh's shell, a wrapper that did not exec): not leftovers
+    seen, pid = set(), os.getppid()
+    while pid > 0 and pid not in seen:
+        seen.add(pid)
+        try:
+            with open(f"/proc/{pid}/stat") as f:
+                pid = int(f.read().rsplit(")", 1)[1].split()[1])
+        except (OSError, IndexError, ValueError):
+            break
+    return seen
+
+
+def others_left(cg):  # processes in the gate's cgroup other than the gate itself and its parents
+    with open(os.path.join(cg, "cgroup.procs")) as f:
+        mine = ancestors() | {os.getpid()}
+        return [int(x) for x in f.read().split() if int(x) not in mine]
+
+
+def run(argv, env=None, cwd=None, timeout=90):
+    p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, cwd=cwd or WORK,
+                         stdin=subprocess.DEVNULL, start_new_session=True)  # a socket on stdin makes bash read bashrc
+    try:
+        out, err = p.communicate(timeout=timeout)
+        return p.returncode, (out + err).strip()
+    except subprocess.TimeoutExpired:  # Codex P2: the command's descendants too, before the next check starts
+        try:
+            os.killpg(p.pid, 9)  # its own session and group: everything it started that stayed there
+        except ProcessLookupError:
+            pass
+        p.wait()
+        for f in (p.stdout, p.stderr):
+            f.close()
+        cg = own_cgroup()  # and, run contained, one that left the group (setsid) too
+        if cg:
+            left = others_left(cg)
+            for _ in range(50):
+                if not left:
+                    break
+                time.sleep(0.1)
+                left = others_left(cg)
+            if left:
+                check("gate: a command that timed out left nothing running", False, f"{argv[:3]}: pids {left}")
+                finish(" (stopped: a timed-out command left processes)")
         return 124, "timed out"
 
 
@@ -1399,6 +1447,46 @@ rc74, out74 = run(["/usr/bin/python3", "-I", os.path.abspath(sys.argv[0]), TREE,
 check("gate: an error in its own setup is a FAIL, with the summary, exit 1 (R74-F1)", rc74 == 1
       and "CHECK gate: ran to its end: FAIL FileExistsError" in out74
       and out74.splitlines()[-1].endswith("(stopped: the gate itself failed)"), repr(out74[-200:]))
+mark_to = os.path.join(WORK, "timeout-marker")  # Codex P2: a timed-out command's descendants end with it
+t0 = time.time()
+rc_to, out_to = run(["sh", "-c", '(sleep 2; echo done > "$0") & sleep 100', mark_to], timeout=1)
+time.sleep(2.5)
+check("gate: a command that times out is stopped with its descendants (Codex P2)",
+      (rc_to, out_to) == (124, "timed out") and time.time() - t0 < 8 and not os.path.exists(mark_to),
+      f"{rc_to} {out_to!r}, marker {'written' if os.path.exists(mark_to) else 'not written'}")
+if not ROOT or not os.path.exists(rcw) or "BT_CGROUP" not in open(rcw).read():
+    check("gate: a timed-out command that left its session stops the gate, run contained (Codex P2)", None,
+          "needs root and the kept run-contained.sh")
+else:  # the gate's own run() and helpers, run in a cgroup of their own: a descendant that left the session (setsid)
+    src = open(os.path.abspath(sys.argv[0])).read()
+    parts = [re.search(r"\ndef %s\(.*?\n\n\n" % n, src, re.S).group(0) for n in
+             ("check", "finish", "own_cgroup", "ancestors", "others_left", "run")]
+    def harness_run(name, cmd, wrap):  # wrap: the harness under a shell that waits for it, a parent in the same cgroup
+        harness = os.path.join(WORK, name + ".py")
+        with open(harness, "w") as f:
+            f.write("import os, subprocess, sys, time\nresults = []\nWORK = os.getcwd()\n" + "".join(parts) +
+                    f"print(run(['sh', '-c', {cmd!r}], timeout=1))\n")
+        cgs = f"/sys/fs/cgroup/pids/btgate-selftest-{os.getpid()}-{os.urandom(4).hex()}"
+        os.mkdir(cgs)
+        argv = ["/usr/bin/python3", "-I", harness]
+        if wrap:
+            argv = ["sh", "-c", '"$@"; exit $?', "sh"] + argv
+        rc_s, _ = run(["sh", rcw, os.path.join(WORK, name + ".log")] + argv, env=envw(BT_CGROUP=cgs), timeout=60)
+        for q in open(os.path.join(cgs, "cgroup.procs")).read().split():
+            os.kill(int(q), 9)  # what the harness left, in the cgroup made here
+        for _ in range(50):
+            if open(os.path.join(cgs, "pids.current")).read().strip() == "0":
+                break
+            time.sleep(0.1)
+        os.rmdir(cgs)
+        return rc_s, open(os.path.join(WORK, name + ".log")).read()
+    rc_s, hlog = harness_run("timeout-harness", "setsid sleep 30 & sleep 100", False)
+    check("gate: a timed-out command that left its session stops the gate, run contained (Codex P2)",
+          "CHECK gate: a command that timed out left nothing running: FAIL" in hlog
+          and hlog.rstrip().endswith("(stopped: a timed-out command left processes)") and rc_s == 9, f"rc {rc_s}: {hlog[-200:]!r}")
+    rc_w, wlog = harness_run("timeout-harness-wrapped", "sleep 100", True)
+    check("gate: its own parents in the cgroup are not leftovers of a timed-out command (Codex P2, uid run)",
+          rc_w == 0 and "left nothing running" not in wlog and "(124, 'timed out')" in wlog, f"rc {rc_w}: {wlog[-200:]!r}")
 check("gate: a recipe not found once stops it, its summary printed, exit 1 (R72-F1)",
       all(rc == 1 and last.startswith("GATE: ") and last.endswith("(stopped: a recipe not found once)") and not tb
           for _, rc, last, tb in got72), str(got72))
