@@ -99,7 +99,10 @@ while :; do
   comments=$(api --paginate "repos/$repo/issues/$pr/comments" --jq \
     ".[] | select(.user.login==\"$BOT\" and .created_at > \"$since\" and (.body|contains(\"codex-pull-request-review-summary\")|not)) | .body + \"\n<<END>>\"" 2>/dev/null)
   if [ -n "$comments" ]; then
-    if printf '%s' "$comments" | grep -q "Didn't find any major issues" && printf '%s' "$comments" | grep -qi "$short"; then
+    # The receipt and the head's short SHA must be in the same comment, not anywhere in the batch.
+    clean=$(api --paginate "repos/$repo/issues/$pr/comments" --jq \
+      ".[] | select(.user.login==\"$BOT\" and .created_at > \"$since\" and (.body|contains(\"Didn't find any major issues\")) and (.body|ascii_downcase|contains(\"$short\"))) | .id" 2>/dev/null)
+    if [ -n "$clean" ]; then
       echo "CLEAN: Codex found no major issues on $head"; exit 0
     fi
     if ! printf '%s' "$comments" | grep -q "Didn't find any major issues"; then
