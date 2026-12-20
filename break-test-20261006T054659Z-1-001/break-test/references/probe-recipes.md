@@ -1181,8 +1181,9 @@ plus a whiteout for the tool, in a mount namespace of the run's own:
 # starts _hide_ (one of those in the environment is NOT PROBED). S, the scratch directory, must be exported. Needs root
 # where it starts (the namespace, the mounts, the whiteout), and directory names without a space, tab, newline,
 # backslash, comma or colon. Its verdict is a line on standard error that starts "hide:": NOT PROBED (exit 4) or
-# "could not" (exit 3) when CMD did not run; "running CMD" just before CMD runs, after which the exit status is
-# CMD's own.
+# "could not" (exit 3) when CMD did not run; "running CMD" just before the shell execs CMD: tried, not started, for a
+# CMD that cannot start (not found, not executable) exits 127 or 126 from that shell, its message after the line;
+# otherwise the exit status is CMD's own.
 _hide_neutral=; [ "$1" = -n ] && { _hide_neutral=1; shift; }
 [ $# -ge 2 ] || { echo "hide: NOT PROBED: usage: hide.sh [-n] TOOL CMD..., with a command to run" >&2; exit 4; }
 _hide_tool=$1; shift
@@ -1337,17 +1338,17 @@ directory is taken again by its path once the overlays are in place, since a pro
 directory beneath an overlay mounted on it. Each PATH entry is taken as the kernel resolves it, the test for the tool
 included (`cd -P`, with CDPATH ignored: `link/..` is the directory above the link's target), and each name whole, a
 trailing newline included. Every other command runs from its own path, beside its own files, with PATH as it was. The
-script refuses to hide `mount`, `mknod` or `mkdir`, which it still runs after the first overlay, and is NOT PROBED
-without a command to run. A tool that is also a shell builtin (`kill`, `printf`) is hidden as a file: a lookup that
-reports the builtin is not counted as still found, and the command's shell still runs the builtin. Each run leaves an
-empty directory under `$S` (its mount point, inside the namespace only). Read the skip's reason before the result: the
-real case must skip for the missing tool, and the stand-in's row must have run. The neutral control is `sh "$S/hide.sh"
--n unshare ...`: the same namespace and the same overlays, with no whiteout, so the real case runs and catches the
-regression, and what the overlays alone change (a directory's device number, a rename across directories answering
-EXDEV) shows in both runs. Each overlay keeps the `ro`, `nosuid`, `nodev` and `noexec` of the mount the kernel resolves
-its directory to (found by the mount id of the directory, opened: the one on top where mounts are stacked, or the one
-covering an older mount below it), and `ro` too where the filesystem itself is read-only under a `rw` mount, so a
-read-only or noexec directory stays so. It keeps the directory's owner and mode (setgid included), copied with GNU
+script refuses to hide `mount`, `mknod`, `mkdir`, `chown` or `chmod`, which it still runs once an overlay is in place,
+and is NOT PROBED without a command to run. A tool that is also a shell builtin (`kill`, `printf`) is hidden as a file:
+a lookup that reports the builtin is not counted as still found, and the command's shell still runs the builtin. Each
+run leaves an empty directory under `$S` (its mount point, inside the namespace only). Read the skip's reason before the
+result: the real case must skip for the missing tool, and the stand-in's row must have run. The neutral control is `sh
+"$S/hide.sh" -n unshare ...`: the same namespace and the same overlays, with no whiteout, so the real case runs and
+catches the regression, and what the overlays alone change (a directory's device number, a rename across directories
+answering EXDEV) shows in both runs. Each overlay keeps the `ro`, `nosuid`, `nodev` and `noexec` of the mount the kernel
+resolves its directory to (found by the mount id of the directory, opened: the one on top where mounts are stacked, or
+the one covering an older mount below it), and `ro` too where the filesystem itself is read-only under a `rw` mount, so
+a read-only or noexec directory stays so. It keeps the directory's owner and mode (setgid included), copied with GNU
 `chown` and `chmod --reference`; its ACLs, extended attributes and times are the overlay's own, in both runs. The
 directories are listed before any is overlaid, so a whiteout cannot change which entries qualify (a link, later on PATH,
 to the tool it hides), and the control overlays the same ones. A write into an overlaid directory goes to the
@@ -1364,8 +1365,10 @@ to overlay, a name starting `_hide_` in the environment, a `~user` entry, a `~` 
 that cannot be searched, no PATH directory holding the tool, an entry of the tool's name that is a directory, a
 directory to overlay whose name has a space, tab, newline, backslash, comma or colon, which `/proc/self/mountinfo`
 writes escaped, the overlay's options cannot carry, or `lowerdir` reads as a separator) and `could not` (exit 3) mean
-the command did not run; after `hide: ... running CMD`, the exit status is the command's own (pytest's 4 for a usage
-error stays pytest's).
+the command did not run; `hide: ... running CMD` is printed just before the shell execs the command, so it says the
+command was tried, not that it started: one that cannot start exits from that shell (not found: 127, not executable:
+126), with the shell's message after the line, so show that the test itself ran (its own output) before reading its
+result. Otherwise the exit status is the command's own (pytest's 4 for a usage error stays pytest's).
 
 **Probe defects to avoid.** Each of these made a probe report something its condition did not cause:
 - a helper ended before it was in place (a group kill reached it before its interpreter started): wait on a file it
