@@ -897,12 +897,13 @@ said on standard error where it can be, each line it lost with it, and the answe
 `LOG_LOST` too, since a log with lines missing reads as fewer refusals. Name the log by an absolute path: a relative one
 is read as it was where the shim was imported, or, with no working directory then, in the first working directory a line
 finds (a line before any is lost), whether or not that line could be written there; it stays that file, and each line it
-cannot take is counted in `LOG_LOST`. `LOG_LOST` counts what this process lost; a child that cannot write the log
-(another uid: make the file writable by it) says so only on its own standard error, and a child started without
-`BT_PRCTL_LOG` (`env={}`, `env -i`) is answered and not logged at all, so count the answers the run must have made): a
-`refused` line means the run did not model the policy, whatever its outcome, and the `answered` lines count answers in
-every process the shim acted in. The neutral control is the same shim with `MATCH = None`, under which every call is
-made and the state changes:
+cannot take is counted in `LOG_LOST`. That holds in each process: a child started in another working directory (`cwd=`)
+reads a relative name there and writes a whole log of its own, with nothing lost or said. `LOG_LOST` counts what this
+process lost; a child that cannot write the log (another uid: make the file writable by it) says so only on its own
+standard error, and a child started without `BT_PRCTL_LOG` (`env={}`, `env -i`) is answered and not logged at all, so
+count the answers the run must have made): a `refused` line means the run did not model the policy, whatever its
+outcome, and the `answered` lines count answers in every process the shim acted in. The neutral control is the same shim
+with `MATCH = None`, under which every call is made and the state changes:
 
 ```sh
 cd "$S" && : > prctl.log && BT_PRCTL_LOG="$S/prctl.log" python3 -I -c '
@@ -932,16 +933,18 @@ keywords included, goes to the real function unchanged; the state is then left a
 This models the answer, not the mechanism. Where the mechanism matters, install a real filter. A filter binds the thread
 that installs it and every thread and process that thread starts afterwards (not threads already running), so match it
 on the call's arguments, or install it once those processes have started. Here `getdents64` answers 0 (an empty listing,
-no error) on descriptors from a minimum up only (x86_64: elsewhere errno0 refuses, and a 32-bit or x32 program the
-process starts is not matched; 6 in the check below, where 3 to 5 are free). A descriptor is a C `int`: the filter reads
-the argument's low 32 bits, lets a negative one through, and compares the rest unsigned. Every listing it matches
-answers empty, not only the one the probe means: CPython's `os.listdir(fd)` lists a duplicate of the descriptor, which
-takes the lowest free number, higher or lower than the one given: occupy every descriptor below the minimum (as the
-check below does), or confirm which descriptor the call received. The interpreter's own module search lists directories
-too. So import every module the run needs before installing it, and show that the answer reached the call meant. With
-`CAP_SYS_ADMIN` (root, unless its capabilities were dropped, as in many containers) it is installed alone; without it
-the kernel requires `NO_NEW_PRIVS` as well, which every descendant inherits. `errno0.nnp` says whether it is in effect,
-set here or inherited from the parent, and `errno0.nnp_set` whether the helper set it; the report says both:
+no error) on descriptors from a minimum up only (a 64-bit x86_64 interpreter, read from its own executable, since
+`uname`'s machine follows the personality, `i686` under `setarch i686`: elsewhere, i386 and x32 included, errno0
+refuses, with `errno0.nnp` already read, and a 32-bit or x32 program the process starts is not matched; 6 in the check
+below, where 3 to 5 are free). A descriptor is a C `int`: the filter reads the argument's low 32 bits, lets a negative
+one through, and compares the rest unsigned. Every listing it matches answers empty, not only the one the probe means:
+CPython's `os.listdir(fd)` lists a duplicate of the descriptor, which takes the lowest free number, higher or lower than
+the one given: occupy every descriptor below the minimum (as the check below does), or confirm which descriptor the call
+received. The interpreter's own module search lists directories too. So import every module the run needs before
+installing it, and show that the answer reached the call meant. With `CAP_SYS_ADMIN` (root, unless its capabilities were
+dropped, as in many containers) it is installed alone; without it the kernel requires `NO_NEW_PRIVS` as well, which
+every descendant inherits. `errno0.nnp` says whether it is in effect, set here or inherited from the parent, and
+`errno0.nnp_set` whether the helper set it; the report says both:
 
 ```python
 # $S/errno0.py: SECCOMP_RET_ERRNO with data 0 for one system call (x86_64) whose first argument, a C int such as a
@@ -966,11 +969,13 @@ def errno0(nr, minimum=0):
         _fields_ = [("len", ctypes.c_ushort), ("filter", ctypes.c_void_p)]
     code = ctypes.create_string_buffer(b"".join(struct.pack("HBBI", *i) for i in ins))
     prog = Prog(len(ins), ctypes.addressof(code))
-    if os.uname().machine != "x86_64":  # the filter matches x86_64 calls only: elsewhere it would answer nothing
-        raise OSError(95, f"errno0 models x86_64 only, not {os.uname().machine}: the filter was not installed")
     libc = ctypes.CDLL(None, use_errno=True)
     errno0.nnp_set = False
     errno0.nnp = libc.prctl(39, 0, 0, 0, 0) == 1  # known before any refusal below, then read again after
+    with open("/proc/self/exe", "rb") as exe:  # the interpreter's own ABI: uname's machine follows the personality
+        head = exe.read(20)
+    if head[:6] != b"\x7fELF\x02\x01" or head[18:20] != b"\x3e\x00":  # ELF64, little-endian, EM_X86_64: not i386, x32
+        raise OSError(95, "errno0 models x86_64 calls only, which this interpreter does not make: not installed")
     if libc.prctl(22, 2, ctypes.byref(prog), 0, 0):  # SECCOMP_MODE_FILTER, with CAP_SYS_ADMIN and no NO_NEW_PRIVS
         if ctypes.get_errno() != 13 or libc.prctl(38, 1, 0, 0, 0):
             raise OSError(ctypes.get_errno(), "the filter was not installed")
@@ -1018,12 +1023,15 @@ command after it, so the shell, not the code under test, is the namespace's firs
 mkdir -p "$S/u/tree" "$S/u/tmp" && chown -R 1000:1000 "$S/u"
 py=$(python3 -c "import sys; print(sys.executable + 'x')") && py=${py%x}  # x: a trailing newline kept; absolute,
 # the interpreter itself: a venv's link, not a shim
+case $py in /*) ;; *) echo "NOT PROBED: no interpreter path ('$py')"; exit 4 ;; esac
+m=$(cd -P /mnt && pwd -P) || m=/mnt  # where the mount lands: /mnt can be a link (ostree's /mnt -> var/mnt)
 rest=$py res= n=0  # resolved one component at a time: every path a link leads through is kept out of /mnt
 while [ -n "$rest" ]; do
   while case $rest in /*) true ;; *) false ;; esac; do rest=${rest#/}; done
   c=${rest%%/*}; case $rest in */*) rest=${rest#*/} ;; *) rest= ;; esac
   case $c in "" | .) continue ;; ..) res=${res%/*}; continue ;; esac
-  case $res/$c in /mnt | /mnt/*) echo "NOT PROBED: $py is under /mnt, which this run mounts over"; exit 4 ;; esac
+  case $res/$c in /mnt | /mnt/* | "$m" | "$m"/*)
+    echo "NOT PROBED: $py is under /mnt, which this run mounts over"; exit 4 ;; esac
   if [ -L "$res/$c" ]; then  # a link: its target walked in its place, from / or from here
     n=$((n + 1)); l=$(readlink -- "$res/$c" && echo x) && [ "$n" -le 40 ] ||  # x: a trailing newline kept
       { echo "NOT PROBED: $py: cannot resolve $res/$c (or more than 40 links)"; exit 4; }
@@ -1042,12 +1050,12 @@ unshare -pf --mount-proc --kill-child=SIGKILL bash -c '
 It prints `uid 1000 pid 3 cwd /mnt/tree` and `rc=0`, run by the interpreter passed by its absolute path, read from
 `sys.executable` before `cd /mnt/tree` (a relative one from a `.` in PATH would name another file there, and a version
 manager's shim, pyenv's or mise's, would choose another interpreter under `env -i`; `env -i`'s PATH would choose
-`/usr/bin`'s otherwise, which need not be the one under test, and uid 1000 must be able to reach it: one under `/mnt` by
-its path or by where its links lead, which the run mounts over, is NOT PROBED, exit 4, and one uid 1000 cannot reach
-fails with `Permission denied`, rc 126, which is NOT PROBED too, never a pass), and `unshare` exits with the command's
-status. It needs root where it starts (creating the PID and mount namespaces, and the bind mount, take `CAP_SYS_ADMIN`);
-as an ordinary user `unshare` fails with `Operation not permitted`, and the probe is then NOT PROBED with that message,
-never a pass.
+`/usr/bin`'s otherwise, which need not be the one under test, and uid 1000 must be able to reach it: one under `/mnt`,
+or under where `/mnt` leads when it is a link, by its path or by where its links lead, which the run mounts over, is NOT
+PROBED, exit 4, as is an empty path, and one uid 1000 cannot reach fails with `Permission denied`, rc 126, which is NOT
+PROBED too, never a pass), and `unshare` exits with the command's status. It needs root where it starts (creating the
+PID and mount namespaces, and the bind mount, take `CAP_SYS_ADMIN`); as an ordinary user `unshare` fails with `Operation
+not permitted`, and the probe is then NOT PROBED with that message, never a pass.
 
 Against the host's `/proc`, as an ordinary user and as CI runs one, use a mount namespace alone (`unshare -m`, which needs root as well). In a
 user namespace that maps only that uid (`unshare --user --map-current-user`, util-linux 2.38 or later), a check that
@@ -1260,16 +1268,21 @@ $_hide_dir
     if [ -z "$_hide_neutral" ]; then
       "$_hide_k" "$_hide_up/$_hide_tool" c 0 0 || _hide_fail "make the whiteout for $_hide_tool"
     fi
-    _hide_mo= _hide_len=-1  # the options of the mount the directory is on: its ro, nosuid, nodev, noexec kept
+    _hide_mo= _hide_so= _hide_len=-1  # the mount the directory is on: its ro, nosuid, nodev, noexec kept
     while IFS=" " read -r _hide_x _hide_x _hide_x _hide_x _hide_point _hide_o _hide_x; do
-      case $_hide_dir/ in "${_hide_point%/}"/*)
-        if [ ${#_hide_point} -gt $_hide_len ]; then _hide_len=${#_hide_point} _hide_mo=$_hide_o; fi ;;
+      case $_hide_dir/ in "${_hide_point%/}"/*)  # -ge: of mounts stacked on one point, the last listed is on top
+        if [ ${#_hide_point} -ge $_hide_len ]; then  # the last field: the options of the filesystem itself
+          _hide_len=${#_hide_point} _hide_mo=$_hide_o _hide_so=${_hide_x##* }
+        fi ;;
       esac
     done < /proc/self/mountinfo
     _hide_fl=
     for _hide_x in ro nosuid nodev noexec; do
       case ,$_hide_mo, in *,$_hide_x,*) _hide_fl=$_hide_fl,$_hide_x ;; esac
     done
+    case ,$_hide_so, in *,ro,*)  # a read-only filesystem under a rw mount: ro as well
+      case $_hide_fl, in *,ro,*) ;; *) _hide_fl=$_hide_fl,ro ;; esac ;;
+    esac
     "$_hide_m" -t overlay overlay -o "lowerdir=$_hide_dir,upperdir=$_hide_up,workdir=$_hide_wk$_hide_fl" "$_hide_dir" ||
       _hide_fail "overlay $_hide_dir"
   done <<_HIDE_LIST_
@@ -1318,13 +1331,14 @@ empty directory under `$S` (its mount point, inside the namespace only). Read th
 real case must skip for the missing tool, and the stand-in's row must have run. The neutral control is `sh "$S/hide.sh"
 -n unshare ...`: the same namespace and the same overlays, with no whiteout, so the real case runs and catches the
 regression, and what the overlays alone change (a directory's device number, a rename across directories answering
-EXDEV) shows in both runs. Each overlay keeps the `ro`, `nosuid`, `nodev` and `noexec` of the mount its directory is on,
-so a read-only or noexec directory stays so. The directories are listed before any is overlaid, so a whiteout cannot
-change which entries qualify (a link, later on PATH, to the tool it hides), and the control overlays the same ones. A
-write into an overlaid directory goes to the namespace's tmpfs and is gone when the run ends. The command gets the
-environment it was given, in both runs, apart from what a shell changes on the way, as for any command a shell starts:
-`IFS` reset to its default, `SHLVL`, `_`, `PWD` set to the working directory when it was unset or named another, and,
-where `/bin/sh` is dash, entries whose names are not shell names dropped (exported bash functions, `BASH_FUNC_f%%`,
+EXDEV) shows in both runs. Each overlay keeps the `ro`, `nosuid`, `nodev` and `noexec` of the mount its directory is on
+(the one on top, where mounts are stacked on one point, and `ro` too where the filesystem itself is read-only, under a
+`rw` mount), so a read-only or noexec directory stays so. The directories are listed before any is overlaid, so a
+whiteout cannot change which entries qualify (a link, later on PATH, to the tool it hides), and the control overlays the
+same ones. A write into an overlaid directory goes to the namespace's tmpfs and is gone when the run ends. The command
+gets the environment it was given, in both runs, apart from what a shell changes on the way, as for any command a shell
+starts: `IFS` reset to its default, `SHLVL`, `_`, `PWD` set to the working directory when it was unset or named another,
+and, where `/bin/sh` is dash, entries whose names are not shell names dropped (exported bash functions, `BASH_FUNC_f%%`,
 among them). Its own inner shell is `/bin/sh`, so running hide.sh from bash does not keep them: where the command needs
 one, pass it another way (a file the command reads, or a wrapper that defines it); the script's own names all start
 `_hide_`, and it puts PATH, PWD and OLDPWD back. A PATH entry with a leading `~` is read both ways: as bash reads it, as
