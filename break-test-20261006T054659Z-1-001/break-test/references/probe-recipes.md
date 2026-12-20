@@ -1189,6 +1189,7 @@ exec "$_hide_u" -m /bin/sh -c '
   _hide_fail() { printf "hide: could not %s\n" "$1" >&2; exit 3; }  # every setup failure: a verdict line, exit 3
   _hide_here=$(pwd -P && echo x) || _hide_fail "read the working directory"
   _hide_here=${_hide_here%?x}  # x: a trailing newline in the name is kept
+  case $_hide_here in //*) _hide_here=/${_hide_here#"${_hide_here%%[!/]*}"} ;; esac  # bash keeps a leading //
   "$_hide_m" -t tmpfs none "$_hide_t" || _hide_fail "mount its tmpfs"
   _hide_rest=$_hide_orig _hide_n=0 _hide_list="
 "
@@ -1201,6 +1202,7 @@ exec "$_hide_u" -m /bin/sh -c '
       _hide_dir=$(CDPATH= cd -P -- "${_hide_p:-.}" && pwd -P && echo x) ||  # as [ -e ] reads it: link/..
         _hide_fail "enter $_hide_p"
       _hide_dir=${_hide_dir%?x}
+      case $_hide_dir in //*) _hide_dir=/${_hide_dir#"${_hide_dir%%[!/]*}"} ;; esac  # bash keeps a leading //
       [ "$_hide_dir" != / ] ||  # every mount is inside it, and an overlay of / would hide them all
         { echo "hide: NOT PROBED: the PATH entry $_hide_p is /, which this script will not overlay" >&2; exit 4; }
       case $_hide_dir in *[" ""	"\\,]* | *"
