@@ -1068,7 +1068,7 @@ exec "$u" -m /bin/sh -c '
   "$m" -t tmpfs none "$t" || fail "mount its tmpfs"
   rest=$orig n=0 hidden="
 "
-  while :; do
+  while :; do  # first the list, then the overlays: a whiteout must not change which entries qualify
     p=${rest%%:*}
     case $p in  # as bash reads a PATH entry in a lookup: a leading ~ is the home directory
       "~") p=$HOME ;;
@@ -1076,6 +1076,9 @@ exec "$u" -m /bin/sh -c '
       "~"*) echo "hide: NOT PROBED: the PATH entry $p names another home than HOME" >&2; exit 4 ;;
       -) p=./- ;;  # a directory named -, not cd'"'"'s OLDPWD
     esac
+    if [ -d "${p:-.}/$tool" ]; then  # a whiteout would hide the directory and all it holds
+      printf "hide: NOT PROBED: %s is a directory, not a command\n" "${p:-.}/$tool" >&2; exit 4
+    fi
     if [ -e "${p:-.}/$tool" ]; then
       dir=$(CDPATH= cd -P -- "${p:-.}" && pwd -P && echo x) || fail "enter $p"; dir=${dir%?x}  # as [ -e ]: link/..
       case $dir in *[" ""	"\\,]* | *"
@@ -1086,20 +1089,24 @@ exec "$u" -m /bin/sh -c '
       esac
       case $hidden in *"
 $dir
-"*) ;;  # overlaid already, through another entry (/bin and /usr/bin): once, in the control as well
-      *)
-        while read -r _ _ _ _ point _; do  # a mount inside the directory: the overlay would show what lies beneath it
-          case $point in "$dir"/*) echo "hide: NOT PROBED: a mount at $point, inside $dir" >&2; exit 4 ;; esac
-        done < /proc/self/mountinfo
-        n=$((n + 1)); "$d" "$t/u$n" "$t/w$n" || fail "make the overlay'"'"'s directories under $t"
-        if [ -z "$neutral" ]; then "$k" "$t/u$n/$tool" c 0 0 || fail "make the whiteout for $tool"; fi
-        "$m" -t overlay overlay -o "lowerdir=$dir,upperdir=$t/u$n,workdir=$t/w$n" "$dir" || fail "overlay $dir"
-        hidden="$hidden$dir
+"*) ;;  # listed already, through another entry (/bin and /usr/bin): once, in the control as well
+      *) hidden="$hidden$dir
 " ;;
       esac
     fi
     case $rest in *:*) rest=${rest#*:} ;; *) break ;; esac
   done
+  set -f; IFS="
+"
+  for dir in $hidden; do  # the same list in the control: each name has no newline, so one per line
+    while IFS=" " read -r _ _ _ _ point _; do  # a mount inside the directory: the overlay would show what is beneath
+      case $point in "$dir"/*) echo "hide: NOT PROBED: a mount at $point, inside $dir" >&2; exit 4 ;; esac
+    done < /proc/self/mountinfo
+    n=$((n + 1)); "$d" "$t/u$n" "$t/w$n" || fail "make the overlay'"'"'s directories under $t"
+    if [ -z "$neutral" ]; then "$k" "$t/u$n/$tool" c 0 0 || fail "make the whiteout for $tool"; fi
+    "$m" -t overlay overlay -o "lowerdir=$dir,upperdir=$t/u$n,workdir=$t/w$n" "$dir" || fail "overlay $dir"
+  done
+  unset IFS; set +f
   [ "$n" -gt 0 ] || { echo "hide: NOT PROBED: no PATH directory holds $tool: nothing to hide" >&2; exit 4; }
   CDPATH= cd -P -- "$here" || fail "enter the working directory again"  # through the overlays, not beneath them
   PATH=$orig
@@ -1131,10 +1138,12 @@ empty directory under `$S` (its mount point, inside the namespace only). Read th
 real case must skip for the missing tool, and the stand-in's row must have run. The neutral control is `sh "$S/hide.sh"
 -n unshare ...`: the same namespace and the same overlays, with no whiteout, so the real case runs and catches the
 regression, and what the overlays alone change (a directory's device number, a rename across directories answering
-EXDEV) shows in both runs. A write into an overlaid directory goes to the namespace's tmpfs and is gone when the run
-ends. A leading `~` in a PATH entry is read as bash reads it, as HOME. The script's verdict is a line on standard error
-that starts `hide:`. `NOT PROBED` (exit 4: not root, no namespace or overlayfs, S not exported, a mount inside a
-directory it would overlay, a `~user` entry, no PATH directory holding the tool, a directory to overlay whose name has a
+EXDEV) shows in both runs. The directories are listed before any is overlaid, so a whiteout cannot change which entries
+qualify (a link, later on PATH, to the tool it hides), and the control overlays the same ones. A write into an overlaid
+directory goes to the namespace's tmpfs and is gone when the run ends. A leading `~` in a PATH entry is read as bash
+reads it, as HOME. The script's verdict is a line on standard error that starts `hide:`. `NOT PROBED` (exit 4: not root,
+no namespace or overlayfs, S not exported, a mount inside a directory it would overlay, a `~user` entry, no PATH
+directory holding the tool, an entry of the tool's name that is a directory, a directory to overlay whose name has a
 space, tab, newline, backslash or comma, which `/proc/self/mountinfo` writes escaped or the overlay's options cannot
 carry) and `could not` (exit 3) mean the command did not run; after `hide: ... running CMD`, the exit status is the
 command's own (pytest's 4 for a usage error stays pytest's).
