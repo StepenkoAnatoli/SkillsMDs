@@ -87,7 +87,7 @@ All on the same SHA: Codex CLEAN, break-test clean, head unchanged since both.
    `codex-review.sh` matches in REST). Resolve a thread only if its first comment is Codex's,
    a later comment is yours naming the fixing commit (or the concrete reason you disputed it
    and Codex did not raise it again), and no other account has commented:
-   `gh api graphql -f query='mutation{resolveReviewThread(input:{threadId:"<id>"}){thread{isResolved}}}'`.
+   `gh api graphql -f id=<id> -f query='mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}'`.
    Outdated threads are resolved the same way. A thread opened by a human, a thread a human
    replied in, a finding you disputed, or no unresolved threads at all (the block has another
    cause: required reviews, signatures, a ruleset): not yours to resolve, stop and ask.
