@@ -774,15 +774,22 @@ profile, a sandbox's) can answer a call with an errno, or with success without m
 code makes the call. In Python, wrap the object the code calls, in a startup shim that acts only in the one process the
 hypothesis names, and keep the object's interface: the same object each time, its `argtypes`, `restype` and
 `errcheck` the real function's, and an argument matched by its value whether it is a plain int or a ctypes integer.
+Answer only a call the wrapper can answer as the policy would, with nothing of the library's own (argument conversion,
+result processing) skipped, and refuse any other: for code that types the function, use a real filter (below).
 Here `prctl(PR_SET_DUMPABLE, ...)` answers 0 and is not made:
 
 ```python
 # $S/prctl_shim.py: prctl(PR_SET_DUMPABLE, ...) answers 0 and is not made, in a library loaded through ctypes.CDLL
-# after this runs; every other call, and every other name, goes to the real function. MATCH = -1 is its control.
+# after this runs. It answers only a call it can answer as a policy would, with nothing of ctypes' own skipped: an
+# untyped call (no argtypes or errcheck set, restype the default c_int) whose arguments are integers. Such a call in
+# another shape raises TypeError, so the probe fails instead of misleading. Every other call, and every other name,
+# goes to the real function. MATCH = None is its neutral control: every call made.
 import ctypes
 
 MATCH = 4  # PR_SET_DUMPABLE
 _Real = ctypes.CDLL
+_INTEGERS = (ctypes.c_byte, ctypes.c_ubyte, ctypes.c_short, ctypes.c_ushort, ctypes.c_int, ctypes.c_uint,
+             ctypes.c_long, ctypes.c_ulong, ctypes.c_longlong, ctypes.c_ulonglong)
 
 
 class _Prctl:
@@ -791,11 +798,15 @@ class _Prctl:
     def __init__(self, real):
         object.__setattr__(self, "_real", real)
 
-    def __call__(self, option, *args):
-        if getattr(option, "value", option) == MATCH:  # a plain int, or a ctypes integer such as c_int(4)
-            type(self).answered += 1
-            return 0
-        return self._real(option, *args)
+    def __call__(self, *args):
+        if MATCH is None or not args or getattr(args[0], "value", args[0]) != MATCH:
+            return self._real(*args)
+        real = self._real
+        if (real.argtypes is not None or real.errcheck is not None or real.restype is not ctypes.c_int
+                or not all(isinstance(a, (int, *_INTEGERS)) for a in args)):
+            raise TypeError("prctl_shim answers only an untyped call with integer arguments, as a policy would")
+        type(self).answered += 1
+        return 0
 
     def __getattr__(self, name):  # argtypes, restype, errcheck: the real function's
         return getattr(self._real, name)
@@ -819,21 +830,21 @@ ctypes.CDLL = _CDLL
 It covers a library loaded through `ctypes.CDLL` after it runs, and `prctl` reached as that library's attribute; not
 `lib["prctl"]`, `ctypes.cdll` (whose loader kept the class it was made with), `ctypes.pythonapi`, or a library loaded
 before it. Check that the code's call site is one it covers, and that the answer was given: count the answers, and
-read the real state back. The neutral control is the same shim matching no option (`MATCH = -1`), under which the call
-is made and the state changes:
+read the real state back. The neutral control is the same shim with `MATCH = None`, under which every call is made and
+the state changes:
 
 ```sh
 cd "$S" && python3 -I -c '
 import ctypes, sys; sys.path.insert(0, sys.argv[1]); import prctl_shim as shim
-shim.MATCH = int(sys.argv[2])
+shim.MATCH = None if sys.argv[2] == "None" else int(sys.argv[2])
 libc = ctypes.CDLL(None, use_errno=True)
-libc.prctl.argtypes = [ctypes.c_int] + [ctypes.c_ulong] * 4  # set on the real function, through the wrapper
 print(libc.prctl(4, 0, 0, 0, 0), libc.prctl(ctypes.c_int(4), 0, 0, 0, 0), "answered", shim._Prctl.answered,
       "dumpable", libc.prctl(3, 0, 0, 0, 0), "same object", libc.prctl is libc.prctl)' "$S" 4
 ```
 
-It prints `0 0 answered 2 dumpable 1 same object True`; with `-1` for the last `4`, `0 0 answered 0 dumpable 0 same
-object True`.
+It prints `0 0 answered 2 dumpable 1 same object True`; with `None` for the last `4`, `0 0 answered 0 dumpable 0 same
+object True`. With `argtypes` or `errcheck` set, or an argument that is not an integer, a matched call raises
+`TypeError`.
 
 This models the answer, not the mechanism. Where the mechanism matters, install a real filter. A filter binds the
 thread that installs it and every thread and process that thread starts afterwards (not threads already running), so
@@ -912,7 +923,8 @@ with this run's:
 ```python
 # $S/compare_runs.py OLD NEW: each file has one tab-separated line per run: its name, its outcome (passed, skipped,
 # failed), the reason's first words, and what it left running. Prints each run whose line changed, and the runs OLD
-# had that NEW lacks; exit 1 if any. A file with a line of another shape, or a name twice, is refused: exit 2.
+# had that NEW lacks; exit 1 if any. A file with a line of another shape (an empty line is allowed), or a name
+# twice, is refused: exit 2.
 import sys
 
 OUTCOMES = ("passed", "skipped", "failed")
@@ -921,7 +933,7 @@ OUTCOMES = ("passed", "skipped", "failed")
 def load(path):
     runs = {}
     for number, line in enumerate(open(path), 1):
-        if not line.strip():
+        if line in ("\n", ""):  # an empty line; one of spaces or tabs is not a record, and is refused below
             continue
         fields = line.rstrip("\n").split("\t")
         if len(fields) != 4 or not fields[0] or fields[1] not in OUTCOMES:
@@ -946,60 +958,54 @@ sys.exit(1 if changed or missing else 0)
 ```
 
 A changed line is not a failure by itself: a fix can change a reason's text. Each one is read and explained in the
-report. A damaged file (a line of another shape, a name recorded twice) is refused with exit 2, so it cannot read as
-unchanged.
+report. A damaged file (a line of another shape, one of only spaces or tabs among them, or a name recorded twice) is
+refused with exit 2, so it cannot read as unchanged.
 
 **A stand-in probed where the real case is unavailable (step 2).** Where the test's case for the real condition needs
-a tool (`unshare` for a namespace, say), hide that tool alone and run the regression against the stand-in:
+a tool (`unshare` for a namespace, say), make that tool absent and run the regression against the stand-in. Links to
+the other commands in a new PATH directory are not enough: a command reached through a link starts from the link's
+directory, so one that finds its own files beside itself (a virtual environment's `python` its `pyvenv.cfg`, a
+launcher its configuration) behaves differently. Overlay the directories that hold the tool instead, each with itself
+plus a whiteout for the tool, in a mount namespace of the run's own:
 
 ```sh
-# without TOOL: prints a PATH value with TOOL hidden. Each absolute entry that holds TOOL is replaced by a new directory
-# of links to that entry's other commands; every other entry is kept as it is, relative and empty ones included.
-# Status 2 where TOOL is reached through a relative or empty entry (from this directory), which a link cannot stand in for.
-without() {
-  rest=$PATH out= sep=
+# $S/hide.sh TOOL CMD...: CMD run with TOOL absent. In a mount namespace of CMD's own, each PATH directory that holds
+# TOOL is overlaid with itself plus a whiteout for TOOL: TOOL is then not there (a run, a lookup, a stat: ENOENT, as for
+# a missing command), while PATH, and every other file at its own path, stay as they were. The script's own tools come
+# from the system's directories, never from PATH. Needs root where it starts (the namespace, the mounts, the whiteout).
+# Exit 4: not possible here (NOT PROBED); 3: TOOL could not be hidden; otherwise CMD's status. Its neutral control
+# names a TOOL that nothing has.
+tool=$1; shift
+sys=/usr/sbin:/usr/bin:/sbin:/bin
+u=$(PATH=$sys command -v unshare) m=$(PATH=$sys command -v mount) k=$(PATH=$sys command -v mknod) ||
+  { echo "hide: NOT PROBED: no unshare, mount or mknod" >&2; exit 4; }
+"$u" -m /bin/true 2> /dev/null || { echo "hide: NOT PROBED: no mount namespace here" >&2; exit 4; }
+grep -qw overlay /proc/filesystems || { echo "hide: NOT PROBED: no overlayfs here" >&2; exit 4; }
+t=$(mktemp -d "${S:?}/hide.XXXXXX") || exit 3
+exec "$u" -m /bin/sh -c '
+  m=$1 k=$2 t=$3 tool=$4; shift 4
+  "$m" -t tmpfs none "$t" || exit 3
+  rest=$PATH n=0
   while :; do
     p=${rest%%:*}
-    if [ -f "${p:-.}/$1" ] && [ -x "${p:-.}/$1" ]; then
-      case $p in
-        /*) ;;
-        *) echo "without: $1 is reached through the PATH entry '$p'" >&2; return 2 ;;
-      esac
-      d=$(mktemp -d "${S:?}/without-$1.XXXXXX") || return 2
-      for f in "$p"/* "$p"/.[!.]* "$p"/..?*; do
-        c=${f##*/}
-        if [ "$c" != "$1" ] && [ -f "$f" ] && [ -x "$f" ]; then ln -s "$f" "$d/$c"; fi
-      done
-      p=$d
+    if [ -e "${p:-.}/$tool" ]; then
+      d=$(cd "${p:-.}" && pwd -P) && n=$((n + 1)) && mkdir "$t/u$n" "$t/w$n" &&
+        "$k" "$t/u$n/$tool" c 0 0 &&
+        "$m" -t overlay overlay -o "lowerdir=$d,upperdir=$t/u$n,workdir=$t/w$n" "$d" || exit 3
     fi
-    out=$out$sep$p; sep=:
     case $rest in *:*) rest=${rest#*:} ;; *) break ;; esac
   done
-  printf '%s\n' "$out"
-}
+  if command -v "$tool" > /dev/null; then echo "hide: $tool is still found" >&2; exit 3; fi
+  exec "$@"' sh "$m" "$k" "$t" "$tool" "$@"
 ```
 
-A command reached through a link starts from the link's directory: a program that finds its own files next to
-itself, as a virtual environment's `python` finds its `pyvenv.cfg`, sees the link's directory instead. Only an entry
-that holds the tool is replaced, so this touches only the commands beside it there. Before the run, check that the
-tool is gone and that each command the run uses, and the environment an interpreter runs in, is as before:
-
-```sh
-hidden=$(without unshare) || exit 2
-if (PATH=$hidden; command -v unshare); then echo "unshare is still found"; exit 1; fi
-for c in python3 git; do  # each command the probe's run uses
-  a=$(command -v "$c") b=$(PATH=$hidden; command -v "$c")
-  [ "$(readlink -f "$a")" = "$(readlink -f "$b")" ] || { echo "$c: $a, now $b"; exit 1; }
-done
-env='import sys; print(sys.prefix, sys.base_prefix, sys.version)'
-[ "$(python3 -c "$env")" = "$(PATH=$hidden; python3 -c "$env")" ] || { echo "python3 runs in another environment"; exit 1; }
-echo "unshare hidden; python3 and git as before"
-```
-
-A test that runs the tool by its absolute path is not reached this way, and neither is one that changes directory to
-where a relative entry holds it. Read the skip's reason before the result: the real case must skip for the missing
-tool, and the stand-in's row must have run. The control is the same regression with the full `PATH`, where the real
-case runs and catches it.
+`sh "$S/hide.sh" unshare python3 tools/test_x.py -v Case.test` then runs with no `unshare` anywhere on PATH: a lookup
+finds nothing (`command -v` in bash and in dash, `shutil.which`), and a run by name or by its absolute path answers
+ENOENT, as for a missing command. Every other command runs from its own path, beside its own files. Each run leaves an
+empty directory under `$S` (its mount point, inside the namespace only). Read the skip's reason before the result: the
+real case must skip for the missing tool, and the stand-in's row must have run. The neutral control is the same
+command hiding a tool nothing has (`sh "$S/hide.sh" no-such-command-here ...`): the same namespace and mounts, nothing
+absent, and the real case runs and catches the regression.
 
 **Probe defects to avoid.** Each of these made a probe report something its condition did not cause:
 - a helper ended before it was in place (a group kill reached it before its interpreter started): wait on a file it
