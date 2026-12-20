@@ -808,14 +808,14 @@ def _c_int(a):  # the C int a native int parameter receives from A, where that i
 
 
 _LOG_NAMED = os.environ.get("BT_PRCTL_LOG") or ""
-_LOG_RESOLVED = os.path.abspath(_LOG_NAMED) if _LOG_NAMED else ""  # a relative name, as it was at import
+_LOG_RESOLVED = os.path.join(os.getcwd(), _LOG_NAMED) if _LOG_NAMED else ""  # as at import; link/.. left to the kernel
 
 
 def _record(line):
     global LOG_LOST
     path = os.environ.get("BT_PRCTL_LOG")
     if path and not os.path.isabs(path):  # not resolved again after a chdir: the same file for the whole process
-        path = _LOG_RESOLVED if path == _LOG_NAMED else os.path.abspath(path)
+        path = _LOG_RESOLVED if path == _LOG_NAMED else os.path.join(os.getcwd(), path)
     if path:
         try:
             with open(path, "a", encoding="utf-8", errors="backslashreplace") as log:  # no locale default: no
