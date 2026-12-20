@@ -896,12 +896,14 @@ name a file in `BT_PRCTL_LOG` and read it after the run (one the shim cannot wri
 said on standard error where it can be, each line it lost with it, and the answer or refusal is given all the same; read
 `LOG_LOST` too, since a log with lines missing reads as fewer refusals. Name the log by an absolute path: a relative one
 is read as it was where the shim was imported, or, with no working directory then, in the first working directory a line
-finds (a line before any is lost), whether or not that line could be written there; it stays that file, and each line it
-cannot take is counted in `LOG_LOST`. That holds in each process: a child started in another working directory (`cwd=`)
-reads a relative name there and writes a whole log of its own, with nothing lost or said. `LOG_LOST` counts what this
-process lost; a child that cannot write the log (another uid: make the file writable by it) says so only on its own
-standard error, and a child started without `BT_PRCTL_LOG` (`env={}`, `env -i`) is answered and not logged at all, so
-count the answers the run must have made): a `refused` line means the run did not model the policy, whatever its
+finds (a line before any is lost), whether or not that line could be written there; it stays that path name, not that
+file: each line opens the name again, so the directory and the file must keep their identity for the run (one renamed or
+replaced sends later lines to whatever has the name then, with nothing lost or said, an absolute name too), and each
+line it cannot take is counted in `LOG_LOST`. That holds in each process: a child started in another working directory
+(`cwd=`) reads a relative name there and writes a whole log of its own, with nothing lost or said. `LOG_LOST` counts
+what this process lost; a child that cannot write the log (another uid: make the file writable by it) says so only on
+its own standard error, and a child started without `BT_PRCTL_LOG` (`env={}`, `env -i`) is answered and not logged at
+all, so count the answers the run must have made): a `refused` line means the run did not model the policy, whatever its
 outcome, and the `answered` lines count answers in every process the shim acted in. The neutral control is the same shim
 with `MATCH = None`, under which every call is made and the state changes:
 
