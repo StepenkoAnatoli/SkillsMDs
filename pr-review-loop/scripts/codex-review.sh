@@ -93,10 +93,11 @@ while :; do
     ".[] | select(.user.login==\"$BOT\" and (.body|contains(\"codex-pull-request-review-summary\"))) | .body" 2>/dev/null \
     | grep -o 'codex-review-state:v1 {.*}' | head -n 1 | sed 's/^codex-review-state:v1 //')
   if [ -n "$state" ]; then
-    verdict=$(printf '%s' "$state" | python3 -I -c "import json,sys; c=json.load(sys.stdin)['code_review']; print(c.get('commit_sha') or '', c.get('status') or '', c.get('has_any_findings'))" 2>/dev/null)
-    set -- $verdict
-    if [ "${1:-}" = "$head" ] && [ "${3:-}" = "False" ] && [ "${2:-}" = "completed" ]; then
-      echo "CLEAN: Codex review state says no findings on $head (status ${2:-})"; exit 0
+    # Compare inside Python: splitting printed fields on spaces let a value with a space in it
+    # (or the string "False") stand in for has_any_findings false.
+    verdict=$(printf '%s' "$state" | python3 -I -c "import json,sys; c=json.load(sys.stdin)['code_review']; print('clean' if c.get('commit_sha') == sys.argv[1] and c.get('status') == 'completed' and c.get('has_any_findings') is False else '')" "$head" 2>/dev/null)
+    if [ "$verdict" = "clean" ]; then
+      echo "CLEAN: Codex review state says no findings on $head (status completed)"; exit 0
     fi
   fi
   comments=$(api --paginate "repos/$repo/issues/$pr/comments" --jq \
