@@ -784,11 +784,11 @@ Here `prctl(PR_SET_DUMPABLE, ...)` answers 0 and is not made:
 # $S/prctl_shim.py: prctl(PR_SET_DUMPABLE, ...) answers 0 and is not made, in a library loaded through ctypes.CDLL
 # after this runs. It answers only a call it can answer as a policy would, with nothing of ctypes' own skipped: the
 # documented shape prctl(option, arg2, arg3, arg4, arg5), untyped (no argtypes or errcheck set, restype the default
-# c_int), every argument a C int as passed (a Python int in the C int range, or a c_int), so the value the native
-# function receives is the value matched. While it is active, a call through a typed prctl, a call whose option is passed
-# in any other form, and a matched call in any other shape raise TypeError before the real call: the probe then fails
-# instead of misleading. Every other call, and every other name, goes to the real function. MATCH = None is its neutral
-# control: every call made, typed or not.
+# c_int), every argument a C int as passed (a Python int in the C int range, or a c_int: those types exactly, not a
+# subclass), so the value the native function receives is the value matched. While it is active, a call through a
+# typed prctl, a call whose option is passed in any other form, and a matched call in any other shape raise TypeError
+# before the real call: the probe then fails instead of misleading. Every other call, and every other name, goes to the
+# real function. MATCH = None is its neutral control: every call made, typed or not.
 import ctypes
 
 MATCH = 4  # PR_SET_DUMPABLE
@@ -796,7 +796,7 @@ _Real = ctypes.CDLL
 
 
 def _c_int(a):  # the C int a native int parameter receives from A, where that is certain; else None
-    if isinstance(a, ctypes.c_int):
+    if type(a) is ctypes.c_int:  # the exact type: a subclass's value can say another number than ctypes passes
         return a.value
     if type(a) is int and -2 ** 31 <= a < 2 ** 31:
         return a
@@ -821,7 +821,8 @@ class _Prctl:
         if option != MATCH:
             return real(*args)
         if len(args) != 5 or any(_c_int(a) is None for a in args):
-            raise TypeError("prctl_shim answers only prctl(option, arg2, arg3, arg4, arg5) with C ints, as a policy would")
+            raise TypeError("prctl_shim answers only prctl(option, arg2, arg3, arg4, arg5), five C ints, as a policy "
+                            "would")
         type(self).answered += 1
         return 0
 
@@ -856,14 +857,22 @@ import ctypes, sys; sys.path.insert(0, sys.argv[1]); import prctl_shim as shim
 shim.MATCH = None if sys.argv[2] == "None" else int(sys.argv[2])
 libc = ctypes.CDLL(None, use_errno=True)
 print(libc.prctl(4, 0, 0, 0, 0), libc.prctl(ctypes.c_int(4), 0, 0, 0, 0), "answered", shim._Prctl.answered,
-      "dumpable", libc.prctl(3, 0, 0, 0, 0), "same object", libc.prctl is libc.prctl)' "$S" 4
+      "dumpable", libc.prctl(3, 0, 0, 0, 0), "same object", libc.prctl is libc.prctl)
+if shim.MATCH is not None:  # a c_int subclass whose value says another number than ctypes passes: refused
+    class Option(ctypes.c_int):
+        value = property(lambda self: str(ctypes.c_int.value.__get__(self)))
+    try:
+        libc.prctl(Option(4), 0, 0, 0, 0)
+    except TypeError:
+        print("a c_int subclass: TypeError, dumpable", libc.prctl(3, 0, 0, 0, 0))' "$S" 4
 ```
 
-It prints `0 0 answered 2 dumpable 1 same object True`; with `None` for the last `4`, `0 0 answered 0 dumpable 0 same
-object True`. While it is active, a call through a typed prctl (`argtypes`, `errcheck` or a `restype` of its own: a
+It prints `0 0 answered 2 dumpable 1 same object True` and `a c_int subclass: TypeError, dumpable 1`; with `None` for
+the last `4`, `0 0 answered 0 dumpable 0 same object True`. While it is active, a call through a typed prctl (`argtypes`, `errcheck` or a `restype` of its own: a
 `c_ubyte` would turn 260 into 4) raises `TypeError`, as do a call whose option is passed in another form (`2**32 + 4`,
-which the native call would receive as 4) and a matched call that is not five C ints (`1 << 100`, a string, two
-arguments, 1025 of them); the state is then left as it was.
+which the native call would receive as 4, or a `c_int` subclass whose `value` says another number than ctypes passes)
+and a matched call that is not five C ints (`1 << 100`, a string, two arguments, 1025 of them); the state is then left
+as it was.
 
 This models the answer, not the mechanism. Where the mechanism matters, install a real filter. A filter binds the
 thread that installs it and every thread and process that thread starts afterwards (not threads already running), so
