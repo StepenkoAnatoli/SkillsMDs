@@ -946,6 +946,8 @@ def errno0(nr, minimum=0):
 cd "$S" && python3 -I -c '
 import ctypes, os, sys; sys.path.insert(0, sys.argv[1]); from errno0 import errno0
 held = [os.open("/", os.O_RDONLY) for _ in range(3)]  # descriptors 3 to 5 taken
+if held != [3, 4, 5]:                                 # a parent left some open: the listings below are not on 6, 3
+    sys.exit(f"NOT PROBED: descriptors 3 to 5 were not free: the opens returned {held}")
 errno0(217, 6)                                        # getdents64 on descriptor 6 and up answers 0
 print("listing on fd 6:", len(os.listdir("/proc")), "entries, no error")
 os.close(held[0])                                     # the next listing gets descriptor 3
@@ -955,11 +957,13 @@ print("fd -1:", libc.syscall(217, -1, buf, 4096), "errno", ctypes.get_errno(),
       "| no_new_privs:", errno0.nnp, "set here:", errno0.nnp_set)' "$S"
 ```
 
-It prints `0 entries, no error`, then `True`, then `fd -1: -1 errno 9 | no_new_privs: False set here: False` as
-root: a negative descriptor is let through; under `setpriv --no-new-privs` the last line ends `no_new_privs: True set
-here: False`. Each such answer is worth a hypothesis wherever code observes its own
-state through a call: a readback, its own pid, a directory listing, its uid. Look for an observation the kernel makes
-without an answer the policy picks, such as a path through `/proc/self`, or an entry the code knows must be listed.
+It prints `0 entries, no error`, then `True`, then `fd -1: -1 errno 9 | no_new_privs: False set here: False` as root: a
+negative descriptor is let through; under `setpriv --no-new-privs` the last line ends `no_new_privs: True set here:
+False`. Started with any of descriptors 3 to 5 already open (a parent can leave them so), it stops with `NOT PROBED:
+descriptors 3 to 5 were not free` and the descriptors it got, exit 1, before the filter. Each such answer is worth a
+hypothesis wherever code observes its own state through a call: a readback, its own pid, a directory listing, its uid.
+Look for an observation the kernel makes without an answer the policy picks, such as a path through `/proc/self`, or an
+entry the code knows must be listed.
 
 **An unprivileged run inside a disposable namespace.** Many claims hold only for an ordinary user: what a child of the
 same uid may trace, signal or read. Run as root in a PID and mount namespace of the run's own, bind the scratch
