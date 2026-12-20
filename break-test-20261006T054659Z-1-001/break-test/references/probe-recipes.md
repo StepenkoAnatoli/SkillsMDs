@@ -1046,19 +1046,21 @@ done
 unshare -pf --mount-proc --kill-child=SIGKILL bash -c '
   mount --bind "$0" /mnt && cd /mnt/tree || exit 3
   setpriv --reuid=1000 --regid=1000 --clear-groups env -i PATH=/usr/bin:/bin HOME=/mnt/tmp \
-    "$1" -c "import os; print(\"uid\", os.getuid(), \"pid\", os.getpid(), \"cwd\", os.getcwd())"
+    "$1" -c "import os; print(\"uid\", os.getuid(), \"pid\", os.getpid(), \"cwd\", repr(os.getcwd()))"
   rc=$?; echo "rc=$rc"; exit "$rc"' "$S/u" "$py"  # the interpreter under test, by its path
 ```
 
-It prints `uid 1000 pid 3 cwd /mnt/tree` and `rc=0`, run by the interpreter passed by its absolute path, read from
-`sys.executable` before `cd /mnt/tree` (a relative one from a `.` in PATH would name another file there, and a version
-manager's shim, pyenv's or mise's, would choose another interpreter under `env -i`; `env -i`'s PATH would choose
-`/usr/bin`'s otherwise, which need not be the one under test, and uid 1000 must be able to reach it: one under `/mnt`,
-or under where `/mnt` leads when it is a link, by its path or by where its links lead, which the run mounts over, is NOT
-PROBED, exit 4, as is an empty path, and one uid 1000 cannot reach fails with `Permission denied`, rc 126, which is NOT
-PROBED too, never a pass), and `unshare` exits with the command's status. It needs root where it starts (creating the
-PID and mount namespaces, and the bind mount, take `CAP_SYS_ADMIN`); as an ordinary user `unshare` fails with `Operation
-not permitted`, and the probe is then NOT PROBED with that message, never a pass.
+It prints `uid 1000 pid 3 cwd '/mnt/tree'` and `rc=0` (the physical working directory, by its `repr`: where `/mnt` is a
+link, the directory it leads to, `'/var/mnt/tree'` for ostree's, and a newline in it as `\n`), run by the interpreter
+passed by its absolute path, read from `sys.executable` before `cd /mnt/tree` (a relative one from a `.` in PATH would
+name another file there, and a version manager's shim, pyenv's or mise's, would choose another interpreter under `env
+-i`; `env -i`'s PATH would choose `/usr/bin`'s otherwise, which need not be the one under test, and uid 1000 must be
+able to reach it: one under `/mnt`, or under where `/mnt` leads when it is a link, by its path or by where its links
+lead, which the run mounts over, is NOT PROBED, exit 4, as is an empty path, and one uid 1000 cannot reach fails with
+`Permission denied`, rc 126, which is NOT PROBED too, never a pass), and `unshare` exits with the command's status. It
+needs root where it starts (creating the PID and mount namespaces, and the bind mount, take `CAP_SYS_ADMIN`); as an
+ordinary user `unshare` fails with `Operation not permitted`, and the probe is then NOT PROBED with that message, never
+a pass.
 
 Against the host's `/proc`, as an ordinary user and as CI runs one, use a mount namespace alone (`unshare -m`, which needs root as well). In a
 user namespace that maps only that uid (`unshare --user --map-current-user`, util-linux 2.38 or later), a check that
@@ -1277,12 +1279,10 @@ $_hide_dir
     if [ -z "$_hide_neutral" ]; then
       "$_hide_k" "$_hide_up/$_hide_tool" c 0 0 || _hide_fail "make the whiteout for $_hide_tool"
     fi
-    exec 9< "$_hide_dir" || _hide_fail "open $_hide_dir"  # the mount the kernel resolves it to, by its id
-    _hide_id=
-    while IFS=":	 " read -r _hide_x _hide_v; do
-      [ "$_hide_x" != mnt_id ] || _hide_id=$_hide_v
-    done < /proc/self/fdinfo/9
-    exec 9<&-
+    _hide_id=  # the mount the kernel resolves it to, by its id; an inherited descriptor 9 is restored after the group
+    { while IFS=":	 " read -r _hide_x _hide_v; do
+        [ "$_hide_x" != mnt_id ] || _hide_id=$_hide_v
+      done < /proc/self/fdinfo/9; } 9< "$_hide_dir" || _hide_fail "open $_hide_dir"
     _hide_mo= _hide_so= _hide_got=  # its ro, nosuid, nodev, noexec kept
     while IFS=" " read -r _hide_v _hide_x _hide_x _hide_x _hide_x _hide_o _hide_x; do
       if [ -n "$_hide_id" ] && [ "$_hide_v" = "$_hide_id" ]; then  # the last field: the filesystem'"'"'s own options
