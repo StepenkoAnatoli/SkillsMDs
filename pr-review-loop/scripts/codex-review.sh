@@ -22,8 +22,10 @@ repo="${1:-}"; pr="${2:-}"; shift 2 2>/dev/null || true
 note=""; timeout=2400; post=1
 while [ $# -gt 0 ]; do
   case "$1" in
-    --note) note="$2"; shift 2 ;;
-    --timeout) timeout="$2"; shift 2 ;;
+    # Checked here, before anything is posted: under set -u a missing value would exit 1 (= FINDINGS).
+    --note) [ $# -ge 2 ] || { echo "--note needs a value" >&2; exit 5; }; note="$2"; shift 2 ;;
+    --timeout) [ $# -ge 2 ] && [[ "$2" =~ ^(0|[1-9][0-9]*)$ ]] || { echo "--timeout needs whole seconds" >&2; exit 5; }
+      timeout="$2"; shift 2 ;;
     --no-post) post=0; shift ;;
     *) echo "unknown argument: $1" >&2; exit 5 ;;
   esac
