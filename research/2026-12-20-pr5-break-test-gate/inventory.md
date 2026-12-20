@@ -2,7 +2,7 @@
 
 Each row is one check in `gate-skill.py`, named by the identifier of the finding it keeps. The identifier says where the finding came from: `R<n>-F<m>`, a GPT review round on the head it reviewed; `BT<k>-H<m>` (and `H<m>`, `BT-1` for the first), a break test's hypothesis or finding on the head it tested. Command, for every row: `python3 -I gate-skill.py TREE WORK` (see README.md). Expected on PR #5's fixed head: `PASS`, or `NOT PROBED` with the reason the check gives (not root; uid 1000 cannot reach the interpreter; no relocatable interpreter given). Checks without an identifier in their name (the skill's form, the recipes' own runs) are not listed.
 
-82 checks.
+85 checks.
 
 | Check | Found |
 |---|---|
@@ -88,3 +88,6 @@ Each row is one check in `gate-skill.py`, named by the identifier of the finding
 | run-contained.sh: a count that drops within the grace period gives the command's status (R61-F1, R64-F1) | R61-F1: GPT round 61, on 8635a88; R64-F1: GPT round 64, on a8e35be |
 | run-contained.sh: a process list it cannot read while it waits is 9 (R62-F1, R63-F1) | R62-F1: GPT round 62, on 012c7e5; R63-F1: GPT round 63, on 7c38a71 |
 | .gitattributes keeps the skill and the kept gate LF, as git applies it to each file (R65-F1, R66-F1) | R65-F1: GPT round 65, on c0d10d9; R66-F1: GPT round 66, on a394204; R67-F1: GPT round 67, on 5a19745 |
+| attributes: a non-ASCII name with the right attributes passes (R66-F1 fixture) | R66-F1: GPT round 66, on a394204; R68-F1: GPT round 68, on 01f7205 |
+| attributes: a nested file git makes CRLF is caught (R67-F1 fixture) | R67-F1: GPT round 67, on 5a19745; R68-F1: GPT round 68, on 01f7205 |
+| attributes: a commented-out rule is caught (R65-F1 fixture) | R65-F1: GPT round 65, on c0d10d9; R68-F1: GPT round 68, on 01f7205 |

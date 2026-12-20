@@ -63,18 +63,52 @@ crlf = os.path.join(WORK, "crlf-self-test.md")
 with open(crlf, "wb") as f:
     f.write(b"a\r\n")
 check("line endings: the check sees a CRLF file (R56-F2)", not lf_only(crlf))
-skill_files = sorted(os.path.relpath(os.path.join(d, f), TREE) for d, _, fs in os.walk(SK) for f in fs)
-GATE_DIR = os.path.join(TREE, "research", "2026-12-20-pr5-break-test-gate")  # the kept gate too: an autocrlf
-if os.path.isdir(GATE_DIR):                                                # checkout must not break its scripts
-    skill_files += sorted(os.path.relpath(os.path.join(d, f), TREE) for d, _, fs in os.walk(GATE_DIR) for f in fs)  # R67-F1
-attr_run = subprocess.run(["git", "-C", TREE, "check-attr", "-z", "text", "eol", "--"] + skill_files,
-                          capture_output=True, stdin=subprocess.DEVNULL)  # R65-F1: what git applies; R66-F1: -z, so
-fields = attr_run.stdout.decode("utf-8", "surrogateescape").split("\0")[:-1]  # a name is not quoted
-got_attrs = sorted(tuple(fields[i:i + 3]) for i in range(0, len(fields), 3))
-want_attrs = sorted((f, a, v) for f in skill_files for a, v in (("text", "set"), ("eol", "lf")))
+def attr_mismatches(tree):  # the files git must keep LF, and what git applies to each that is not text: set, eol: lf
+    roots = [os.path.join(tree, "break-test-20261006T054659Z-1-001", "break-test"),
+             os.path.join(tree, "research", "2026-12-20-pr5-break-test-gate")]  # the kept gate too (autocrlf)
+    files = sorted(os.path.relpath(os.path.join(d, f), tree) for r in roots if os.path.isdir(r)
+                   for d, _, fs in os.walk(r) for f in fs)  # R67-F1: every file below, not one level
+    p = subprocess.run(["git", "-C", tree, "check-attr", "-z", "text", "eol", "--"] + files,
+                       capture_output=True, stdin=subprocess.DEVNULL)  # R65-F1: what git applies; R66-F1: -z, so a
+    fields = p.stdout.decode("utf-8", "surrogateescape").split("\0")[:-1]  # name is not quoted
+    got = sorted(tuple(fields[k:k + 3]) for k in range(0, len(fields), 3))
+    want = sorted((f, a, v) for f in files for a, v in (("text", "set"), ("eol", "lf")))
+    if p.returncode != 0 or len(fields) % 3 != 0:
+        return [("git check-attr", str(p.returncode), p.stderr.decode(errors="replace").strip())]
+    return [g for g in got if g not in want] + [w for w in want if w not in got]
+
+
+bad_attrs = attr_mismatches(TREE)
 check(".gitattributes keeps the skill and the kept gate LF, as git applies it to each file (R65-F1, R66-F1)",
-      attr_run.returncode == 0 and len(fields) % 3 == 0 and got_attrs == want_attrs,
-      f"rc {attr_run.returncode}: {[g for g in got_attrs if g not in want_attrs][:4]}")
+      bad_attrs == [], str(bad_attrs[:4]))
+
+
+def attr_fixture(name, rule, extra):  # R68-F1: the counterexamples of rounds 65 to 67, kept as repositories of their own
+    repo = os.path.join(WORK, "attr-" + name)
+    gate = os.path.join(repo, "research", "2026-12-20-pr5-break-test-gate")
+    os.makedirs(os.path.join(repo, "break-test-20261006T054659Z-1-001", "break-test"), exist_ok=True)
+    os.makedirs(gate, exist_ok=True)
+    run(["git", "init", "-q", repo])
+    with open(os.path.join(repo, ".gitattributes"), "w") as f:
+        f.write("break-test-20261006T054659Z-1-001/** text eol=lf\n" + rule)
+    with open(os.path.join(repo, "break-test-20261006T054659Z-1-001", "break-test", "SKILL.md"), "w") as f:
+        f.write("x\n")
+    for rel, body in extra:
+        os.makedirs(os.path.dirname(os.path.join(gate, rel)), exist_ok=True)
+        with open(os.path.join(gate, rel), "w") as f:
+            f.write(body)
+    return attr_mismatches(repo)
+
+
+GATE_RULE = "research/2026-12-20-pr5-break-test-gate/** text eol=lf\n"
+fix_ok = attr_fixture("unicode", GATE_RULE, [("résumé.md", "x\n")])
+fix_nested = attr_fixture("nested", GATE_RULE, [("sub/x.sh", "echo x\n"), ("sub/.gitattributes", "x.sh eol=crlf\n")])
+fix_off = attr_fixture("commented", "# " + GATE_RULE, [("run.sh", "echo x\n")])
+check("attributes: a non-ASCII name with the right attributes passes (R66-F1 fixture)", fix_ok == [], str(fix_ok))
+check("attributes: a nested file git makes CRLF is caught (R67-F1 fixture)",
+      ("research/2026-12-20-pr5-break-test-gate/sub/x.sh", "eol", "crlf") in fix_nested, str(fix_nested))
+check("attributes: a commented-out rule is caught (R65-F1 fixture)",
+      ("research/2026-12-20-pr5-break-test-gate/run.sh", "eol", "unspecified") in fix_off, str(fix_off))
 check("code fences balanced", all(t.count("```") % 2 == 0 for t in text.values()))
 hist = text["references/probe-recipes.md"].split("## What #179's break tests taught")[1]
 rows = [l for l in hist.splitlines() if l.startswith("|")]
