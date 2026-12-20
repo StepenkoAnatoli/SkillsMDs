@@ -891,24 +891,25 @@ It covers a library loaded through `ctypes.CDLL` after it runs, and `prctl` reac
 library loaded before it, or one loaded through a name bound to the class before it ran (`from ctypes import CDLL`). It
 replaces the class, so `isinstance(lib, ctypes.CDLL)` is false for a library loaded any of those other ways. Check that
 the code's call site is one it covers, and that the answer was given: count the answers (`shim._Prctl.answered`, this
-process's, a forked child starting from its parent's count: read a child's answers from the log, by its pid), and read
-the real state back. A refusal raises `TypeError`, which the code under test may catch (`except Exception`) and then
-take another branch, so name a file in `BT_PRCTL_LOG` and read it after the run (one the shim cannot write is counted in
-`shim.LOG_LOST` and said on standard error where it can be, each line it lost with it, and the answer or refusal is
-given all the same; read `LOG_LOST` too, since a log with lines missing reads as fewer refusals. Name the log by an
-absolute path: a relative one named at import is read as it was where the shim was imported (one named only later, or
-another, is read in the working directory of each line), or, with no working directory then, in the first working
-directory a line finds (a line before any is lost), whether or not that line could be written there; it stays that path
-name, not that file: each line opens the name again, so the directory and the file must keep their identity for the run
-(one renamed or replaced sends later lines to whatever has the name then, with nothing lost or said, an absolute name
-too), and each line it cannot take is counted in `LOG_LOST`. That holds in each process: a child started in another
-working directory (`cwd=`) reads a relative name there and writes a whole log of its own, with nothing lost or said.
-`LOG_LOST` counts what this process lost, a forked child starting from its parent's count; a child that cannot write the
-log (another uid: make the file writable by it) says so only on its own standard error, and a child started without
-`BT_PRCTL_LOG` (`env={}`, `env -i`) is answered and not logged at all, so count the answers the run must have made): a
-`refused` line means the run did not model the policy, whatever its outcome, and the `answered` lines count answers in
-every process the shim acted in. The neutral control is the same shim with `MATCH = None`, under which every call is
-made and the state changes:
+process's, a forked child starting from its parent's count: read a child's answers from the log, by its pid, the pid as
+the child sees it: children each in a PID namespace of its own, `unshare -p`, can log the same pid, so give each a log
+of its own there), and read the real state back. A refusal raises `TypeError`, which the code under test may catch
+(`except Exception`) and then take another branch, so name a file in `BT_PRCTL_LOG` and read it after the run (one the
+shim cannot write is counted in `shim.LOG_LOST` and said on standard error where it can be, each line it lost with it,
+and the answer or refusal is given all the same; read `LOG_LOST` too, since a log with lines missing reads as fewer
+refusals. Name the log by an absolute path: a relative one named at import is read as it was where the shim was imported
+(one named only later, or another, is read in the working directory of each line), or, with no working directory then,
+in the first working directory a line finds (a line before any is lost), whether or not that line could be written
+there; it stays that path name, not that file: each line opens the name again, so the directory and the file must keep
+their identity for the run (one renamed or replaced sends later lines to whatever has the name then, with nothing lost
+or said, an absolute name too), and each line it cannot take is counted in `LOG_LOST`. That holds in each process: a
+child started in another working directory (`cwd=`) reads a relative name there and writes a whole log of its own, with
+nothing lost or said. `LOG_LOST` counts what this process lost, a forked child starting from its parent's count; a child
+that cannot write the log (another uid: make the file writable by it) says so only on its own standard error, and a
+child started without `BT_PRCTL_LOG` (`env={}`, `env -i`) is answered and not logged at all, so count the answers the
+run must have made): a `refused` line means the run did not model the policy, whatever its outcome, and the `answered`
+lines count answers in every process the shim acted in. The neutral control is the same shim with `MATCH = None`, under
+which every call is made and the state changes:
 
 ```sh
 cd "$S" && : > prctl.log && BT_PRCTL_LOG="$S/prctl.log" python3 -I -c '
@@ -1330,8 +1331,8 @@ _HIDE_LIST_
   if [ -z "$_hide_neutral" ]; then  # found by neither the POSIX lookup nor bash'"'"'s, which reads ~ in PATH
     _hide_hit=$(command -v -- "$_hide_tool") || _hide_hit=  # a file only: a builtin of that name (kill) is not one
     case $_hide_hit in */*) ;; *) _hide_hit= ;; esac
-    if [ -n "$_hide_hit" ] || { [ -x /bin/bash ] &&  # no BASH_ENV read: a function of its own would answer for type
-        BASH_ENV= ENV= /bin/bash -c "type -P -- \"\$0\"" "$_hide_tool" > /dev/null; }; then  # --: a name -a
+    if [ -n "$_hide_hit" ] || { [ -x /bin/bash ] &&  # no BASH_ENV, and no bashrc (read for ssh, SHLVL unset): a
+        BASH_ENV= ENV= /bin/bash --norc -c "type -P -- \"\$0\"" "$_hide_tool" > /dev/null; }; then  # type of its own
       _hide_fail "hide $_hide_tool: still found"
     fi
     case $_hide_list in *"
@@ -1383,21 +1384,24 @@ and, where `/bin/sh` is dash, entries whose names are not shell names dropped (e
 among them). Run by bash, it first drops every exported function named like a command it runs, or like a special builtin
 (it sets `POSIXLY_CORRECT` for that step, an assignment no function can intercept, so that `unset` comes before any
 function, then puts it back as it was): neither the script nor the command runs one, and its last lookup, by bash, reads
-no `BASH_ENV`. Its messages print their text with `printf`, so a backslash in a name is shown as it is. Its own inner
-shell is `/bin/sh`, so running hide.sh from bash does not keep them: where the command needs one, pass it another way (a
-file the command reads, or a wrapper that defines it); the script's own names all start `_hide_`, and it puts PATH, PWD
-and OLDPWD back. A PATH entry with a leading `~` is read both ways: as bash reads it, as HOME, and as other programs
-(`execvp`, Python's `subprocess`) do, as a directory named `~`. The script's verdict is a line on standard error that
-starts `hide:`. `NOT PROBED` (exit 4: not root, no namespace or overlayfs, S not exported, a mount inside a directory it
-would overlay, `/` as a directory to overlay, a name starting `_hide_` in the environment, a command whose name starts
-with `-`, a `~user` entry, a `~` entry with HOME unset or empty, an entry that cannot be searched, no PATH directory
-holding the tool, an entry of the tool's name that is a directory, a directory to overlay, or an S, whose name has a
-space, tab, newline, backslash, comma, colon or double quote, which `/proc/self/mountinfo` writes escaped, the overlay's
-options cannot carry (a double quote is read as quoting them), or `lowerdir` reads as a separator) and `could not` (exit
-3) mean the command did not run; `hide: ... running CMD` is printed just before the shell execs the command, so it says
-the command was tried, not that it started: one that cannot start exits from that shell (not found: 127, not executable:
-126), with the shell's message after the line, so show that the test itself ran (its own output) before reading its
-result. Otherwise the exit status is the command's own (pytest's 4 for a usage error stays pytest's).
+no `BASH_ENV` and no bashrc (`--norc`: bash reads one under ssh, with SHLVL unset). A run that ends with no `hide:` line
+never reached the script: bash refused its environment first (it does, exit 2, for an exported function named like a
+special builtin, `exec`, when POSIXLY_CORRECT is set in it): read it as NOT PROBED, never as the command's status. Its
+messages print their text with `printf`, so a backslash in a name is shown as it is. Its own inner shell is `/bin/sh`,
+so running hide.sh from bash does not keep them: where the command needs one, pass it another way (a file the command
+reads, or a wrapper that defines it); the script's own names all start `_hide_`, and it puts PATH, PWD and OLDPWD back.
+A PATH entry with a leading `~` is read both ways: as bash reads it, as HOME, and as other programs (`execvp`, Python's
+`subprocess`) do, as a directory named `~`. The script's verdict is a line on standard error that starts `hide:`. `NOT
+PROBED` (exit 4: not root, no namespace or overlayfs, S not exported, a mount inside a directory it would overlay, `/`
+as a directory to overlay, a name starting `_hide_` in the environment, a command whose name starts with `-`, a `~user`
+entry, a `~` entry with HOME unset or empty, an entry that cannot be searched, no PATH directory holding the tool, an
+entry of the tool's name that is a directory, a directory to overlay, or an S, whose name has a space, tab, newline,
+backslash, comma, colon or double quote, which `/proc/self/mountinfo` writes escaped, the overlay's options cannot carry
+(a double quote is read as quoting them), or `lowerdir` reads as a separator) and `could not` (exit 3) mean the command
+did not run; `hide: ... running CMD` is printed just before the shell execs the command, so it says the command was
+tried, not that it started: one that cannot start exits from that shell (not found: 127, not executable: 126), with the
+shell's message after the line, so show that the test itself ran (its own output) before reading its result. Otherwise
+the exit status is the command's own (pytest's 4 for a usage error stays pytest's).
 
 **Probe defects to avoid.** Each of these made a probe report something its condition did not cause:
 - a helper ended before it was in place (a group kill reached it before its interpreter started): wait on a file it
