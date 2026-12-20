@@ -807,9 +807,15 @@ def _c_int(a):  # the C int a native int parameter receives from A, where that i
     return None
 
 
+_LOG_NAMED = os.environ.get("BT_PRCTL_LOG") or ""
+_LOG_RESOLVED = os.path.abspath(_LOG_NAMED) if _LOG_NAMED else ""  # a relative name, as it was at import
+
+
 def _record(line):
     global LOG_LOST
     path = os.environ.get("BT_PRCTL_LOG")
+    if path and not os.path.isabs(path):  # not resolved again after a chdir: the same file for the whole process
+        path = _LOG_RESOLVED if path == _LOG_NAMED else os.path.abspath(path)
     if path:
         try:
             with open(path, "a", encoding="utf-8", errors="backslashreplace") as log:  # no locale default: no
@@ -882,9 +888,13 @@ the code's call site is one it covers, and that the answer was given: count the 
 refusal raises `TypeError`, which the code under test may catch (`except Exception`) and then take another branch, so
 name a file in `BT_PRCTL_LOG` and read it after the run (one the shim cannot write is counted in `shim.LOG_LOST` and
 said on standard error where it can be, each line it lost with it, and the answer or refusal is given all the same; read
-`LOG_LOST` too, since a log with lines missing reads as fewer refusals): a `refused` line means the run did not model
-the policy, whatever its outcome, and the `answered` lines count answers in every process the shim acted in. The neutral
-control is the same shim with `MATCH = None`, under which every call is made and the state changes:
+`LOG_LOST` too, since a log with lines missing reads as fewer refusals. Name the log by an absolute path: a relative one
+is read as it was where the shim was imported. `LOG_LOST` counts what this process lost; a child that cannot write the
+log (another uid: make the file writable by it) says so only on its own standard error, and a child started without
+`BT_PRCTL_LOG` (`env={}`, `env -i`) is answered and not logged at all, so count the answers the run must have made): a
+`refused` line means the run did not model the policy, whatever its outcome, and the `answered` lines count answers in
+every process the shim acted in. The neutral control is the same shim with `MATCH = None`, under which every call is
+made and the state changes:
 
 ```sh
 cd "$S" && : > prctl.log && BT_PRCTL_LOG="$S/prctl.log" python3 -I -c '
@@ -914,16 +924,16 @@ keywords included, goes to the real function unchanged; the state is then left a
 This models the answer, not the mechanism. Where the mechanism matters, install a real filter. A filter binds the thread
 that installs it and every thread and process that thread starts afterwards (not threads already running), so match it
 on the call's arguments, or install it once those processes have started. Here `getdents64` answers 0 (an empty listing,
-no error) on descriptors from a minimum up only (x86_64; 6 in the check below, where 3 to 5 are free). A descriptor is a
-C `int`: the filter reads the argument's low 32 bits, lets a negative one through, and compares the rest unsigned. Every
-listing it matches answers empty, not only the one the probe means: CPython's `os.listdir(fd)` lists a duplicate of the
-descriptor, which takes the lowest free number, higher or lower than the one given: occupy every descriptor below the
-minimum (as the check below does), or confirm which descriptor the call received. The interpreter's own module search
-lists directories too. So import every module the run needs before installing it, and show that the answer reached the
-call meant. With `CAP_SYS_ADMIN` (root, unless its capabilities were dropped, as in many containers) it is installed
-alone; without it the kernel requires `NO_NEW_PRIVS` as well, which every descendant inherits. `errno0.nnp` says whether
-it is in effect, set here or inherited from the parent, and `errno0.nnp_set` whether the helper set it; the report says
-both:
+no error) on descriptors from a minimum up only (x86_64: elsewhere errno0 refuses, and a 32-bit or x32 program the
+process starts is not matched; 6 in the check below, where 3 to 5 are free). A descriptor is a C `int`: the filter reads
+the argument's low 32 bits, lets a negative one through, and compares the rest unsigned. Every listing it matches
+answers empty, not only the one the probe means: CPython's `os.listdir(fd)` lists a duplicate of the descriptor, which
+takes the lowest free number, higher or lower than the one given: occupy every descriptor below the minimum (as the
+check below does), or confirm which descriptor the call received. The interpreter's own module search lists directories
+too. So import every module the run needs before installing it, and show that the answer reached the call meant. With
+`CAP_SYS_ADMIN` (root, unless its capabilities were dropped, as in many containers) it is installed alone; without it
+the kernel requires `NO_NEW_PRIVS` as well, which every descendant inherits. `errno0.nnp` says whether it is in effect,
+set here or inherited from the parent, and `errno0.nnp_set` whether the helper set it; the report says both:
 
 ```python
 # $S/errno0.py: SECCOMP_RET_ERRNO with data 0 for one system call (x86_64) whose first argument, a C int such as a
@@ -934,7 +944,7 @@ both:
 # NO_NEW_PRIVS too, which every descendant inherits: a setuid or file-capability program then runs without its
 # privileges. errno0.nnp_set is True when it had to set NO_NEW_PRIVS (also when the filter then failed: it cannot be
 # unset, and the error says so); errno0.nnp is whether NO_NEW_PRIVS is in effect afterwards, set here or inherited.
-import ctypes, struct
+import ctypes, os, struct
 
 
 def errno0(nr, minimum=0):
@@ -948,8 +958,11 @@ def errno0(nr, minimum=0):
         _fields_ = [("len", ctypes.c_ushort), ("filter", ctypes.c_void_p)]
     code = ctypes.create_string_buffer(b"".join(struct.pack("HBBI", *i) for i in ins))
     prog = Prog(len(ins), ctypes.addressof(code))
+    if os.uname().machine != "x86_64":  # the filter matches x86_64 calls only: elsewhere it would answer nothing
+        raise OSError(95, f"errno0 models x86_64 only, not {os.uname().machine}: the filter was not installed")
     libc = ctypes.CDLL(None, use_errno=True)
     errno0.nnp_set = False
+    errno0.nnp = libc.prctl(39, 0, 0, 0, 0) == 1  # known before any refusal below, then read again after
     if libc.prctl(22, 2, ctypes.byref(prog), 0, 0):  # SECCOMP_MODE_FILTER, with CAP_SYS_ADMIN and no NO_NEW_PRIVS
         if ctypes.get_errno() != 13 or libc.prctl(38, 1, 0, 0, 0):
             raise OSError(ctypes.get_errno(), "the filter was not installed")
@@ -995,7 +1008,7 @@ command after it, so the shell, not the code under test, is the namespace's firs
 
 ```sh
 mkdir -p "$S/u/tree" "$S/u/tmp" && chown -R 1000:1000 "$S/u"
-py=$(command -v python3) && case $py in /*) ;; *) py=$PWD/$py ;; esac  # absolute, its last link kept (a venv's)
+py=$(python3 -c "import sys; print(sys.executable)")  # absolute, the interpreter itself: a venv's link, not a shim
 unshare -pf --mount-proc --kill-child=SIGKILL bash -c '
   mount --bind "$0" /mnt && cd /mnt/tree || exit 3
   setpriv --reuid=1000 --regid=1000 --clear-groups env -i PATH=/usr/bin:/bin HOME=/mnt/tmp \
@@ -1003,8 +1016,9 @@ unshare -pf --mount-proc --kill-child=SIGKILL bash -c '
   rc=$?; echo "rc=$rc"; exit "$rc"' "$S/u" "$py"  # the interpreter under test, by its path
 ```
 
-It prints `uid 1000 pid 3 cwd /mnt/tree` and `rc=0`, run by the interpreter passed by its absolute path, made so before
-`cd /mnt/tree` (a relative one from a `.` in PATH would name another file there; `env -i`'s PATH would choose
+It prints `uid 1000 pid 3 cwd /mnt/tree` and `rc=0`, run by the interpreter passed by its absolute path, read from
+`sys.executable` before `cd /mnt/tree` (a relative one from a `.` in PATH would name another file there, and a version
+manager's shim, pyenv's or mise's, would choose another interpreter under `env -i`; `env -i`'s PATH would choose
 `/usr/bin`'s otherwise, which need not be the one under test, and uid 1000 must be able to reach it), and `unshare`
 exits with the command's status. It needs root where it starts (creating the PID and mount namespaces, and the bind
 mount, take `CAP_SYS_ADMIN`); as an ordinary user `unshare` fails with `Operation not permitted`, and the probe is then
@@ -1060,7 +1074,13 @@ def load(path):
         say(f"{path}: no record, or a byte order mark before the first: refused")
         sys.exit(2)
     runs = {}
+    if not lines[-1].endswith("\n"):  # every record ends with a newline: a last line without one was cut short
+        say(f"{path}:{len(lines)}: cut short, no newline at its end: refused")
+        sys.exit(2)
     for number, line in enumerate(lines, 1):
+        if line.startswith("\ufeff"):  # a byte order mark on any line (a file joined from one written with it)
+            say(f"{path}:{number}: a byte order mark: refused")
+            sys.exit(2)
         if line in ("\n", ""):  # an empty line; one of spaces or tabs is not a record, and is refused below
             continue
         fields = line.rstrip("\n").split("\t")  # lines end at \n alone: a raw \r stays in its field, and is refused
@@ -1098,10 +1118,12 @@ A changed line is not a failure by itself: a fix can change a reason's text. Eac
 report. A usage error, a report that cannot be written, a file that cannot be read, one with no record or a byte order
 mark, or a damaged file (a line of another shape, one of only spaces or tabs among them, a raw carriage return, a
 backslash that is not one of the four escapes, a lone one at a field's end included, or a name recorded twice) is
-refused with exit 2, so it cannot read as unchanged. A file cut short at a line's end cannot be told from one with fewer
-runs: its lost runs read as new (exit 0) or not rerun, so check the count against the inventory's. Exit 2 is the
-script's: where Python cannot start at all (an unknown `PYTHONIOENCODING`, say), it exits 1 before the script runs, so
-run it with `python3 -I`, which ignores such variables.
+refused with exit 2, so it cannot read as unchanged. A file cut short inside its last line (no newline at its end) is
+refused, as is a byte order mark on any line. A file cut short at a line's end cannot be told from one with fewer runs:
+its lost runs read as new (exit 0) or not rerun, so check the count against the inventory's. On a nonblocking standard
+output, a report that does not fit the pipe at once is exit 2, not waited for: give it a blocking one, or a file. Exit 2
+is the script's: where Python cannot start at all (an unknown `PYTHONIOENCODING`, say), it exits 1 before the script
+runs, so run it with `python3 -I`, which ignores such variables.
 
 **A stand-in probed where the real case is unavailable (step 2).** Where the test's case for the real condition needs
 a tool (`unshare` for a namespace, say), make that tool absent and run the regression against the stand-in. Links to
@@ -1208,7 +1230,17 @@ $_hide_dir
     if [ -z "$_hide_neutral" ]; then
       "$_hide_k" "$_hide_up/$_hide_tool" c 0 0 || _hide_fail "make the whiteout for $_hide_tool"
     fi
-    "$_hide_m" -t overlay overlay -o "lowerdir=$_hide_dir,upperdir=$_hide_up,workdir=$_hide_wk" "$_hide_dir" ||
+    _hide_mo= _hide_len=-1  # the options of the mount the directory is on: its ro, nosuid, nodev, noexec kept
+    while IFS=" " read -r _hide_x _hide_x _hide_x _hide_x _hide_point _hide_o _hide_x; do
+      case $_hide_dir/ in "${_hide_point%/}"/*)
+        if [ ${#_hide_point} -gt $_hide_len ]; then _hide_len=${#_hide_point} _hide_mo=$_hide_o; fi ;;
+      esac
+    done < /proc/self/mountinfo
+    _hide_fl=
+    for _hide_x in ro nosuid nodev noexec; do
+      case ,$_hide_mo, in *,$_hide_x,*) _hide_fl=$_hide_fl,$_hide_x ;; esac
+    done
+    "$_hide_m" -t overlay overlay -o "lowerdir=$_hide_dir,upperdir=$_hide_up,workdir=$_hide_wk$_hide_fl" "$_hide_dir" ||
       _hide_fail "overlay $_hide_dir"
   done <<_HIDE_LIST_
 $_hide_list
@@ -1241,36 +1273,39 @@ dangling one or a loop (which would answer ELOOP, not ENOENT), and a PATH entry 
 reason than ENOENT is NOT PROBED: a loop in the directory's own path (ELOOP stops a run by name there), or a file used
 as a directory (ENOTDIR, which a run by name answers when that entry comes last). Only the PATH directories hide.sh is
 given that hold the tool are overlaid, so a lookup by name through another PATH (one the command sets, `env -i`, sudo's
-`secure_path`) finds a copy in any other directory: a copy elsewhere, or the target of a link to it in one of them,
-still runs by its own path. Check that the code under test reaches the tool by name or through a path in an overlaid
-directory, and that the neutral control's run found it. The working directory is taken again by its path once the
-overlays are in place, since a process's working directory is the directory beneath an overlay mounted on it. Each PATH
-entry is taken as the kernel resolves it, the test for the tool included (`cd -P`, with CDPATH ignored: `link/..` is the
-directory above the link's target), and each name whole, a trailing newline included. Every other command runs from its
-own path, beside its own files, with PATH as it was. The script refuses to hide `mount`, `mknod` or `mkdir`, which it
-still runs after the first overlay, and is NOT PROBED without a command to run. A tool that is also a shell builtin
-(`kill`, `printf`) is hidden as a file: a lookup that reports the builtin is not counted as still found, and the
-command's shell still runs the builtin. Each run leaves an empty directory under `$S` (its mount point, inside the
-namespace only). Read the skip's reason before the result: the real case must skip for the missing tool, and the
-stand-in's row must have run. The neutral control is `sh "$S/hide.sh" -n unshare ...`: the same namespace and the same
-overlays, with no whiteout, so the real case runs and catches the regression, and what the overlays alone change (a
-directory's device number, a rename across directories answering EXDEV) shows in both runs. The directories are listed
-before any is overlaid, so a whiteout cannot change which entries qualify (a link, later on PATH, to the tool it hides),
-and the control overlays the same ones. A write into an overlaid directory goes to the namespace's tmpfs and is gone
-when the run ends. The command gets the environment it was given, in both runs, apart from what a shell changes on the
-way, as for any command a shell starts: `IFS` reset to its default, `SHLVL`, `_`, `PWD` set to the working directory
-when it was unset or named another, and, where `/bin/sh` is dash, entries whose names are not shell names dropped
-(exported bash functions, `BASH_FUNC_f%%`, among them). Its own inner shell is `/bin/sh`, so running hide.sh from bash
-does not keep them: where the command needs one, pass it another way (a file the command reads, or a wrapper that
-defines it); the script's own names all start `_hide_`, and it puts PATH, PWD and OLDPWD back. A PATH entry with a
-leading `~` is read both ways: as bash reads it, as HOME, and as other programs (`execvp`, Python's `subprocess`) do, as
-a directory named `~`. The script's verdict is a line on standard error that starts `hide:`. `NOT PROBED` (exit 4: not
-root, no namespace or overlayfs, S not exported, a mount inside a directory it would overlay, a name starting `_hide_`
-in the environment, a `~user` entry, a `~` entry with HOME unset or empty, an entry that cannot be searched, no PATH
-directory holding the tool, an entry of the tool's name that is a directory, a directory to overlay whose name has a
-space, tab, newline, backslash or comma, which `/proc/self/mountinfo` writes escaped or the overlay's options cannot
-carry) and `could not` (exit 3) mean the command did not run; after `hide: ... running CMD`, the exit status is the
-command's own (pytest's 4 for a usage error stays pytest's).
+`secure_path`) finds a copy in any other directory, and a relative entry (`bin`, `.`, an empty one) is overlaid as it
+resolves where hide.sh starts, so a command that changes directory looks it up somewhere not overlaid: a copy elsewhere,
+or the target of a link to it in one of them, still runs by its own path. Check that the code under test reaches the
+tool by name or through a path in an overlaid directory, and that the neutral control's run found it. The working
+directory is taken again by its path once the overlays are in place, since a process's working directory is the
+directory beneath an overlay mounted on it. Each PATH entry is taken as the kernel resolves it, the test for the tool
+included (`cd -P`, with CDPATH ignored: `link/..` is the directory above the link's target), and each name whole, a
+trailing newline included. Every other command runs from its own path, beside its own files, with PATH as it was. The
+script refuses to hide `mount`, `mknod` or `mkdir`, which it still runs after the first overlay, and is NOT PROBED
+without a command to run. A tool that is also a shell builtin (`kill`, `printf`) is hidden as a file: a lookup that
+reports the builtin is not counted as still found, and the command's shell still runs the builtin. Each run leaves an
+empty directory under `$S` (its mount point, inside the namespace only). Read the skip's reason before the result: the
+real case must skip for the missing tool, and the stand-in's row must have run. The neutral control is `sh "$S/hide.sh"
+-n unshare ...`: the same namespace and the same overlays, with no whiteout, so the real case runs and catches the
+regression, and what the overlays alone change (a directory's device number, a rename across directories answering
+EXDEV) shows in both runs. Each overlay keeps the `ro`, `nosuid`, `nodev` and `noexec` of the mount its directory is on,
+so a read-only or noexec directory stays so. The directories are listed before any is overlaid, so a whiteout cannot
+change which entries qualify (a link, later on PATH, to the tool it hides), and the control overlays the same ones. A
+write into an overlaid directory goes to the namespace's tmpfs and is gone when the run ends. The command gets the
+environment it was given, in both runs, apart from what a shell changes on the way, as for any command a shell starts:
+`IFS` reset to its default, `SHLVL`, `_`, `PWD` set to the working directory when it was unset or named another, and,
+where `/bin/sh` is dash, entries whose names are not shell names dropped (exported bash functions, `BASH_FUNC_f%%`,
+among them). Its own inner shell is `/bin/sh`, so running hide.sh from bash does not keep them: where the command needs
+one, pass it another way (a file the command reads, or a wrapper that defines it); the script's own names all start
+`_hide_`, and it puts PATH, PWD and OLDPWD back. A PATH entry with a leading `~` is read both ways: as bash reads it, as
+HOME, and as other programs (`execvp`, Python's `subprocess`) do, as a directory named `~`. The script's verdict is a
+line on standard error that starts `hide:`. `NOT PROBED` (exit 4: not root, no namespace or overlayfs, S not exported, a
+mount inside a directory it would overlay, a name starting `_hide_` in the environment, a `~user` entry, a `~` entry
+with HOME unset or empty, an entry that cannot be searched, no PATH directory holding the tool, an entry of the tool's
+name that is a directory, a directory to overlay whose name has a space, tab, newline, backslash or comma, which
+`/proc/self/mountinfo` writes escaped or the overlay's options cannot carry) and `could not` (exit 3) mean the command
+did not run; after `hide: ... running CMD`, the exit status is the command's own (pytest's 4 for a usage error stays
+pytest's).
 
 **Probe defects to avoid.** Each of these made a probe report something its condition did not cause:
 - a helper ended before it was in place (a group kill reached it before its interpreter started): wait on a file it
