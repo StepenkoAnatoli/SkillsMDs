@@ -7,14 +7,16 @@ C=${BT_CGROUP:-/sys/fs/cgroup/pids/btgate}; log=$1; shift
 notrun() { echo "NOT RUN CONTAINED: $1"; exit 9; }
 settle() {  # pids.current drops a moment after a reap: with no process of its own listed, give it 5 s to reach 0
   n=$(cat "$C/pids.current") || return 1; i=0
-  while [ "$n" != 0 ] && [ -z "$(cat "$C/cgroup.procs")" ] && [ "$i" -lt 50 ]; do
+  while [ "$n" != 0 ] && [ "$i" -lt 50 ]; do  # every read checked: one that fails is 9, not an empty list
+    procs=$(cat "$C/cgroup.procs") || return 1
+    [ -z "$procs" ] || break
     sleep 0.1; i=$((i + 1)); n=$(cat "$C/pids.current") || return 1
   done
 }
 mkdir -p "$C" && [ -e "$C/pids.current" ] || notrun "no cgroup at $C"
 procs=$(cat "$C/cgroup.procs") || notrun "cannot read $C/cgroup.procs"
 [ -z "$procs" ] || notrun "$C holds processes already"  # left as it was: nothing written to a cgroup in use
-settle || notrun "cannot read $C/pids.current"
+settle || notrun "cannot read $C/pids.current or $C/cgroup.procs"
 [ "$n" = 0 ] || notrun "$C holds $n processes already, in it or in a cgroup below it"  # pids counts the whole tree
 echo 2000 > "$C/pids.max" || notrun "cannot set $C/pids.max"
 flag=$(mktemp) || notrun "cannot make a flag file"
