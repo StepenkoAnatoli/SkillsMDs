@@ -824,7 +824,7 @@ class _Prctl:
     def __init__(self, real):
         object.__setattr__(self, "_real", real)
 
-    def __call__(self, *args, **kwargs):  # keywords too: ctypes accepts them on an untyped function
+    def __call__(self, /, *args, **kwargs):  # keywords too, self=0 among them: ctypes accepts them untyped
         if MATCH is None:
             return self._real(*args, **kwargs)
         real = self._real
