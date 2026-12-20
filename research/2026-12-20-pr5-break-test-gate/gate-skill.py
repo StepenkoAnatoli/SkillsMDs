@@ -1199,13 +1199,20 @@ else:
     check("run-contained.sh: a count that drops within the grace period gives the command's status (R61-F1)",
           rc7 == 7 and "left=0" in out7 and "LEFT RUNNING" not in out7, f"rc {rc7}: {out7!r}")
     f8 = os.path.join(fake, "f8")  # R62-F1: a process list it cannot read while it waits for the count is 9
-    rc8, out8 = run(["sh", rcw, os.devnull, "sh", "-c",
-                     'echo 1 > "$0/pids.current"; mv "$0/cgroup.procs" "$0/away"; '
-                     '(sleep 0.1; mv "$0/away" "$0/cgroup.procs"; echo 0 > "$0/pids.current") & exit 7', f8],
-                    env=envw(BT_CGROUP=f8))
-    time.sleep(0.5)  # its background is a real process of this run: let it end first
-    check("run-contained.sh: a process list it cannot read while it waits is 9 (R62-F1)",
-          rc8 == 9 and "NOT RUN CONTAINED" in out8, f"rc {rc8}: {out8!r}")
+    shim8 = os.path.join(fake, "catshim")  # R63-F1: no timing; a cat that fails exactly one read, the one meant
+    os.makedirs(shim8, exist_ok=True)
+    with open(os.path.join(shim8, "cat"), "w") as f:  # while the flag exists: the list's read fails once, the
+        f.write('#!/bin/sh\n'  # flag goes, and the count is 0 for every later read
+                'case $1 in */cgroup.procs) if [ -e "$BT_ONCE" ]; then\n'
+                '  /bin/rm -f "$BT_ONCE"; echo 0 > "${1%/cgroup.procs}/pids.current"\n'
+                '  echo "cat: $1: Input/output error" >&2; exit 1; fi ;; esac\n'
+                'exec /bin/cat "$@"\n')
+    os.chmod(os.path.join(shim8, "cat"), 0o755)
+    once = os.path.join(fake, "once")
+    rc8, out8 = run(["sh", rcw, os.devnull, "sh", "-c", 'echo 1 > "$0/pids.current"; : > "$1"', f8, once],
+                    env=envw(BT_CGROUP=f8, BT_ONCE=once, PATH=f"{shim8}:/usr/bin:/bin"))
+    check("run-contained.sh: a process list it cannot read while it waits is 9 (R62-F1, R63-F1)",
+          rc8 == 9 and "NOT RUN CONTAINED" in out8 and not os.path.exists(once), f"rc {rc8}: {out8!r}")
     check("run-contained.sh: a cgroup in use is refused, its limit left as it was (R58-F1)", rc4 == 9
           and "holds processes already" in out4 and open(os.path.join(f4, "pids.max")).read() == "42\n", f"rc {rc4}: {out4!r}")
 check("hide.sh: nothing left mounted here", open("/proc/self/mountinfo").read().count(" overlay ") == overlays_before
