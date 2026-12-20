@@ -9,11 +9,13 @@
 #              existing "@codex review" comment (use when resuming)
 #
 # Exit codes:
-#   0 CLEAN     Codex reviewed the head and found nothing ("Didn't find any major issues" or a +1)
+#   0 CLEAN     Codex reviewed the head and found nothing ("Didn't find any major issues" naming the
+#               head, its review-state comment, or a +1 on the request)
 #   1 FINDINGS  Codex posted a review on the head; its inline comments are printed
 #   2 TIMEOUT   no verdict in time
 #   3 OTHER     Codex replied with something else (usage limit, setup error ...); body printed
-#   4 MOVED     the PR head changed while waiting; re-run on the new head
+#   4 MOVED     the PR head changed while waiting, or (--no-post) the latest request names another
+#               head or none; post a new request on the current head
 #   5 ERROR     bad arguments, gh missing / not authenticated, PR not open
 set -u
 
@@ -83,7 +85,8 @@ while :; do
     exit 1
   fi
 
-  # 2. Issue comments by Codex after the request (the running summary comment is older and only edited).
+  # 2. Issue comments by Codex after the request (the running summary comment is skipped by its marker:
+  #    it is created right after the first request on a PR, so its date proves nothing).
   # The summary comment ("codex-pull-request-review-summary") is a live status board, created on
   # a PR's first review and edited after: read its state, never treat it as a reply.
   state=$(api --paginate "repos/$repo/issues/$pr/comments" --jq \
