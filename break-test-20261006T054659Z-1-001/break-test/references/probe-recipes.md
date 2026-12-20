@@ -1039,15 +1039,15 @@ plus a whiteout for the tool, in a mount namespace of the run's own:
 ```sh
 # $S/hide.sh [-n] TOOL CMD...: CMD run with TOOL absent. In a mount namespace of CMD's own, each PATH directory that
 # holds TOOL is overlaid with itself plus a whiteout for TOOL, and the working directory is taken again through the
-# overlays: TOOL is then not there (a lookup, a run by name, by path or as ./TOOL from an overlaid working directory:
-# ENOENT, as for a missing command), while PATH, and every other file at its own path, stay as they were. -n is its
-# neutral control: the same namespace and the same overlays, with no whiteout, so TOOL is still there. A write into an
-# overlaid directory goes to the namespace's own tmpfs, and is gone when CMD ends. The script's own commands come from
-# the system's directories, never from PATH, which CMD gets back as it was; S, the scratch directory, must be exported.
-# Needs root where it starts (the namespace, the mounts, the whiteout), and directory names without a space, tab,
-# newline, backslash or comma. Its verdict is a line on standard error that
-# starts "hide:": NOT PROBED (exit 4) or "could not" (exit 3) when CMD did not run; "running CMD" just before CMD runs,
-# after which the exit status is CMD's own.
+# overlays: TOOL is then not there in those directories (a lookup, a run by name, by a path in one of them or as ./TOOL
+# from one: ENOENT, as for a missing command), while PATH, and every other file at its own path, stay as they were. A
+# copy of TOOL outside them, or the target of a link to it, still runs by its own path. -n is its neutral control: the
+# same namespace and the same overlays, with no whiteout, so TOOL is still there. A write into an overlaid directory
+# goes to the namespace's own tmpfs, and is gone when CMD ends. The script's own commands come from the system's
+# directories, never from PATH, which CMD gets back as it was; S, the scratch directory, must be exported. Needs root
+# where it starts (the namespace, the mounts, the whiteout), and directory names without a space, tab, newline,
+# backslash or comma. Its verdict is a line on standard error that starts "hide:": NOT PROBED (exit 4) or "could not"
+# (exit 3) when CMD did not run; "running CMD" just before CMD runs, after which the exit status is CMD's own.
 neutral=; [ "$1" = -n ] && { neutral=1; shift; }
 tool=$1; shift
 orig=$PATH; PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -1063,8 +1063,9 @@ grep -qw overlay /proc/filesystems || { echo "hide: NOT PROBED: no overlayfs her
 t=$(mktemp -d "$S/hide.XXXXXX") || { echo "hide: could not make a directory under S" >&2; exit 3; }
 exec "$u" -m /bin/sh -c '
   m=$1 k=$2 d=$3 t=$4 tool=$5 orig=$6 neutral=$7; shift 7
-  here=$(pwd -P && echo x) || exit 3; here=${here%?x}  # x: a trailing newline in the name is kept
-  "$m" -t tmpfs none "$t" || { echo "hide: could not mount its tmpfs" >&2; exit 3; }
+  fail() { printf "hide: could not %s\n" "$1" >&2; exit 3; }  # every setup failure: a verdict line, then exit 3
+  here=$(pwd -P && echo x) || fail "read the working directory"; here=${here%?x}  # x: a trailing newline is kept
+  "$m" -t tmpfs none "$t" || fail "mount its tmpfs"
   rest=$orig n=0 hidden="
 "
   while :; do
@@ -1073,9 +1074,10 @@ exec "$u" -m /bin/sh -c '
       "~") p=$HOME ;;
       "~/"*) p=$HOME/${p#"~/"} ;;
       "~"*) echo "hide: NOT PROBED: the PATH entry $p names another home than HOME" >&2; exit 4 ;;
+      -) p=./- ;;  # a directory named -, not cd'"'"'s OLDPWD
     esac
     if [ -e "${p:-.}/$tool" ]; then
-      dir=$(CDPATH= cd -P -- "${p:-.}" && pwd -P && echo x) || exit 3; dir=${dir%?x}  # as [ -e ] reads it: link/..
+      dir=$(CDPATH= cd -P -- "${p:-.}" && pwd -P && echo x) || fail "enter $p"; dir=${dir%?x}  # as [ -e ]: link/..
       case $dir in *[" ""	"\\,]* | *"
 "*)  # mountinfo writes these escaped (\040), and the overlay options cannot carry a comma
         printf "hide: NOT PROBED: the directory %s has a space, tab, newline, backslash or comma in its name\n" \
@@ -1089,50 +1091,53 @@ $dir
         while read -r _ _ _ _ point _; do  # a mount inside the directory: the overlay would show what lies beneath it
           case $point in "$dir"/*) echo "hide: NOT PROBED: a mount at $point, inside $dir" >&2; exit 4 ;; esac
         done < /proc/self/mountinfo
-        n=$((n + 1)); "$d" "$t/u$n" "$t/w$n" || exit 3
-        if [ -z "$neutral" ]; then "$k" "$t/u$n/$tool" c 0 0 || exit 3; fi
-        "$m" -t overlay overlay -o "lowerdir=$dir,upperdir=$t/u$n,workdir=$t/w$n" "$dir" ||
-          { echo "hide: could not overlay $dir" >&2; exit 3; }
+        n=$((n + 1)); "$d" "$t/u$n" "$t/w$n" || fail "make the overlay'"'"'s directories under $t"
+        if [ -z "$neutral" ]; then "$k" "$t/u$n/$tool" c 0 0 || fail "make the whiteout for $tool"; fi
+        "$m" -t overlay overlay -o "lowerdir=$dir,upperdir=$t/u$n,workdir=$t/w$n" "$dir" || fail "overlay $dir"
         hidden="$hidden$dir
 " ;;
       esac
     fi
     case $rest in *:*) rest=${rest#*:} ;; *) break ;; esac
   done
-  CDPATH= cd -P -- "$here" || exit 3  # through the overlays: the old working directory was the directory beneath one
+  [ "$n" -gt 0 ] || { echo "hide: NOT PROBED: no PATH directory holds $tool: nothing to hide" >&2; exit 4; }
+  CDPATH= cd -P -- "$here" || fail "enter the working directory again"  # through the overlays, not beneath them
   PATH=$orig
   if [ -z "$neutral" ]; then  # found by neither the POSIX lookup nor bash'"'"'s, which reads ~ in PATH
     if command -v "$tool" > /dev/null ||
         { [ -x /bin/bash ] && /bin/bash -c "command -v \"\$0\"" "$tool" > /dev/null; }; then
-      echo "hide: could not hide $tool: still found" >&2; exit 3
+      fail "hide $tool: still found"
     fi
     case $hidden in *"
 $here
-"*) if [ -e "./$tool" ]; then echo "hide: could not hide ./$tool" >&2; exit 3; fi ;; esac
+"*) if [ -e "./$tool" ]; then fail "hide ./$tool"; fi ;; esac
   fi
   echo "hide: $n directories overlaid${neutral:+ (the neutral control)}; running CMD" >&2
   exec "$@"' sh "$m" "$k" "$d" "$t" "$tool" "$orig" "$neutral" "$@"
 ```
 
 `export S; sh "$S/hide.sh" unshare python3 tools/test_x.py -v Case.test` then runs with no `unshare` anywhere on PATH: a lookup
-finds nothing (`command -v` in bash and in dash, `shutil.which`), and a run by name, by its absolute path, or as
-`./unshare` from an overlaid working directory answers ENOENT, as for a missing command. The working directory is
-taken again by its path once the overlays are in place, since a process's working directory is the directory beneath
-an overlay mounted on it. Each PATH entry is taken as the kernel resolves it, the test for the tool included (`cd -P`,
-with CDPATH ignored: `link/..` is the directory above the link's target), and each name whole, a trailing newline
-included. Every other command runs from its own path, beside its own files, with PATH as it was.
-The script refuses to hide `mount`, `mknod` or `mkdir`, which it still runs after the first overlay. Each run leaves an
+finds nothing (`command -v` in bash and in dash, `shutil.which`), and a run by name, by its path in an overlaid
+directory (`/usr/bin/unshare` when `/usr/bin` holds it and is on PATH), or as `./unshare` from an overlaid working
+directory answers ENOENT, as for a missing command. Only the PATH directories that hold the tool are overlaid: a copy
+elsewhere, or the target of a link to it in one of them, still runs by its own path. Check that the code under test
+reaches the tool by name or through a path in an overlaid directory, and that the neutral control's run found it. The
+working directory is taken again by its path once the overlays are in place, since a process's working directory is the
+directory beneath an overlay mounted on it. Each PATH entry is taken as the kernel resolves it, the test for the tool
+included (`cd -P`, with CDPATH ignored: `link/..` is the directory above the link's target), and each name whole, a
+trailing newline included. Every other command runs from its own path, beside its own files, with PATH as it was. The
+script refuses to hide `mount`, `mknod` or `mkdir`, which it still runs after the first overlay. Each run leaves an
 empty directory under `$S` (its mount point, inside the namespace only). Read the skip's reason before the result: the
-real case must skip for the missing tool, and the stand-in's row must have run. The neutral control is `sh
-"$S/hide.sh" -n unshare ...`: the same namespace and the same overlays, with no whiteout, so the real case runs and
-catches the regression, and what the overlays alone change (a directory's device number, a rename across directories
-answering EXDEV) shows in both runs. A write into an overlaid directory goes to the namespace's tmpfs and is gone when
-the run ends. A leading `~` in a PATH entry is read as bash reads it, as HOME. The script's verdict is a line on
-standard error that starts `hide:`. `NOT PROBED` (exit 4: not root, no namespace or overlayfs, S not exported, a mount
-inside a directory it would overlay, a `~user` entry, a directory to overlay whose name has a space, tab, newline,
-backslash or comma, which `/proc/self/mountinfo` writes escaped or the overlay's options cannot carry) and `could not`
-(exit 3) mean the command did not run; after `hide: ... running CMD`, the exit status is the command's own (pytest's 4
-for a usage error stays pytest's).
+real case must skip for the missing tool, and the stand-in's row must have run. The neutral control is `sh "$S/hide.sh"
+-n unshare ...`: the same namespace and the same overlays, with no whiteout, so the real case runs and catches the
+regression, and what the overlays alone change (a directory's device number, a rename across directories answering
+EXDEV) shows in both runs. A write into an overlaid directory goes to the namespace's tmpfs and is gone when the run
+ends. A leading `~` in a PATH entry is read as bash reads it, as HOME. The script's verdict is a line on standard error
+that starts `hide:`. `NOT PROBED` (exit 4: not root, no namespace or overlayfs, S not exported, a mount inside a
+directory it would overlay, a `~user` entry, no PATH directory holding the tool, a directory to overlay whose name has a
+space, tab, newline, backslash or comma, which `/proc/self/mountinfo` writes escaped or the overlay's options cannot
+carry) and `could not` (exit 3) mean the command did not run; after `hide: ... running CMD`, the exit status is the
+command's own (pytest's 4 for a usage error stays pytest's).
 
 **Probe defects to avoid.** Each of these made a probe report something its condition did not cause:
 - a helper ended before it was in place (a group kill reached it before its interpreter started): wait on a file it
