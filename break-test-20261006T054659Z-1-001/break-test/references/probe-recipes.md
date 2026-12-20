@@ -808,16 +808,19 @@ def _c_int(a):  # the C int a native int parameter receives from A, where that i
 
 
 _LOG_NAMED = os.environ.get("BT_PRCTL_LOG") or ""
-_LOG_RESOLVED = os.path.join(os.getcwd(), _LOG_NAMED) if _LOG_NAMED else ""  # as at import; link/.. left to the kernel
+try:  # a relative name anchored where the shim was imported (link/.. left to the kernel); an absolute one as it is
+    _LOG_RESOLVED = os.path.join(os.getcwd(), _LOG_NAMED) if _LOG_NAMED and not os.path.isabs(_LOG_NAMED) else ""
+except OSError:  # no working directory at import: each line resolves it again, and a failure there is a lost line
+    _LOG_RESOLVED = ""
 
 
 def _record(line):
     global LOG_LOST
     path = os.environ.get("BT_PRCTL_LOG")
-    if path and not os.path.isabs(path):  # not resolved again after a chdir: the same file for the whole process
-        path = _LOG_RESOLVED if path == _LOG_NAMED else os.path.join(os.getcwd(), path)
     if path:
         try:
+            if not os.path.isabs(path):  # not resolved again after a chdir: the same file for the whole process
+                path = _LOG_RESOLVED if path == _LOG_NAMED and _LOG_RESOLVED else os.path.join(os.getcwd(), path)
             with open(path, "a", encoding="utf-8", errors="backslashreplace") as log:  # no locale default: no
                 log.write(f"{os.getpid()} {line}\n")                                  # EncodingWarning to raise
         except Exception as error:  # the answer or refusal stands; the log is incomplete: LOG_LOST counts it, and
