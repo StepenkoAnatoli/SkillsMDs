@@ -1324,10 +1324,10 @@ _HIDE_LIST_
   if [ -n "$_hide_oldset" ]; then OLDPWD=$_hide_old; else unset OLDPWD; fi
   PATH=$_hide_orig
   if [ -z "$_hide_neutral" ]; then  # found by neither the POSIX lookup nor bash'"'"'s, which reads ~ in PATH
-    _hide_hit=$(command -v "$_hide_tool") || _hide_hit=  # a file only: a builtin of that name (kill) is not one
+    _hide_hit=$(command -v -- "$_hide_tool") || _hide_hit=  # a file only: a builtin of that name (kill) is not one
     case $_hide_hit in */*) ;; *) _hide_hit= ;; esac
     if [ -n "$_hide_hit" ] || { [ -x /bin/bash ] &&  # no BASH_ENV read: a function of its own would answer for type
-        BASH_ENV= ENV= /bin/bash -c "type -P \"\$0\"" "$_hide_tool" > /dev/null; }; then
+        BASH_ENV= ENV= /bin/bash -c "type -P -- \"\$0\"" "$_hide_tool" > /dev/null; }; then  # --: a name -a
       _hide_fail "hide $_hide_tool: still found"
     fi
     case $_hide_list in *"
