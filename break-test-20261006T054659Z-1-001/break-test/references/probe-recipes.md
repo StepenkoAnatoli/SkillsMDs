@@ -818,8 +818,8 @@ def _record(line):
             LOG_LOST += 1             # stderr says so where it can
             try:  # straight to descriptor 2: a buffered write that failed would fail again at exit (status 120)
                 os.write(2, f"prctl_shim: BT_PRCTL_LOG {path}: {error.strerror or error}: not logged: {line}\n"
-                         .encode())
-            except OSError:
+                         .encode("utf-8", errors="backslashreplace"))  # a path's non-UTF-8 bytes too
+            except Exception:  # the note is best effort: nothing here may replace the answer or the refusal
                 pass
 
 
