@@ -1031,15 +1031,20 @@ run's lines with this run's:
 import os, re, sys
 
 
+def encoded(text, stream):  # the stream's own encoding, escaped where it cannot say a character; UTF-8 where it
+    try:                       # cannot be used so (an unknown codec, or one like idna that takes no error handler)
+        return text.encode(getattr(stream, "encoding", None) or "utf-8", errors="backslashreplace")
+    except (UnicodeError, LookupError):
+        return text.encode("utf-8", errors="backslashreplace")
+
+
 def say(message):  # a diagnostic, best effort, straight to descriptor 2: nothing buffered that could fail again at
     try:           # exit and turn exit 2 into 120
-        os.write(2, f"{message}\n".encode(getattr(sys.stderr, "encoding", None) or "utf-8", errors="backslashreplace"))
+        os.write(2, encoded(f"{message}\n", sys.stderr))
     except OSError:
         pass
 
 
-if sys.stdout is not None:
-    sys.stdout.reconfigure(errors="backslashreplace")  # a reason in UTF-8, printed under an ASCII locale: never a crash
 ESCAPED = re.compile(r"(?:[^\\]|\\[\\tnr])*")  # a field: no backslash but \\, \t, \n and \r
 OUTCOMES = ("passed", "skipped", "failed")
 
@@ -1078,7 +1083,7 @@ changed = [n for n in sorted(new) if n in old and old[n] != new[n]]
 missing = sorted(old.keys() - new.keys())
 report = [f"{n}: was {old[n]}, now {new[n]}" for n in changed] + [f"{n}: not rerun" for n in missing]
 report.append(f"{len(new.keys() & old.keys())} compared, {len(changed)} changed, {len(new.keys() - old.keys())} new")
-data = "".join(line + "\n" for line in report).encode(sys.stdout.encoding or "utf-8", errors="backslashreplace")
+data = encoded("".join(line + "\n" for line in report), sys.stdout)
 try:  # written to the descriptor, each byte accounted for: a buffered or unbuffered write can lose it silently
     sys.stdout.flush()
     while data:
@@ -1094,7 +1099,9 @@ report. A usage error, a report that cannot be written, a file that cannot be re
 mark, or a damaged file (a line of another shape, one of only spaces or tabs among them, a raw carriage return, a
 backslash that is not one of the four escapes, a lone one at a field's end included, or a name recorded twice) is
 refused with exit 2, so it cannot read as unchanged. A file cut short at a line's end cannot be told from one with fewer
-runs: its lost runs read as new (exit 0) or not rerun, so check the count against the inventory's.
+runs: its lost runs read as new (exit 0) or not rerun, so check the count against the inventory's. Exit 2 is the
+script's: where Python cannot start at all (an unknown `PYTHONIOENCODING`, say), it exits 1 before the script runs, so
+run it with `python3 -I`, which ignores such variables.
 
 **A stand-in probed where the real case is unavailable (step 2).** Where the test's case for the real condition needs
 a tool (`unshare` for a namespace, say), make that tool absent and run the regression against the stand-in. Links to
