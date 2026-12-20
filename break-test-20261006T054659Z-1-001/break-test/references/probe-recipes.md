@@ -946,8 +946,9 @@ def errno0(nr, minimum=0):
 cd "$S" && python3 -I -c '
 import ctypes, os, sys; sys.path.insert(0, sys.argv[1]); from errno0 import errno0
 held = [os.open("/", os.O_RDONLY) for _ in range(3)]  # descriptors 3 to 5 taken
-if held != [3, 4, 5]:                                 # a parent left some open: the listings below are not on 6, 3
-    sys.exit(f"NOT PROBED: descriptors 3 to 5 were not free: the opens returned {held}")
+open6 = os.path.lexists("/proc/self/fd/6")            # the first listing below must get descriptor 6
+if held != [3, 4, 5] or open6:                        # a parent left some open: the listings are not on 6, then 3
+    sys.exit(f"NOT PROBED: descriptors 3 to 6 were not free: the opens returned {held}, 6 open: {open6}")
 errno0(217, 6)                                        # getdents64 on descriptor 6 and up answers 0
 print("listing on fd 6:", len(os.listdir("/proc")), "entries, no error")
 os.close(held[0])                                     # the next listing gets descriptor 3
@@ -959,11 +960,11 @@ print("fd -1:", libc.syscall(217, -1, buf, 4096), "errno", ctypes.get_errno(),
 
 It prints `0 entries, no error`, then `True`, then `fd -1: -1 errno 9 | no_new_privs: False set here: False` as root: a
 negative descriptor is let through; under `setpriv --no-new-privs` the last line ends `no_new_privs: True set here:
-False`. Started with any of descriptors 3 to 5 already open (a parent can leave them so), it stops with `NOT PROBED:
-descriptors 3 to 5 were not free` and the descriptors it got, exit 1, before the filter. Each such answer is worth a
-hypothesis wherever code observes its own state through a call: a readback, its own pid, a directory listing, its uid.
-Look for an observation the kernel makes without an answer the policy picks, such as a path through `/proc/self`, or an
-entry the code knows must be listed.
+False`. Started with any of descriptors 3 to 6 already open (a parent can leave them so), it stops with `NOT PROBED:
+descriptors 3 to 6 were not free`, the descriptors its opens got and whether 6 was open, exit 1, before the filter. Each
+such answer is worth a hypothesis wherever code observes its own state through a call: a readback, its own pid, a
+directory listing, its uid. Look for an observation the kernel makes without an answer the policy picks, such as a path
+through `/proc/self`, or an entry the code knows must be listed.
 
 **An unprivileged run inside a disposable namespace.** Many claims hold only for an ordinary user: what a child of the
 same uid may trace, signal or read. Run as root in a PID and mount namespace of the run's own, bind the scratch
@@ -1060,7 +1061,9 @@ plus a whiteout for the tool, in a mount namespace of the run's own:
 _hide_neutral=; [ "$1" = -n ] && { _hide_neutral=1; shift; }
 _hide_tool=$1; shift
 _hide_orig=$PATH; PATH=/usr/sbin:/usr/bin:/sbin:/bin
-if env | grep -q '^_hide_'; then  # its own names, inherited: CMD would get them changed
+{ env -0 > /dev/null && printf '_hide_\0' | grep -zq '^_hide_'; } 2> /dev/null ||
+  { echo "hide: NOT PROBED: no env -0 or grep -z here" >&2; exit 4; }
+if env -0 | grep -zq '^_hide_'; then  # its own names, inherited (one entry each, newlines in a value inside it)
   echo "hide: NOT PROBED: the environment has a name that starts _hide_, which this script uses" >&2; exit 4
 fi
 [ -n "${S:-}" ] || { echo "hide: NOT PROBED: S is not set: export S, the scratch directory" >&2; exit 4; }
