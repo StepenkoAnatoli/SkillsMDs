@@ -46,7 +46,7 @@ bash ~/.claude/skills/pr-review-loop/scripts/codex-review.sh "$REPO" "$PR" --not
 | 1 FINDINGS | inline comments printed | fix them (below), then step 2 again |
 | 2 TIMEOUT | no verdict | re-run once with `--no-post`; still nothing: stop and report |
 | 3 OTHER | Codex replied without reviewing (usage limit, setup) | stop and report the reply to the owner |
-| 4 MOVED | head changed while waiting | find out why; re-run on the new head |
+| 4 MOVED | head changed while waiting, or `--no-post` found the latest request names another head | find out why; re-run on the new head (without `--no-post`) |
 | 5 ERROR | gh/PR problem | fix the cause or stop and report |
 
 **Fixing findings.** Read each against the code. A real one: fix it with the smallest change

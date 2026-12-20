@@ -46,8 +46,14 @@ $note"
   req=$(gh api "repos/$repo/issues/$pr/comments" -f body="$body" --jq '(.id|tostring) + " " + .created_at') || exit 5
 else
   req=$(gh api --paginate "repos/$repo/issues/$pr/comments" \
-        --jq '.[] | select(.body|test("^@codex review")) | (.id|tostring) + " " + .created_at' | tail -n 1)
+        --jq '.[] | select(.body|test("^@codex review")) | (.id|tostring) + " " + .created_at + " " + ((.body|capture("Please review head `(?<s>[0-9a-f]{40})`").s) // "none")' | tail -n 1)
   [ -n "$req" ] || { echo "no existing @codex review comment" >&2; exit 5; }
+  # A resumed request counts only for the head it named: an answer to it says nothing about a later push.
+  req_head="${req##* }"
+  if [ "$req_head" != "$head" ]; then
+    echo "MOVED: the latest request was for head $req_head, the PR is at $head; post a new request" ; exit 4
+  fi
+  req="${req% *}"
 fi
 set -- $req
 req_id="$1"; since="$2"
