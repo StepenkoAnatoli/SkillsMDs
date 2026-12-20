@@ -1112,16 +1112,41 @@ elif "BT_CGROUP" not in open(rcw).read():  # one that ignores it would run these
 elif not ROOT:
     check("run-contained.sh: the command's status, 9 for a process left (R56-F1)", None, "not root")
 else:
-    cg = "/sys/fs/cgroup/pids/btgate-selftest"
-    got = [run(["sh", rcw, os.devnull, "sh", "-c", c], env=envw(BT_CGROUP=cg))[0] for c in ("exit 0", "exit 1", "exit 7", "sleep 30 & exit 0")]
+    cg = f"/sys/fs/cgroup/pids/btgate-selftest-{os.getpid()}-{os.urandom(4).hex()}"  # R57-F1: its own, made here
     try:
-        for p in open(os.path.join(cg, "cgroup.procs")).read().split():
-            os.kill(int(p), 9)  # the sleep this check started
-        time.sleep(0.5)
-        os.rmdir(cg)
+        os.mkdir(cg)  # fails if it exists: never a cgroup this check did not make
     except OSError as error:
-        got.append(f"cleanup: {error}")
-    check("run-contained.sh: the command's status, 9 for a process left (R56-F1)", got == [0, 1, 7, 9], str(got))
+        check("run-contained.sh: the command's status, 9 for a process left (R56-F1)", None, f"no cgroup of its own: {error}")
+    else:
+        got = [run(["sh", rcw, os.devnull, "sh", "-c", c], env=envw(BT_CGROUP=cg))[0]
+               for c in ("exit 0", "exit 1", "exit 7", "sleep 30 & exit 0")]
+        try:
+            for p in open(os.path.join(cg, "cgroup.procs")).read().split():
+                os.kill(int(p), 9)  # the sleep this check started, in the cgroup it made
+            for _ in range(50):
+                if not open(os.path.join(cg, "cgroup.procs")).read().split():
+                    break
+                time.sleep(0.1)
+            os.rmdir(cg)
+        except OSError as error:
+            got.append(f"cleanup: {error}")
+        check("run-contained.sh: the command's status, 9 for a process left (R56-F1)", got == [0, 1, 7, 9], str(got))
+    fake = os.path.join(WORK, "fakecg")  # R57-F2, R57-F3: a directory standing in for the cgroup files
+    for sub in ("f2", "f3"):
+        os.makedirs(os.path.join(fake, sub), exist_ok=True)
+        for f in ("pids.max", "pids.current", "cgroup.procs"):
+            open(os.path.join(fake, sub, f), "w").close()
+    f2 = os.path.join(fake, "f2")
+    rc2, out2 = run(["sh", rcw, os.devnull, "sh", "-c", f"mv {f2}/cgroup.procs {f2}/moved"], env=envw(BT_CGROUP=f2))
+    f3 = os.path.join(fake, "f3")
+    ran = os.path.join(fake, "f3-ran")
+    rc3, out3 = run(["unshare", "-m", "sh", "-c", f"mount --bind {f3}/cgroup.procs {f3}/cgroup.procs && "
+                     f"mount -o remount,bind,ro {f3}/cgroup.procs && BT_CGROUP={f3} sh {rcw} /dev/null sh -c 'echo RAN > {ran}'"],
+                    env=envw())
+    check("run-contained.sh: a process list it cannot read after the run is 9 (R57-F2)", rc2 == 9
+          and "cannot read" in out2, f"rc {rc2}: {out2!r}")
+    check("run-contained.sh: a command that cannot join the cgroup is 9, and never runs (R57-F3)", rc3 == 9
+          and not os.path.exists(ran) and "could not join" in out3, f"rc {rc3}: {out3!r}")
 check("hide.sh: nothing left mounted here", open("/proc/self/mountinfo").read().count(" overlay ") == overlays_before
       and os.stat("/usr/bin").st_dev == HOST_DEV and run(["factor", "6"])[1] == "6: 2 3")
 
