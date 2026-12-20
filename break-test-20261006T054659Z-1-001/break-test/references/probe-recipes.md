@@ -847,6 +847,9 @@ class _Prctl:
     def __setattr__(self, name, value):
         setattr(self._real, name, value)
 
+    def __delattr__(self, name):  # del lib.prctl.errcheck: the real function's, back to its default
+        delattr(self._real, name)
+
 
 class _CDLL(_Real):
     def __init__(self, *a, **k):
@@ -1060,7 +1063,7 @@ grep -qw overlay /proc/filesystems || { echo "hide: NOT PROBED: no overlayfs her
 t=$(mktemp -d "$S/hide.XXXXXX") || { echo "hide: could not make a directory under S" >&2; exit 3; }
 exec "$u" -m /bin/sh -c '
   m=$1 k=$2 d=$3 t=$4 tool=$5 orig=$6 neutral=$7; shift 7
-  here=$(pwd -P) || exit 3
+  here=$(pwd -P && echo x) || exit 3; here=${here%?x}  # x: a trailing newline in the name is kept
   "$m" -t tmpfs none "$t" || { echo "hide: could not mount its tmpfs" >&2; exit 3; }
   rest=$orig n=0 hidden="
 "
@@ -1072,7 +1075,7 @@ exec "$u" -m /bin/sh -c '
       "~"*) echo "hide: NOT PROBED: the PATH entry $p names another home than HOME" >&2; exit 4 ;;
     esac
     if [ -e "${p:-.}/$tool" ]; then
-      dir=$(cd "${p:-.}" && pwd -P) || exit 3
+      dir=$(CDPATH= cd -P -- "${p:-.}" && pwd -P && echo x) || exit 3; dir=${dir%?x}  # as [ -e ] reads it: link/..
       case $dir in *[" ""	"\\,]* | *"
 "*)  # mountinfo writes these escaped (\040), and the overlay options cannot carry a comma
         printf "hide: NOT PROBED: the directory %s has a space, tab, newline, backslash or comma in its name\n" \
@@ -1096,7 +1099,7 @@ $dir
     fi
     case $rest in *:*) rest=${rest#*:} ;; *) break ;; esac
   done
-  cd "$here" || exit 3  # through the overlays: the old working directory was the directory beneath one
+  CDPATH= cd -P -- "$here" || exit 3  # through the overlays: the old working directory was the directory beneath one
   PATH=$orig
   if [ -z "$neutral" ]; then  # found by neither the POSIX lookup nor bash'"'"'s, which reads ~ in PATH
     if command -v "$tool" > /dev/null ||
@@ -1115,7 +1118,9 @@ $here
 finds nothing (`command -v` in bash and in dash, `shutil.which`), and a run by name, by its absolute path, or as
 `./unshare` from an overlaid working directory answers ENOENT, as for a missing command. The working directory is
 taken again by its path once the overlays are in place, since a process's working directory is the directory beneath
-an overlay mounted on it. Every other command runs from its own path, beside its own files, with PATH as it was.
+an overlay mounted on it. Each PATH entry is taken as the kernel resolves it, the test for the tool included (`cd -P`,
+with CDPATH ignored: `link/..` is the directory above the link's target), and each name whole, a trailing newline
+included. Every other command runs from its own path, beside its own files, with PATH as it was.
 The script refuses to hide `mount`, `mknod` or `mkdir`, which it still runs after the first overlay. Each run leaves an
 empty directory under `$S` (its mount point, inside the namespace only). Read the skip's reason before the result: the
 real case must skip for the missing tool, and the stand-in's row must have run. The neutral control is `sh
