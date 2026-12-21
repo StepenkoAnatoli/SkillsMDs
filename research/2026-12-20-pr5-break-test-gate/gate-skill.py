@@ -7,6 +7,11 @@ import hashlib, itertools, json, os, re, shlex, subprocess, sys, tempfile, time,
 import shutil
 from shutil import which as shutil_which
 
+for _stream in (sys.stdout, sys.stderr):  # R93-F5: an ASCII locale cannot stop a line being printed: escaped instead
+    try:
+        _stream.reconfigure(errors="backslashreplace")
+    except (AttributeError, ValueError):
+        pass
 results = []  # R74-F1: first, with the functions below, so even the setup ends in a FAIL and the summary
 CHECKED, SKIPPED = [], []  # BT8-H5, R79-F1: each record (name, verdict, detail), and the blocks skipped (head, reason)
 
@@ -82,7 +87,8 @@ def others_left(cg):  # processes in the gate's cgroup other than the gate itsel
 
 
 def run(argv, env=None, cwd=None, timeout=90):
-    p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, cwd=cwd or WORK,
+    p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", errors="surrogateescape",
+                         env=env, cwd=cwd or WORK,  # R93-F5: UTF-8 whatever the locale
                          stdin=subprocess.DEVNULL, start_new_session=True)  # a socket on stdin makes bash read bashrc
     try:
         out, err = p.communicate(timeout=timeout)
@@ -209,10 +215,16 @@ def attr_fixture(name, rule, extra, inherit={}):  # R68-F1: rounds 65 to 67's co
 
 
 GATE_RULE = "research/2026-12-20-pr5-break-test-gate/** text eol=lf\n"
-fix_ok = attr_fixture("unicode", GATE_RULE, [("résumé.md", "x\n")])
+try:  # R93-F5: a file system encoding that cannot name the file (ASCII, UTF-8 mode off) cannot hold the fixture
+    os.fsencode("résumé.md")
+    fix_ok = attr_fixture("unicode", GATE_RULE, [("résumé.md", "x\n")])
+except UnicodeEncodeError as error:
+    fix_ok = error
 fix_nested = attr_fixture("nested", GATE_RULE, [("sub/x.sh", "echo x\n"), ("sub/.gitattributes", "x.sh eol=crlf\n")])
 fix_off = attr_fixture("commented", "# " + GATE_RULE, [("run.sh", "echo x\n")])
-check("attributes: a non-ASCII name with the right attributes passes (R66-F1 fixture)", fix_ok == [], str(fix_ok))
+check("attributes: a non-ASCII name with the right attributes passes (R66-F1 fixture)",
+      None if isinstance(fix_ok, UnicodeEncodeError) else fix_ok == [],
+      f"the file system encoding ({sys.getfilesystemencoding()}) cannot name it" if isinstance(fix_ok, UnicodeEncodeError) else str(fix_ok))
 check("attributes: a nested file git makes CRLF is caught (R67-F1 fixture)",
       ("research/2026-12-20-pr5-break-test-gate/sub/x.sh", "eol", "crlf") in fix_nested, str(fix_nested))
 check("attributes: a commented-out rule is caught (R65-F1 fixture)",
@@ -279,11 +291,12 @@ TITLE = "What #179's break tests taught"
 def md_blocks(text):  # the top-level blocks as pandoc parses text (gfm), each with (first line, line after it); None
     if not PANDOC:    # without pandoc
         return None
-    p = subprocess.run([PANDOC, "-f", "gfm+sourcepos", "-t", "json"], input=text, capture_output=True, text=True, timeout=120)
+    p = subprocess.run([PANDOC, "-f", "gfm+sourcepos", "-t", "json"], input=text.encode("utf-8", "surrogateescape"),
+                       capture_output=True, timeout=120)  # R93-F5: UTF-8 both ways, whatever the locale
     if p.returncode:
-        raise RuntimeError(f"pandoc: {p.stderr.strip()}")
+        raise RuntimeError(f"pandoc: {p.stderr.decode('utf-8', 'replace').strip()}")
     out = []
-    for b in json.loads(p.stdout)["blocks"]:
+    for b in json.loads(p.stdout.decode("utf-8"))["blocks"]:
         attr = b["c"][0] if b["t"] in ("Div", "Table", "CodeBlock") else b["c"][1] if b["t"] == "Header" else None
         if b["t"] == "Div" and attr[0] == "" and not attr[1] and len(b["c"][1]) == 1:
             b = b["c"][1][0]  # sourcepos wraps a block that has no attributes of its own in a Div that carries them
@@ -293,6 +306,12 @@ def md_blocks(text):  # the top-level blocks as pandoc parses text (gfm), each w
         after = max(e if c == 1 else e + 1 for _, e, c in spans) if spans else None
         out.append((b, first, after))
     return out
+
+
+def md_lines(text, keepends=False):  # R93-F3: lines as CommonMark (and pandoc) end them: \n, \r\n or \r, nothing else
+    parts = re.split(r"(\r\n|\n|\r)", text)
+    out = [parts[k] + (parts[k + 1] if keepends and k + 1 < len(parts) else "") for k in range(0, len(parts), 2)]
+    return out[:-1] if out and out[-1] == "" else out
 
 
 def md_text(x):  # the text of pandoc inlines or blocks
@@ -309,6 +328,14 @@ def md_text(x):  # the text of pandoc inlines or blocks
     return ""
 
 
+def md_count(x, kind):  # pandoc nodes of a kind, at any depth
+    if isinstance(x, list):
+        return sum(md_count(i, kind) for i in x)
+    if isinstance(x, dict):
+        return (x["t"] == kind) + md_count(x.get("c"), kind)
+    return 0
+
+
 def md_prose(x):  # R92-F2: the text of pandoc blocks or inlines without code or HTML, at any depth
     if isinstance(x, list):
         return "".join(md_prose(i) for i in x)
@@ -322,7 +349,7 @@ def fences_closed(text):  # R90-F4, R91-F3, R92-F1: every fenced code block pand
     blocks = md_blocks(text)  # fence of its own: its last line, from its container's column, the same character, at
     if blocks is None:        # least as long, up to 3 spaces before, only blanks after; indented code has none to close
         return None
-    lines, found = text.splitlines(), []
+    lines, found = md_lines(text), []
 
     def walk(x):
         if isinstance(x, dict):
@@ -333,22 +360,23 @@ def fences_closed(text):  # R90-F4, R91-F3, R92-F1: every fenced code block pand
             for i in x:
                 walk(i)
     walk([b for b, _, _ in blocks])
-    for x in found:
-        pos = [kv[1] for kv in x["c"][0][2] if kv[0] == "data-pos"]
-        spans = [tuple(map(int, m)) for m in re.findall(r"(\d+):(\d+)-(\d+):(\d+)", pos[-1])] if pos else []
+    for x in found:  # R93-F1, R93-F2: fenced, its opener is a line of its own, not in its text; closed, its own last line
+        pos = [kv[1] for kv in x["c"][0][2] if kv[0] == "data-pos"]  # is a closer, from its container's column (1 at the
+        spans = [tuple(map(int, m)) for m in re.findall(r"(\d+):(\d+)-(\d+):(\d+)", pos[-1])] if pos else []  # top)
         if not spans:
             continue
+        own = sorted({n for a, _, e, d in spans for n in range(a, e if d == 1 else e + 1)})
+        body = x["c"][1]
+        if len(own) <= (body.count("\n") + 1 if body else 0):
+            continue  # indented code: every line of it is text, nothing to close
         l0, c0 = spans[0][0], spans[0][1]
-        src = lines[l0 - 1][c0 - 1:] if l0 - 1 < len(lines) else ""
-        m = re.match(r" {0,3}(`{3,}|~{3,})", src)
-        body = x["c"][1].split("\n")
-        if not m or body[0].strip() == src.strip():
-            continue  # indented code (its first line is its text), or no fence
-        fence = m.group(1)
-        last = max(e - 1 if d == 1 else e for _, _, e, d in spans)
-        col = next((b for a, b, e, d in spans if a <= last <= (e - 1 if d == 1 else e)), c0)
-        if last == l0 or last - 1 >= len(lines):
+        m = re.match(r" {0,3}(`{3,}|~{3,})", lines[l0 - 1][c0 - 1:] if l0 - 1 < len(lines) else "")
+        if not m:
+            continue
+        fence, last = m.group(1), own[-1]
+        if last == l0 or last > len(lines):
             return False  # only its opener, or it runs past the text's end: never closed
+        col = 1 if len(spans) == 1 else next(b for a, b, e, d in spans if a <= last < (e if d == 1 else e + 1))
         if not re.fullmatch(r" {0,3}" + re.escape(fence[0]) + "{%d,}[ \t]*" % len(fence), lines[last - 1][col - 1:]):
             return False
     return True
@@ -363,7 +391,7 @@ def history_section(md):  # R88-F1, R89-F1, R90-F1/F2, R91-F1/F2: the level-2 he
         return "", ""
     i = heads[0]
     nxt = next((j for j in range(i + 1, len(blocks)) if blocks[j][0]["t"] == "Header" and blocks[j][0]["c"][0] <= 2), None)
-    lines = md.splitlines(keepends=True)
+    lines = md_lines(md, keepends=True)
     end = blocks[nxt][1] - 1 if nxt is not None else len(lines)
     return "## " + TITLE, "".join(lines[blocks[i][2] - 1:end])
 
@@ -381,11 +409,12 @@ def read_table(text, header=None, ncols=2):  # R75..R91: the one table in text, 
     if blocks is None:        # text but code and HTML (a row cut off from the table); returns (header, rows, errors)
         return None, None, [(0, NO_PANDOC)]
     tables = [k for k, (b, _, _) in enumerate(blocks) if b["t"] == "Table"]
-    if len(tables) != 1:
-        return None, [], [(0, f"{len(tables)} tables, not one")]
+    nested = md_count([b for b, _, _ in blocks], "Table") - len(tables)  # R93-F4: a table inside another block counts
+    if len(tables) != 1 or nested:
+        return None, [], [(0, f"{len(tables)} tables, not one" + (f", and {nested} inside other blocks" if nested else ""))]
     k = tables[0]
     _, first, after = blocks[k]
-    lines, errors, rows = text.splitlines(), [], []
+    lines, errors, rows = md_lines(text), [], []
     for n in range(first, after):
         c = raw_cells(lines[n - 1], ncols)
         if c is None:
@@ -428,6 +457,8 @@ MD = {  # R91: each Markdown self-test, by pandoc's gfm reader: (name, what it g
            "backtick in its info, as CommonMark reads them (R91-F1..F3)",
     "r92": "code fences: in a list or a blockquote, a closer indented four spaces, indented code of tildes; a table then code "
            "or a pipe in a blockquote (R92-F1, R92-F2)",
+    "r93": "code fences: an opener's info as its only line, a closer less indented than its opener, U+2028 and CRLF; a second "
+           "table in a blockquote; UTF-8 to pandoc (R93-F1..F5)",
 }
 if not PANDOC:
     for name in MD.values():
@@ -479,6 +510,10 @@ else:
                                         "```\ncode\n    ```\n", "para\n\n    ~~~\n    x\n", "> ```\n> x\n> ```\n", "> ```\n> x\n")]
     got92 += [table_ok(T86 + "\n> ```\n> x|y\n> ```\n")[0], table_ok(T86 + "\n> | x | y |\n")[0], table_ok(T86 + "\nuse `a|b` here\n")[0]]
     check(MD["r92"], got92 == [False, True, False, True, True, False, True, False, True], str(got92))
+    got93 = [fences_closed(t) for t in ("~~~example\n~~~example\n", "  ~~~\nx\n~~~\n", "~~~\nfirst\u2028second\n~~~\n",
+                                        "```\r\nx\r\n```\r\n", "```\n```\n", "```\n")]
+    got93 += [table_ok(T86 + "\n> " + "\n> ".join(T86.splitlines()) + "\n")[0], bool(md_blocks("caf\u00e9"))]
+    check(MD["r93"], got93 == [False, True, True, True, True, False, False, True], str(got93))
 zpath, unz = os.path.join(WORK, "break-test.zip"), os.path.join(WORK, "unzipped")
 with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
     for n in text:
@@ -1796,7 +1831,7 @@ CONTAINED_NEEDS = "needs root and the kept run-contained.sh"
 def contained_checks(cgroot):  # R77-F1, R77-F2: one (name, ok, detail) for every CONTAINED check, whatever is missing
     if not CONTAINED_CAN_RUN:
         return [(n, None, CONTAINED_NEEDS) for n, *_ in CONTAINED]
-    src = open(os.path.abspath(sys.argv[0])).read()  # the gate's own run() and helpers, in a cgroup of their own
+    src = open(os.path.abspath(sys.argv[0]), encoding="utf-8").read()  # the gate's own run() and helpers, in a cgroup of their own
     parts = [re.search(r"\ndef %s\(.*?\n\n\n" % n, src, re.S).group(0) for n in
              ("check", "finish", "own_cgroup", "ancestors", "others_left", "run")]
     out = []
@@ -1856,7 +1891,7 @@ NAME_NOCG = "gate: a btgate cgroup a namespace hides is no cgroup, so a timeout 
 if not ROOT or own_cgroup() is None:
     check(NAME_NOCG, None, "needs root and a cgroup it runs in (run contained, BT_IN_CGROUP)")
 else:  # the gate's own own_cgroup(), in a mount namespace whose /sys/fs/cgroup is an empty tmpfs
-    src_oc = re.search(r"\ndef own_cgroup\(.*?\n\n\n", open(os.path.abspath(sys.argv[0])).read(), re.S).group(0)
+    src_oc = re.search(r"\ndef own_cgroup\(.*?\n\n\n", open(os.path.abspath(sys.argv[0]), encoding="utf-8").read(), re.S).group(0)
     rc_n, out_n = run(["unshare", "-m", "sh", "-c", 'mount -t tmpfs none /sys/fs/cgroup && exec "$@"', "sh",
                        "/usr/bin/python3", "-I", "-c", "import os\n" + src_oc + "print(own_cgroup())"])
     check(NAME_NOCG, (rc_n, out_n) == (0, "None"), f"{rc_n} {out_n!r}")
@@ -1871,7 +1906,7 @@ here = own_cgroup()
 if not here or not os.path.basename(here).startswith("btgate") or "/sys/fs/cgroup/pids/" not in here:
     check(NAME_ENVI, None, f"not run contained in a btgate cgroup on /sys/fs/cgroup/pids ({here})")
 else:  # the gate's own own_cgroup(), with no environment at all: BT_IN_CGROUP gone
-    src_oc = re.search(r"\ndef own_cgroup\(.*?\n\n\n", open(os.path.abspath(sys.argv[0])).read(), re.S).group(0)
+    src_oc = re.search(r"\ndef own_cgroup\(.*?\n\n\n", open(os.path.abspath(sys.argv[0]), encoding="utf-8").read(), re.S).group(0)
     rc_e, out_e = run(["env", "-i", "/usr/bin/python3", "-I", "-c", "import os\n" + src_oc + "print(own_cgroup())"])
     check(NAME_ENVI, (rc_e, out_e) == (0, here), f"{rc_e} {out_e!r}, want {here!r}")
 NAME_H7 = "run-contained.sh: a second run on a cgroup a run holds is refused, and the first's result is its own (BT8-H7)"
@@ -1905,7 +1940,7 @@ else:
         f.write(f'#!/bin/sh\n: > {shlex.quote(ready)}\ncat {shlex.quote(fifo)} > /dev/null\nexec /usr/bin/mktemp "$@"\n')
     os.chmod(os.path.join(d7, "shim", "mktemp"), 0o755)
     a7 = subprocess.Popen(["sh", rcw, os.path.join(d7, "a.log"), "true"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                          text=True, stdin=subprocess.DEVNULL, start_new_session=True,
+                          encoding="utf-8", errors="surrogateescape", stdin=subprocess.DEVNULL, start_new_session=True,
                           env=envw(BT_CGROUP=cg7, PATH=os.path.join(d7, "shim") + ":" + os.environ["PATH"]))
     for _ in range(300):
         if os.path.exists(ready) or a7.poll() is not None:
@@ -1975,7 +2010,7 @@ ID88 = re.compile(r"\(([^()]*\b(?:R\d+-F\d+[a-z]?|BT\d+-H\d+[a-z]?|BT-\d+|H\d+[a
 
 def static_names(path):  # R89-F3: every check name the gate's own source gives, run or not: a literal, a NAME_ constant,
     import ast           # or an f-string over {sh} alone (bash, sh); others are counted, not known
-    tree = ast.parse(open(path).read())
+    tree = ast.parse(open(path, encoding="utf-8").read())  # R93-F5
     consts = {t.id: n.value.value for n in tree.body if isinstance(n, ast.Assign) and isinstance(n.value, ast.Constant)
               and isinstance(n.value.value, str) for t in n.targets if isinstance(t, ast.Name)}
     known, other = set(), 0
