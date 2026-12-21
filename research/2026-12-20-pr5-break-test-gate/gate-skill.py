@@ -647,6 +647,16 @@ for n, body in esc.items():
     open(os.path.join(WORK, n), "w", newline="").write(body)
 got = [run(["python3", "-I", "compare_runs.py", n, n])[0] for n in esc]
 check("compare_runs: an unknown escape or a lone backslash refused, the four escapes accepted", got == [2, 2, 0], str(got))
+why83 = {"sk-empty.tsv": "x\tskipped\t\tnone\n", "sk-blank.tsv": "x\tskipped\t \\t \tnone\n",  # R83-F2: a skip says why
+         "sk-ok.tsv": "x\tskipped\tmissing git\tnone\n", "pass-empty.tsv": "x\tpassed\t\tnone\n"}
+for n, body in why83.items():
+    open(os.path.join(WORK, n), "w", newline="").write(body)
+got = [run(["python3", "-I", "compare_runs.py", a, b])[0] for a, b in (
+    ("sk-empty.tsv", "sk-empty.tsv"), ("sk-blank.tsv", "sk-blank.tsv"), ("sk-ok.tsv", "sk-empty.tsv"),
+    ("sk-empty.tsv", "sk-ok.tsv"), ("sk-ok.tsv", "sk-ok.tsv"), ("pass-empty.tsv", "pass-empty.tsv"))]
+check("compare_runs: a skipped run with no reason is refused, in either file; a passed one may have none (R83-F2)",
+      got == [2, 2, 2, 2, 0, 0] and "a skipped run whose reason is empty or only blanks" in
+      " ".join(text["references/probe-recipes.md"].split()), str(got))
 got = [run(["python3", "-I", "compare_runs.py", *ab]) for ab in (("no-such.tsv", "ok.tsv"), ("ok.tsv", "no-such.tsv"),
                                                                   ("unzipped", "ok.tsv"))]  # R22-F2: unreadable input
 check("compare_runs: a file that cannot be read is exit 2, with its path", [rc for rc, _ in got] == [2, 2, 2]
@@ -1762,11 +1772,16 @@ check("gate: the inventory reconciliation finds a row with no record, and one a 
 if not os.path.exists(inv_path):
     check(NAME_INV, None, "no inventory.md in this tree")
 else:
-    rows = [l.split(" | ")[0][2:] for l in open(inv_path).read().splitlines()
-            if l.startswith("| ") and not l.startswith("| Check |")
-            and l.split(" | ")[0][2:] not in (NAME_INV, NAME_WHY)]  # not these two, which print after it
-    check("gate: every inventory row names one check, no placeholder (R82-F1)", not any("<" in r and ">" in r for r in rows)
-          and len(set(rows)) == len(rows), str([r for r in rows if "<" in r and ">" in r]))
+    all_rows = [l.split(" | ")[0][2:] for l in open(inv_path).read().splitlines()
+                if l.startswith("| ") and not l.startswith("| Check |")]  # R83-F1: every row, these two included
+    rows = [r for r in all_rows if r not in (NAME_INV, NAME_WHY)]  # reconciled: not these two, which print after it
+
+    def rows_ok(rs):  # R82-F1, R83-F1: one concrete check per row, none twice
+        return not any("<" in r and ">" in r for r in rs) and len(set(rs)) == len(rs)
+    dup_test = [rows_ok(all_rows + [n]) for n in (NAME_INV, NAME_WHY)] + [rows_ok(["a: x", "b: y"])]
+    check("gate: every inventory row names one check, no placeholder (R82-F1)", rows_ok(all_rows)
+          and dup_test == [False, False, True], f"{[r for r in all_rows if '<' in r and '>' in r]}; "
+          f"twice: {sorted({r for r in all_rows if all_rows.count(r) > 1})}; a second NAME_INV, NAME_WHY row: {dup_test}")
     missing = reconcile(rows, [n for n, _, _ in CHECKED], SKIPPED)
     for row, records in missing:
         for name, reason in records or []:

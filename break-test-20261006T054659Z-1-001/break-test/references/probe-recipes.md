@@ -1086,8 +1086,9 @@ run's lines with this run's:
 # failed), the reason's whole text, and what it left running (a backslash, tab, newline and carriage return in a field
 # written as \\, \t, \n and \r). Prints each run whose line changed, and the runs OLD had that NEW lacks; exit 1 if any.
 # A usage error, a report it cannot write, a file that cannot be read, one with no record or a BOM, or one with a line
-# of another shape (an empty line is allowed), a backslash in a field that is not one of those escapes, or a name twice,
-# is refused: exit 2.
+# of another shape (an empty line is allowed), a backslash in a field that is not one of those escapes, a skipped run
+# with no reason (empty, or only spaces and escaped tabs, newlines and carriage returns), or a name twice, is refused:
+# exit 2.
 import os, re, sys
 
 
@@ -1134,6 +1135,9 @@ def load(path):
                 or not all(ESCAPED.fullmatch(f) for f in fields)):
             say(f"{path}:{number}: not a record (name, outcome, reason, left running): {line!r}")
             sys.exit(2)
+        if fields[1] == "skipped" and not re.sub(r"\\[tnr]", "", fields[2]).strip():  # a skip says why it skipped
+            say(f"{path}:{number}: {fields[0]} skipped with no reason: refused")
+            sys.exit(2)
         if fields[0] in runs:
             say(f"{path}:{number}: {fields[0]} recorded twice")
             sys.exit(2)
@@ -1163,8 +1167,9 @@ sys.exit(1 if changed or missing else 0)
 A changed line is not a failure by itself: a fix can change a reason's text. Each one is read and explained in the
 report. A usage error, a report that cannot be written, a file that cannot be read, one with no record or a byte order
 mark, or a damaged file (a line of another shape, one of only spaces or tabs among them, a raw carriage return, a
-backslash that is not one of the four escapes, a lone one at a field's end included, or a name recorded twice) is
-refused with exit 2, so it cannot read as unchanged. A file cut short inside its last line (no newline at its end) is
+backslash that is not one of the four escapes, a lone one at a field's end included, a skipped run whose reason is
+empty or only blanks, or a name recorded twice) is refused with exit 2, so it cannot read as unchanged; a passed or
+failed run may have an empty reason. A file cut short inside its last line (no newline at its end) is
 refused, as is a byte order mark on any line. A file cut short at a line's end cannot be told from one with fewer runs:
 its lost runs read as new (exit 0) or not rerun, so check the count against the inventory's. On a nonblocking standard
 output, a write that would block is exit 2, not waited for, so a report larger than the pipe is exit 2 unless its reader
