@@ -1026,7 +1026,8 @@ directory to `/mnt` (another uid may not be able to reach `$S`), and drop to the
 command after it, so the shell, not the code under test, is the namespace's first process:
 
 ```sh
-mkdir -p "$S/u/tree" "$S/u/tmp" && chown -R 1000:1000 "$S/u"
+mkdir -p "$S/u/tree" "$S/u/tmp" && chown -R 1000:1000 "$S/u" ||
+  { printf '%s\n' "NOT PROBED: cannot make $S/u for uid 1000"; exit 4; }  # a setup that failed runs nothing
 py=$(python3 -c "import sys; print(sys.executable + 'x')") && py=${py%x}  # x: a trailing newline kept; absolute,
 # the interpreter itself: a venv's link, not a shim
 case $py in /*) ;; *) printf '%s\n' "NOT PROBED: no interpreter path ('$py')"; exit 4 ;; esac
@@ -1060,8 +1061,9 @@ passed by its absolute path, read from `sys.executable` before `cd /mnt/tree` (a
 name another file there, and a version manager's shim, pyenv's or mise's, would choose another interpreter under `env
 -i`; `env -i`'s PATH would choose `/usr/bin`'s otherwise, which need not be the one under test, and uid 1000 must be
 able to reach it: one under `/mnt`, or under where `/mnt` leads when it is a link, by its path or by where its links
-lead, which the run mounts over, is NOT PROBED, exit 4, as is an empty path, and one uid 1000 cannot reach fails with
-`Permission denied`, rc 126, which is NOT PROBED too, never a pass), and `unshare` exits with the command's status. It
+lead, which the run mounts over, is NOT PROBED, exit 4, as are an empty path and a setup that failed (`$S/u` not
+made, or not given to uid 1000), and one uid 1000 cannot reach fails with `Permission denied`, rc 126, which is NOT
+PROBED too, never a pass), and `unshare` exits with the command's status. It
 needs root where it starts (creating the PID and mount namespaces, and the bind mount, take `CAP_SYS_ADMIN`); as an
 ordinary user `unshare` fails with `Operation not permitted`, and the probe is then NOT PROBED with that message, never
 a pass.

@@ -10,7 +10,7 @@ C=${BT_CGROUP:-/sys/fs/cgroup/pids/btgate}; log=$1; shift
 notrun() { echo "NOT RUN CONTAINED: $1"; exit 9; }
 command -v flock > /dev/null || notrun "no flock, to keep a second run out of $C"
 lock=/tmp/run-contained$(printf '%s' "$C" | tr / _).lock
-exec 8> "$lock" || notrun "cannot open the lock $lock"
+command exec 8> "$lock" || notrun "cannot open the lock $lock"  # R80-F2: command, so a failed redirection is not fatal (dash)
 flock -n 8 || notrun "$C is in use by another run (the lock $lock is held)"
 settle() {  # pids.current drops a moment after a reap: with no process of its own listed, give it 5 s to reach 0
   n=$(cat "$C/pids.current") || return 1; i=0

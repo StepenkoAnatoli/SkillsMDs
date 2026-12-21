@@ -1534,6 +1534,25 @@ time.sleep(2.5)
 check("gate: a command that times out is stopped with its descendants (Codex P2)",
       (rc_to, out_to) == (124, "timed out") and time.time() - t0 < 8 and not os.path.exists(mark_to),
       f"{rc_to} {out_to!r}, marker {'written' if os.path.exists(mark_to) else 'not written'}")
+long_cg = "/sys/fs/cgroup/pids/" + "r80" * 100  # R80-F2: a lock file name too long to make (ENAMETOOLONG)
+got80 = []
+for sh80 in ("dash", "bash"):
+    if shutil_which(sh80):
+        got80.append((sh80,) + run([sh80, rcw, os.devnull, "true"], env=envw(BT_CGROUP=long_cg)))
+check("run-contained.sh: a lock it cannot open is 9, NOT RUN CONTAINED, under dash and bash (R80-F2)",
+      len(got80) == 2 and all(rc == 9 and "NOT RUN CONTAINED: cannot open the lock" in out for _, rc, out in got80)
+      if os.path.exists(rcw) else None, str(got80) if os.path.exists(rcw) else "not in this tree")
+d80 = os.path.join(WORK, "r80f3")  # R80-F3: a setup that fails stops the namespace run, NOT PROBED
+os.makedirs(os.path.join(d80, "shim"), exist_ok=True)
+for tool, body in (("chown", 'echo "chown: refused" >&2; exit 1'), ("unshare", "echo REACHED-UNSHARE; exit 0")):
+    with open(os.path.join(d80, "shim", tool), "w") as f:
+        f.write(f"#!/bin/sh\n{body}\n")
+    os.chmod(os.path.join(d80, "shim", tool), 0o755)
+rc80, out80 = shell("sh", "sh ns_check.sh", env=envw(S=os.path.join(d80, "s"), PATH=os.path.join(d80, "shim") + ":" + os.environ["PATH"]))
+check("namespace run: a setup that fails is NOT PROBED, exit 4, and runs nothing after it (R80-F3)",
+      rc80 == 4 and "NOT PROBED: cannot make" in out80 and "REACHED" not in out80
+      and "as are an empty path and a setup that failed" in " ".join(text["references/probe-recipes.md"].split()),
+      f"rc {rc80}: {out80!r}")
 CONTAINED = [  # Codex P2, run contained: (name, command, under a waiting parent shell, its judge on (rc, log))
     ("gate: a timed-out command that left its session stops the gate, run contained (Codex P2)",
      "setsid sleep 30 & sleep 100", False,
@@ -1719,9 +1738,16 @@ def unreasoned(records):  # R79-F1: the NOT PROBED records with no reason
     return [n for n, ok, d in records if ok is None and not str(d).strip()]
 
 
+def skip_detail(reason):  # R80-F1: a skipped block's reason, checked before its prefix: none stays empty
+    return f"not run: {reason}" if str(reason).strip() else ""
+
+
 why_test = unreasoned([("a", None, "not root"), ("b", None, ""), ("c", None, "  "), ("d", True, ""), ("e", False, "")])
 check("gate: a NOT PROBED record with no reason is found, one with a reason is not (R79-F1)", why_test == ["b", "c"],
       str(why_test))
+via_skip = unreasoned([(n, None, skip_detail(r)) for n, r in (("x", ""), ("y", "   "), ("z", "not root"))])
+check("gate: a skipped block's empty reason stays empty through its prefix, and is found (R80-F1)", via_skip == ["x", "y"],
+      str(via_skip))
 rec_test = reconcile(["a: x (A)", "h [<shell>]: y (B)", "h [<shell>]: z (C)", "q: w (D)"], ["a: x (A)", "h [bash]: y (B)"],
                      [("h [sh]: ", "not root")])
 check("gate: the inventory reconciliation finds a row with no record, and one a skipped block covers (BT8-H5)",
@@ -1735,7 +1761,7 @@ else:
     missing = reconcile(rows, [n for n, _, _ in CHECKED], SKIPPED)
     for row, records in missing:
         for name, reason in records or []:
-            check(name, None, f"not run: {reason}")
+            check(name, None, skip_detail(reason))
     check(NAME_INV, len(rows) > 0 and all(records for _, records in missing),
           f"{len(rows)} rows; no record and no skipped block: {[r for r, rec in missing if not rec]}")
 no_why = unreasoned(CHECKED)  # every record of this run, the inventory's NOT PROBED ones above included

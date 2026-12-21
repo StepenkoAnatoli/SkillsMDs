@@ -2,7 +2,7 @@
 
 Each row is one check in `gate-skill.py`, named by the identifier of the finding it keeps. The identifier says where the finding came from: `R<n>-F<m>`, a GPT review round on the head it reviewed; `Codex P<n>`, a Codex review finding; `BT8-H<n>`, the eighth break test's hypothesis; `BT<k>-H<m>` (and `H<m>`, `BT-1` for the first), a break test's hypothesis or finding on the head it tested. Command, for every row: `python3 -I gate-skill.py TREE WORK` (see README.md). Expected on PR #5's fixed head: `PASS`, or `NOT PROBED` with the reason the check gives: not root; uid 1000 cannot reach the interpreter; no relocatable interpreter given (BT_RELOC_PY); `python3.11` and `python3.12` not both in `/usr/bin` (BT2-H8); no cgroup of its own could be made for the wrapper's self-test (R56-F1); root reads every directory (R75-F1, the real case: the stand-in covers root); not root, or no kept `run-contained.sh` in the tree that takes `BT_CGROUP`, or no cgroup of its own could be made (the two Codex P2 checks run contained); not run contained, in a cgroup run-contained.sh names in BT_IN_CGROUP (the no-cgroup check, BT8-H1); a bash that reads no bashrc under ssh (BT7-H1's control, BT8-H3); no user attributes file reaching git (BT8-H2's control). A check a skipped block would have run prints NOT PROBED "not run: <the block's reason>" (BT8-H5). Checks without an identifier in their name (the skill's form, the recipes' own runs) are not listed.
 
-110 checks.
+113 checks.
 
 | Check | Found |
 |---|---|
@@ -116,3 +116,6 @@ Each row is one check in `gate-skill.py`, named by the identifier of the finding
 | gate: started with env -i in the default btgate cgroup, it still finds it (the env -i run of BT8-H1's fix) | the env -i run of BT8-H1's fix, on 8ae0a2b |
 | gate: a NOT PROBED record with no reason is found, one with a reason is not (R79-F1) | R79-F1: GPT round 79, on bbfa1e2 |
 | gate: every NOT PROBED record says why (R79-F1) | R79-F1: GPT round 79, on bbfa1e2 |
+| gate: a skipped block's empty reason stays empty through its prefix, and is found (R80-F1) | R80-F1: GPT round 80, on 4d624a2 |
+| run-contained.sh: a lock it cannot open is 9, NOT RUN CONTAINED, under dash and bash (R80-F2) | R80-F2: GPT round 80, on 4d624a2 |
+| namespace run: a setup that fails is NOT PROBED, exit 4, and runs nothing after it (R80-F3) | R80-F3: GPT round 80, on 4d624a2 |
