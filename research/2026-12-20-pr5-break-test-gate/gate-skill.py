@@ -309,9 +309,18 @@ def md_text(x):  # the text of pandoc inlines or blocks
     return ""
 
 
-def fences_closed(text):  # R90-F4, R91-F3: every fenced code block pandoc finds is closed: after its opening line, a
-    blocks = md_blocks(text)  # line of the same character, at least as long, only blanks after; None without pandoc
-    if blocks is None:
+def md_prose(x):  # R92-F2: the text of pandoc blocks or inlines without code or HTML, at any depth
+    if isinstance(x, list):
+        return "".join(md_prose(i) for i in x)
+    if isinstance(x, dict):
+        return "" if x["t"] in ("Code", "CodeBlock", "RawInline", "RawBlock") else md_text(x) if x["t"] == "Str" else \
+            " " if x["t"] in ("Space", "SoftBreak", "LineBreak") else md_prose(x.get("c", []))
+    return ""
+
+
+def fences_closed(text):  # R90-F4, R91-F3, R92-F1: every fenced code block pandoc finds, at any depth, ends at a closing
+    blocks = md_blocks(text)  # fence of its own: its last line, from its container's column, the same character, at
+    if blocks is None:        # least as long, up to 3 spaces before, only blanks after; indented code has none to close
         return None
     lines, found = text.splitlines(), []
 
@@ -324,18 +333,23 @@ def fences_closed(text):  # R90-F4, R91-F3: every fenced code block pandoc finds
             for i in x:
                 walk(i)
     walk([b for b, _, _ in blocks])
-    starts = []
     for x in found:
         pos = [kv[1] for kv in x["c"][0][2] if kv[0] == "data-pos"]
-        m = re.search(r"(\d+):\d+-", pos[0]) if pos else None
-        if m:
-            starts.append(int(m.group(1)))
-    for k in starts:
-        m = re.match(r"([> \t]*?)(`{3,}|~{3,})", lines[k - 1]) if k - 1 < len(lines) else None
-        if not m:
-            continue  # indented code: nothing to close
-        fence = m.group(2)
-        if not any(re.fullmatch(r"[> \t]*" + re.escape(fence[0]) + "{%d,}[ \t]*" % len(fence), l) for l in lines[k:]):
+        spans = [tuple(map(int, m)) for m in re.findall(r"(\d+):(\d+)-(\d+):(\d+)", pos[-1])] if pos else []
+        if not spans:
+            continue
+        l0, c0 = spans[0][0], spans[0][1]
+        src = lines[l0 - 1][c0 - 1:] if l0 - 1 < len(lines) else ""
+        m = re.match(r" {0,3}(`{3,}|~{3,})", src)
+        body = x["c"][1].split("\n")
+        if not m or body[0].strip() == src.strip():
+            continue  # indented code (its first line is its text), or no fence
+        fence = m.group(1)
+        last = max(e - 1 if d == 1 else e for _, _, e, d in spans)
+        col = next((b for a, b, e, d in spans if a <= last <= (e - 1 if d == 1 else e)), c0)
+        if last == l0 or last - 1 >= len(lines):
+            return False  # only its opener, or it runs past the text's end: never closed
+        if not re.fullmatch(r" {0,3}" + re.escape(fence[0]) + "{%d,}[ \t]*" % len(fence), lines[last - 1][col - 1:]):
             return False
     return True
 
@@ -384,7 +398,7 @@ def read_table(text, header=None, ncols=2):  # R75..R91: the one table in text, 
     head = raw_cells(lines[first - 1], ncols)
     if header is not None and head != header:
         errors.append((0, f"the header is {head}"))
-    errors += [(bf, md_text(b)) for b, bf, _ in blocks[k + 1:] if b["t"] not in ("CodeBlock", "RawBlock") and "|" in md_text(b)]
+    errors += [(bf, md_prose(b)) for b, bf, _ in blocks[k + 1:] if "|" in md_prose(b)]  # R92-F2: code and HTML, at any depth
     return head, rows, errors
 
 
@@ -412,6 +426,8 @@ MD = {  # R91: each Markdown self-test, by pandoc's gfm reader: (name, what it g
     "t85": "history table: a row cut off after the table, a valid one or not, makes it not one table (R85-F3)",
     "r91": "history table: an autolink before the heading, two thematic breaks, a setext heading of two lines, a fence with a "
            "backtick in its info, as CommonMark reads them (R91-F1..F3)",
+    "r92": "code fences: in a list or a blockquote, a closer indented four spaces, indented code of tildes; a table then code "
+           "or a pipe in a blockquote (R92-F1, R92-F2)",
 }
 if not PANDOC:
     for name in MD.values():
@@ -459,6 +475,10 @@ else:
     got91 = [history_section("<https://x.example>\n" + H90 + "A\n")[1], history_section(H90 + "A\n\n***\n---\nB\n")[1],
              history_section(H90 + "A\n\nNext\nline two\n---\nB\n")[1], fences_closed("```a`b\n```\nx\n")]
     check(MD["r91"], got91 == ["A\n", "A\n\n***\n---\nB\n", "A\n\n", False], str(got91))
+    got92 = [fences_closed(t) for t in ("- item\n\n  ```\n  code\n- next\n", "- item\n\n  ```\n  code\n  ```\n- next\n",
+                                        "```\ncode\n    ```\n", "para\n\n    ~~~\n    x\n", "> ```\n> x\n> ```\n", "> ```\n> x\n")]
+    got92 += [table_ok(T86 + "\n> ```\n> x|y\n> ```\n")[0], table_ok(T86 + "\n> | x | y |\n")[0], table_ok(T86 + "\nuse `a|b` here\n")[0]]
+    check(MD["r92"], got92 == [False, True, False, True, True, False, True, False, True], str(got92))
 zpath, unz = os.path.join(WORK, "break-test.zip"), os.path.join(WORK, "unzipped")
 with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
     for n in text:
