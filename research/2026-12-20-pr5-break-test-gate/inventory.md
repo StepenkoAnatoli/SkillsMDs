@@ -2,13 +2,14 @@
 
 Each row is one check in `gate-skill.py`, named by the identifier of the finding it keeps. The identifier says where the finding came from: `R<n>-F<m>`, a GPT review round on the head it reviewed; `Codex P<n>`, a Codex review finding; `BT8-H<n>`, the eighth break test's hypothesis; `BT<k>-H<m>` (and `H<m>`, `BT-1` for the first), a break test's hypothesis or finding on the head it tested. Command, for every row: `python3 -I gate-skill.py TREE WORK` (see README.md). Expected on PR #5's fixed head: `PASS`, or `NOT PROBED` with the reason the check gives: not root; uid 1000 cannot reach the interpreter; no relocatable interpreter given (BT_RELOC_PY); `python3.11` and `python3.12` not both in `/usr/bin` (BT2-H8); no cgroup of its own could be made for the wrapper's self-test (R56-F1); root reads every directory (R75-F1, the real case: the stand-in covers root); not root, or no kept `run-contained.sh` in the tree that takes `BT_CGROUP`, or no cgroup of its own could be made (the two Codex P2 checks run contained); not run contained, in a cgroup run-contained.sh names in BT_IN_CGROUP (the no-cgroup check, BT8-H1); a bash that reads no bashrc under ssh (BT7-H1's control, BT8-H3); no user attributes file reaching git (BT8-H2's control). A check a skipped block would have run prints NOT PROBED "not run: <the block's reason>" (BT8-H5). Checks without an identifier in their name (the skill's form, the recipes' own runs) are not listed.
 
-113 checks.
+122 checks.
 
 | Check | Found |
 |---|---|
 | shim: a log it cannot write changes no answer, and is said on stderr (H8) | H8: break test 1, on a86ff08 |
 | shim: no log and no stderr: answers stand, LOG_LOST counts (R24-F3) | R24-F3: GPT round 24, on d649d35 |
-| shim: a non-UTF-8 log path, stderr <shell>: answers stand (R25-F1) | R25-F1: GPT round 25, on 0bf550c |
+| shim: a non-UTF-8 log path, stderr writable: answers stand (R25-F1) | R25-F1: GPT round 25, on 0bf550c |
+| shim: a non-UTF-8 log path, stderr 2>/dev/full: answers stand (R25-F1) | R25-F1: GPT round 25, on 0bf550c |
 | shim: a writable log under -X warn_default_encoding -Werror: answers and both records (R26-F1) | R26-F1: GPT round 26, on d30049c |
 | shim: a relative log stays the same file after a chdir (BT2-H2) | BT2-H2: break test 2, on 662a537 |
 | shim: a relative log through link/.. is the file the kernel names, after a chdir (R37-F1) | R37-F1: GPT round 37, on be9aeaa |
@@ -37,15 +38,21 @@ Each row is one check in `gate-skill.py`, named by the identifier of the finding
 | text: running hide.sh from bash is not offered as a way to keep exported functions (R24-F1) | R24-F1: GPT round 24, on d649d35 |
 | hide.sh from bash: an exported function is dropped, as the text now says (R24-F1) | R24-F1: GPT round 24, on d649d35 |
 | text: the limits stated (H1, H2, H4, H5, H9) | H1: break test 1, on a86ff08; H2: break test 1, on a86ff08; H4: break test 1, on a86ff08; H5: break test 1, on a86ff08; H9: break test 1, on a86ff08 |
-| hide.sh [<shell>]: a builtin's file hidden (H10) | H10: break test 1, on a86ff08 |
-| hide.sh [<shell>]: a noexec or read-only PATH directory stays so (BT2-H7) | BT2-H7: break test 2, on 662a537 |
-| hide.sh [<shell>]: / as a PATH directory is NOT PROBED (R35-F1) | R35-F1: GPT round 35, on 1b736aa |
-| hide.sh [<shell>]: //usr/bin and //, <shell> as the inner shell (R36-F1) | R36-F1: GPT round 36, on 6e98d12 |
+| hide.sh [bash]: a builtin's file hidden (H10) | H10: break test 1, on a86ff08 |
+| hide.sh [sh]: a builtin's file hidden (H10) | H10: break test 1, on a86ff08 |
+| hide.sh [bash]: a noexec or read-only PATH directory stays so (BT2-H7) | BT2-H7: break test 2, on 662a537 |
+| hide.sh [sh]: a noexec or read-only PATH directory stays so (BT2-H7) | BT2-H7: break test 2, on 662a537 |
+| hide.sh [bash]: / as a PATH directory is NOT PROBED (R35-F1) | R35-F1: GPT round 35, on 1b736aa |
+| hide.sh [sh]: / as a PATH directory is NOT PROBED (R35-F1) | R35-F1: GPT round 35, on 1b736aa |
+| hide.sh [bash]: //usr/bin and //, the inner shell /bin/sh as written (R36-F1) | R36-F1: GPT round 36, on 6e98d12; the inner shell by path, R82-F4: GPT round 82, on 25b9059 |
+| hide.sh [bash]: //usr/bin and //, the inner shell /bin/bash (R36-F1) | R36-F1: GPT round 36, on 6e98d12; the inner shell by path, R82-F4: GPT round 82, on 25b9059 |
+| hide.sh [sh]: //usr/bin and //, the inner shell /bin/sh as written (R36-F1) | R36-F1: GPT round 36, on 6e98d12; the inner shell by path, R82-F4: GPT round 82, on 25b9059 |
+| hide.sh [sh]: //usr/bin and //, the inner shell /bin/bash (R36-F1) | R36-F1: GPT round 36, on 6e98d12; the inner shell by path, R82-F4: GPT round 82, on 25b9059 |
 | errno0: a 64-bit interpreter under setarch i686 is not refused (BT3-H3) | BT3-H3: break test 3, on 415d8dc |
 | errno0: and the filter answers there as elsewhere (BT3-H3) | BT3-H3: break test 3, on 415d8dc |
 | shim: a child in another working directory writes a log of its own, as the text says (BT3-H2) | BT3-H2: break test 3, on 415d8dc |
-| hide.sh: ro kept, case <shell> (BT3-H1) | BT3-H1: break test 3, on 415d8dc |
-| hide.sh: ro kept, case <shell>, hidden and in the control (BT3-H1) | BT3-H1: break test 3, on 415d8dc |
+| hide.sh: ro kept, case a, a read-only bind stacked on the mount, hidden and in the control (BT3-H1) | BT3-H1: break test 3, on 415d8dc |
+| hide.sh: ro kept, case b, a read-only filesystem under a rw mount, hidden and in the control (BT3-H1) | BT3-H1: break test 3, on 415d8dc |
 | namespace run: /mnt a link, the interpreter where it leads, is NOT PROBED (BT3-H5) | BT3-H5: break test 3, on 415d8dc |
 | namespace run: no interpreter path is NOT PROBED (BT3-H5) | BT3-H5: break test 3, on 415d8dc |
 | shim: the log is a path name, not a file, as the text says (R43-F1) | R43-F1: GPT round 43, on 00bdde4 |
@@ -119,3 +126,5 @@ Each row is one check in `gate-skill.py`, named by the identifier of the finding
 | gate: a skipped block's empty reason stays empty through its prefix, and is found (R80-F1) | R80-F1: GPT round 80, on 4d624a2; None, R81-F1: GPT round 81, on 90d3bd9 |
 | run-contained.sh: a lock it cannot open is 9, NOT RUN CONTAINED, under dash and bash (R80-F2) | R80-F2: GPT round 80, on 4d624a2 |
 | namespace run: a setup that fails is NOT PROBED, exit 4, and runs nothing after it (R80-F3) | R80-F3: GPT round 80, on 4d624a2 |
+| gate: every inventory row names one check, no placeholder (R82-F1) | R82-F1: GPT round 82, on 25b9059 |
+| prctl check: a shim it cannot import exits 1, the summary line still printed (R82-F3) | R82-F3: GPT round 82, on 25b9059 |

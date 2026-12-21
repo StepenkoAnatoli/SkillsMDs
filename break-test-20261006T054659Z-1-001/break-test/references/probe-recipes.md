@@ -925,11 +925,13 @@ if shim.MATCH is not None:  # a c_int subclass whose value says another number t
         libc.prctl(Option(4), 0, 0, 0, 0)
     except TypeError:
         print("a c_int subclass: TypeError, dumpable", libc.prctl(3, 0, 0, 0, 0))' "$S" 4
+rc=$?  # the run's own status, kept past the summary line
 echo "log: $(grep -c ' answered' prctl.log) answered, $(grep -c ' refused' prctl.log) refused"
+(exit "$rc")
 ```
 
 It prints `0 0 answered 2 dumpable 1 same object True`, `a c_int subclass: TypeError, dumpable 1` and `log: 2 answered,
-1 refused`; with `None` for the last `4`, `0 0 answered 0 dumpable 0 same object True` and `log: 0 answered, 0 refused`.
+1 refused`, and exits with the Python's status (a shim it cannot import is 1, not the summary line's 0); with `None` for the last `4`, `0 0 answered 0 dumpable 0 same object True` and `log: 0 answered, 0 refused`.
 While it is active, a call through a typed prctl (`argtypes`, `errcheck` or a `restype` of its own: a `c_ubyte` would
 turn 260 into 4) raises `TypeError`, as do a call whose option is passed in another form (`2**32 + 4`, which the native
 call would receive as 4, or a `c_int` subclass whose `value` says another number than ctypes passes) and a matched call

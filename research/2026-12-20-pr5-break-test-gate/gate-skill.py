@@ -330,6 +330,12 @@ open(os.path.join(WORK, "prctl_none.sh"), "w").write(found["prctl_check.sh"].rep
 rc, out = shell("sh", "sh prctl_none.sh", env=envw())
 check("prctl check, MATCH = None", rc == 0 and out.splitlines() == ["0 0 answered 0 dumpable 0 same object True",
                                                                     "log: 0 answered, 0 refused"], out.replace("\n", " / "))
+nosh = os.path.join(WORK, "r82-noshim")  # R82-F3: a shim it cannot import is the run's status, not the summary line's
+os.makedirs(nosh, exist_ok=True)
+rc82, out82 = shell("sh", "sh prctl_check.sh", env=envw(S=nosh))
+check("prctl check: a shim it cannot import exits 1, the summary line still printed (R82-F3)",
+      rc82 == 1 and "ModuleNotFoundError" in out82 and "log: 0 answered, 0 refused" in out82.splitlines()
+      and "exits with the Python's status" in " ".join(text["references/probe-recipes.md"].split()), f"rc {rc82}: {out82[-160:]!r}")
 log = os.path.join(WORK, "caught.log")
 rc, out = run(["python3", "-I", "-c", "import ctypes, sys; sys.path.insert(0, sys.argv[1]); import prctl_shim as shim\n"
                "libc = ctypes.CDLL(None)\nlibc.prctl.argtypes = [ctypes.c_int] + [ctypes.c_ulong] * 4\ntry:\n"
@@ -831,9 +837,11 @@ mount -o remount,ro "$0/ne" && PATH="$0/ne:$PATH" {sh} "$0/hide.sh" unshare sh -
         rc1, out1 = shell(sh, f'unshare -m sh -c \'mount --bind "$1/h7/factor" /usr/bin/factor && PATH=//usr/bin /bin/sh '
                           f'"$1/{script}" unshare /usr/bin/factor 6\' sh "{WORK}"', env=envw())
         rc2, out2 = (shell(sh, f"PATH=//:$PATH {sh} {script} {rootfile} true", env=envw()) if rootfile else (4, "/"))
-        check(f"hide.sh [{sh}]: //usr/bin and //, {'bash' if 'bash' in script else 'dash'} as the inner shell (R36-F1)",
+        inner = "/bin/bash" if "bash" in script else f"/bin/sh as written, here {os.path.realpath('/bin/sh')}"  # R82-F4
+        check(f"hide.sh [{sh}]: //usr/bin and //, the inner shell {'/bin/bash' if 'bash' in script else '/bin/sh as written'} (R36-F1)",
               bashsh != found["hide.sh"] and rc1 == 4 and "a mount at /usr/bin/factor, inside /usr/bin" in out1
-              and rc2 == 4 and "is /, which this script will not overlay" in out2, f"{rc1}: {out1!r}; {rc2}: {out2!r}")
+              and rc2 == 4 and "is /, which this script will not overlay" in out2,
+              f"inner shell {inner}: {rc1}: {out1!r}; {rc2}: {out2!r}")
     rc, out = shell(sh, f"{sh} hide.sh mount true", env=envw())
     check(f"hide.sh [{sh}]: refuses to hide mount", rc == 4 and "hide: NOT PROBED" in out, f"rc {rc}")
     rc, out = shell(sh, f"unset S; {sh} {WORK}/hide.sh unshare true", env=envw())
@@ -992,8 +1000,7 @@ check("shim: a child in another working directory writes a log of its own, as th
 for case, setup in (("a, a read-only bind stacked on the mount", "mount --bind d d && mount -o remount,bind,ro d"),
                     ("b, a read-only filesystem under a rw mount", "mount -o remount,ro d && mount -o remount,bind,rw d")):
     if not ROOT:
-        check(f"hide.sh: ro kept, case {case} (BT3-H1)", None, "not root")
-        check(f"hide.sh: ro kept, case {case}, hidden and in the control (BT3-H1)", None, "not root")  # BT8-H5
+        check(f"hide.sh: ro kept, case {case}, hidden and in the control (BT3-H1)", None, "not root")  # R82-F1: the run's name
         continue
     got = []
     for args in ("", "-n"):
@@ -1713,19 +1720,14 @@ else:
           f"{rc8} {out8!r}")
 
 
-def row_re(row):  # an inventory row's name; <shell> stands for a word the run fills in (bash, sh, dash, a case)
-    return re.compile(".+?".join(re.escape(part) for part in row.split("<shell>")))
-
-
-def reconcile(rows, names, skipped):  # BT8-H5: (row, the record it gets) for each row that no check printed
-    out = []
+def reconcile(rows, names, skipped):  # BT8-H5, R82-F1: (row, the record it gets) for each row no check printed; every
+    out = []  # row is one concrete name, each shell's own, so a variant skipped is never covered by another that ran
     for row in rows:
-        rx = row_re(row)
-        if any(rx.fullmatch(n) for n in names):
+        if row in names:
             continue
         head = row[:row.index(": ") + 2] if ": " in row else row
-        why = [(h, r) for h, r in skipped if row_re(head).fullmatch(h)]
-        out.append((row, [(h + row[len(head):], r) for h, r in why] or None))
+        why = [(h, r) for h, r in skipped if h == head]
+        out.append((row, [(row, r) for _, r in why] or None))
     return out
 
 
@@ -1753,16 +1755,18 @@ check("gate: a NOT PROBED record with no reason is found, one with a reason is n
 via_skip = unreasoned([(n, None, skip_detail(r)) for n, r in (("x", ""), ("y", "   "), ("z", "not root"), ("w", None))])
 check("gate: a skipped block's empty reason stays empty through its prefix, and is found (R80-F1)",
       via_skip == ["x", "y", "w"], str(via_skip))  # R81-F1: a reason of None, as "not run: None", passed before
-rec_test = reconcile(["a: x (A)", "h [<shell>]: y (B)", "h [<shell>]: z (C)", "q: w (D)"], ["a: x (A)", "h [bash]: y (B)"],
-                     [("h [sh]: ", "not root")])
+rec_test = reconcile(["a: x (A)", "h [bash]: y (B)", "h [sh]: y (B)", "q: w (D)"], ["a: x (A)", "h [bash]: y (B)"],
+                     [("h [sh]: ", "not root")])  # R82-F1: one shell's run, the other's skipped
 check("gate: the inventory reconciliation finds a row with no record, and one a skipped block covers (BT8-H5)",
-      rec_test == [("h [<shell>]: z (C)", [("h [sh]: z (C)", "not root")]), ("q: w (D)", None)], str(rec_test))
+      rec_test == [("h [sh]: y (B)", [("h [sh]: y (B)", "not root")]), ("q: w (D)", None)], str(rec_test))
 if not os.path.exists(inv_path):
     check(NAME_INV, None, "no inventory.md in this tree")
 else:
     rows = [l.split(" | ")[0][2:] for l in open(inv_path).read().splitlines()
             if l.startswith("| ") and not l.startswith("| Check |")
             and l.split(" | ")[0][2:] not in (NAME_INV, NAME_WHY)]  # not these two, which print after it
+    check("gate: every inventory row names one check, no placeholder (R82-F1)", not any("<" in r and ">" in r for r in rows)
+          and len(set(rows)) == len(rows), str([r for r in rows if "<" in r and ">" in r]))
     missing = reconcile(rows, [n for n, _, _ in CHECKED], SKIPPED)
     for row, records in missing:
         for name, reason in records or []:
