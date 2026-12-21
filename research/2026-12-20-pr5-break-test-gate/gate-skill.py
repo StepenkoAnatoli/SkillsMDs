@@ -8,12 +8,12 @@ import shutil
 from shutil import which as shutil_which
 
 results = []  # R74-F1: first, with the functions below, so even the setup ends in a FAIL and the summary
-CHECKED, SKIPPED = [], []  # BT8-H5: the names checked, and the blocks skipped (their head, the reason), for the inventory
+CHECKED, SKIPPED = [], []  # BT8-H5, R79-F1: each record (name, verdict, detail), and the blocks skipped (head, reason)
 
 
 def check(name, ok, detail=""):
     results.append(ok)
-    CHECKED.append(name)
+    CHECKED.append((name, ok, detail))
     word = "PASS" if ok is True else "NOT PROBED" if ok is None else "FAIL"
     print(f"CHECK {name}: {word} {detail}".rstrip(), flush=True)
 
@@ -1712,6 +1712,16 @@ def reconcile(rows, names, skipped):  # BT8-H5: (row, the record it gets) for ea
 
 inv_path = os.path.join(TREE, "research", "2026-12-20-pr5-break-test-gate", "inventory.md")
 NAME_INV = "gate: every inventory row printed a record, PASS, FAIL or NOT PROBED with its reason (BT8-H5)"
+NAME_WHY = "gate: every NOT PROBED record says why (R79-F1)"
+
+
+def unreasoned(records):  # R79-F1: the NOT PROBED records with no reason
+    return [n for n, ok, d in records if ok is None and not str(d).strip()]
+
+
+why_test = unreasoned([("a", None, "not root"), ("b", None, ""), ("c", None, "  "), ("d", True, ""), ("e", False, "")])
+check("gate: a NOT PROBED record with no reason is found, one with a reason is not (R79-F1)", why_test == ["b", "c"],
+      str(why_test))
 rec_test = reconcile(["a: x (A)", "h [<shell>]: y (B)", "h [<shell>]: z (C)", "q: w (D)"], ["a: x (A)", "h [bash]: y (B)"],
                      [("h [sh]: ", "not root")])
 check("gate: the inventory reconciliation finds a row with no record, and one a skipped block covers (BT8-H5)",
@@ -1720,12 +1730,15 @@ if not os.path.exists(inv_path):
     check(NAME_INV, None, "no inventory.md in this tree")
 else:
     rows = [l.split(" | ")[0][2:] for l in open(inv_path).read().splitlines()
-            if l.startswith("| ") and not l.startswith("| Check |") and l.split(" | ")[0][2:] != NAME_INV]  # not itself
-    missing = reconcile(rows, list(CHECKED), SKIPPED)
+            if l.startswith("| ") and not l.startswith("| Check |")
+            and l.split(" | ")[0][2:] not in (NAME_INV, NAME_WHY)]  # not these two, which print after it
+    missing = reconcile(rows, [n for n, _, _ in CHECKED], SKIPPED)
     for row, records in missing:
         for name, reason in records or []:
             check(name, None, f"not run: {reason}")
     check(NAME_INV, len(rows) > 0 and all(records for _, records in missing),
           f"{len(rows)} rows; no record and no skipped block: {[r for r, rec in missing if not rec]}")
+no_why = unreasoned(CHECKED)  # every record of this run, the inventory's NOT PROBED ones above included
+check(NAME_WHY, no_why == [], f"{sum(ok is None for _, ok, _ in CHECKED)} NOT PROBED; with no reason: {no_why}")
 
 finish()
