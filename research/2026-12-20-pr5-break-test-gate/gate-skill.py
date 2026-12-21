@@ -29,6 +29,16 @@ def finish(note=""):  # the summary line, always: one place, so an early stop pr
     sys.exit(1 if failed else 0)
 
 
+def read_text(path):  # R94-F2, R95-F2/F3: every text the gate reads or writes is UTF-8, whatever the locale
+    with open(path, encoding="utf-8", errors="surrogateescape") as f:
+        return f.read()
+
+
+def write_text(path, body):
+    with open(path, "w", encoding="utf-8", errors="surrogateescape") as f:
+        return f.write(body)
+
+
 def crashed(kind, value, tb):  # R73-F1, the class: any error the gate did not expect is a FAIL, with the summary
     import traceback
     traceback.print_exception(kind, value, tb, file=sys.stdout)
@@ -186,7 +196,7 @@ def git_env(home, inherit={}):  # R69-F1, R70-F1, BT8-H2: no user, system, XDG o
 def info_attrs(repo, env):  # BT8-H2: the clone's own $GIT_DIR/info/attributes outranks .gitattributes: any rule there
     rc, gd = run(["git", "-C", repo, "rev-parse", "--absolute-git-dir"], env=env)
     f = os.path.join(gd, "info", "attributes")
-    rules = [l for l in open(f, encoding="utf-8", errors="surrogateescape").read().splitlines()  # R94-F2
+    rules = [l for l in read_text(f).splitlines()  # R94-F2
              if l.strip() and not l.lstrip().startswith("#")] if (
         rc == 0 and os.path.exists(f)) else []
     return [("info/attributes", "rule", l) for l in rules] + ([("git rev-parse", str(rc), gd)] if rc else [])
@@ -253,6 +263,34 @@ else:
     check(NAME_H2, ("research/2026-12-20-pr5-break-test-gate/run.sh", "eol", "unspecified") in iso
           and info == [("info/attributes", "rule", "research/** -text")], f"{iso[:2]} {info}")
 
+NAME_A95 = ("attributes: under an ASCII locale with UTF-8 mode off, a UTF-8 inventory, a UTF-8 write and résumé.md read "
+            "right, and the old locale reads and writes fail (R94-F2, R94-F4, R95-F2, R95-F3)")
+d95 = os.path.join(WORK, "ascii95")
+os.makedirs(d95, exist_ok=True)
+with open(os.path.join(d95, "inv.md"), "wb") as f:
+    f.write("# Inventory \u2014 x\n".encode("utf-8"))
+src95 = read_text(os.path.abspath(sys.argv[0]))
+parts95 = "".join(re.search(r"\ndef %s\(.*?\n\n\n" % n, src95, re.S).group(0) for n in
+                  ("read_text", "write_text", "git_env", "attr_mismatches"))
+olds95 = parts95.replace('    with open(path, encoding="utf-8", errors="surrogateescape") as f:\n        return f.read()',
+                         "    return open(path).read()").replace(
+    '    with open(path, "w", encoding="utf-8", errors="surrogateescape") as f:\n        return f.write(body)',
+    '    return open(path, "w").write(body)').replace("[os.fsdecode(f) for f in p.stdout", '[f.decode("utf-8", "surrogateescape") for f in p.stdout')
+probe95 = (f"d, repo = {d95!r}, {os.path.join(WORK, 'attr-unicode')!r}\nout = []\n"
+           "for t in (lambda: read_text(os.path.join(d, 'inv.md')) == '# Inventory \\u2014 x\\n',\n"
+           "          lambda: write_text(os.path.join(d, 'w.txt'), 'caf\\u00e9\\n') and open(os.path.join(d, 'w.txt'), 'rb').read()"
+           " == 'caf\\u00e9\\n'.encode('utf-8'),\n"
+           "          lambda: attr_mismatches(repo, git_env(os.path.join(d, 'home'))) == []):\n"
+           "    try:\n        out.append(bool(t()))\n    except Exception as e:\n        out.append(type(e).__name__)\n"
+           "print(json.dumps(out))\n")
+env95 = {k: v for k, v in os.environ.items() if not k.startswith(("LC_", "LANG", "PYTHON"))}
+env95.update(LC_ALL="C", LANG="C", PYTHONCOERCECLOCALE="0")
+got95 = []
+for body in (parts95, olds95):
+    rc95, out95 = run([sys.executable, "-I", "-X", "utf8=0", "-c", "import json, os, re, subprocess, sys\n" + body + probe95], env=env95)
+    got95.append(json.loads(out95.splitlines()[-1]) if rc95 == 0 and out95 else f"rc {rc95}: {out95[-200:]}")
+check(NAME_A95, got95[0] == [True, True, True] and isinstance(got95[1], list) and True not in got95[1], str(got95))
+
 
 def failing_walk(top, onerror=None):  # R75-F1 stand-in for root, who can read any directory: sub cannot be read
     for d, ds, fs in os.walk(top):
@@ -288,7 +326,7 @@ TITLE = "What #179's break tests taught"
 def md_blocks(text):  # the top-level blocks as pandoc parses text (gfm), each with (first line, line after it); None
     if not PANDOC:    # without pandoc
         return None
-    text = re.sub(r"\r\n?", "\n", text)  # R94-F3: one line ending, \n, before pandoc reads it and the gate indexes it
+    text = md_norm(text)  # R94-F3, R95-F1: one line ending and no BOM, before pandoc reads it and the gate indexes it
     p = subprocess.run([PANDOC, "-f", "gfm+sourcepos", "--preserve-tabs", "-t", "json"],  # R94-F5: tabs kept in code
                        input=text.encode("utf-8", "surrogateescape"), capture_output=True, timeout=120)  # R93-F5: UTF-8
     if p.returncode:
@@ -306,8 +344,12 @@ def md_blocks(text):  # the top-level blocks as pandoc parses text (gfm), each w
     return out
 
 
+def md_norm(text):  # R94-F3, R95-F1: \r\n and \r as \n, and a byte order mark at the start dropped
+    return re.sub(r"\r\n?", "\n", text[1:] if text.startswith("\ufeff") else text)
+
+
 def md_lines(text, keepends=False):  # R93-F3: lines as CommonMark (and pandoc) end them: \n, \r\n or \r, nothing else
-    parts = re.split(r"(\r\n|\n|\r)", text)
+    parts = re.split(r"(\r\n|\n|\r)", text[1:] if text.startswith("\ufeff") else text)  # R95-F1: no BOM
     out = [parts[k] + (parts[k + 1] if keepends and k + 1 < len(parts) else "") for k in range(0, len(parts), 2)]
     return out[:-1] if out and out[-1] == "" else out
 
@@ -474,6 +516,7 @@ MD = {  # R91: each Markdown self-test, by pandoc's gfm reader: (name, what it g
            "backtick in its info, as CommonMark reads them (R91-F1..F3)",
     "r92": "code fences: in a list or a blockquote, a closer indented four spaces, indented code of tildes; a table then code "
            "or a pipe in a blockquote (R92-F1, R92-F2)",
+    "r95": "code fences: a byte order mark before an unclosed fence (R95-F1)",
     "r94": "code fences: a tab after a blockquote marker, CR line ends; a block with ``` in its text extracted whole "
            "(R94-F1, R94-F3, R94-F5)",
     "r93": "code fences: an opener's info as its only line, a closer less indented than its opener, U+2028 and CRLF; a second "
@@ -536,6 +579,8 @@ else:
     got94 = [fences_closed(t) for t in (">\t~~~\n", "> ~~~\n>\t~~~\n", "~~~\rtext\r~~~\r", "~~~\r\ntext\r\n~~~\r\n")]
     cut94 = md_code("```python\nx = '```'\ny = 1\n```\n")  # R94-F5: three backticks inside the block's text
     check(MD["r94"], got94 == [False, True, True, True] and cut94 == [("python", "x = '```'\ny = 1\n")], f"{got94} {cut94}")
+    got95f = [fences_closed("\ufeff~~~\nx\n"), fences_closed("\ufeff~~~\nx\n~~~\n")]
+    check(MD["r95"], got95f == [False, True], str(got95f))
 zpath, unz = os.path.join(WORK, "break-test.zip"), os.path.join(WORK, "unzipped")
 with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
     for n in text:
@@ -560,7 +605,7 @@ for name, mark in marks.items():
     hits = [b for _, b in blocks if mark in b]
     if len(hits) == 1:
         found[name] = hits[0]
-        open(os.path.join(WORK, name), "w").write(hits[0])
+        write_text(os.path.join(WORK, name), hits[0])
 missing = sorted(set(marks) - set(found))
 check("recipes: each found once", not missing,
       (", ".join(f"{n} ({sum(marks[n] in b for _, b in blocks)} found)" for n in missing) or "7 of 7") + f", read by {BLOCKS_BY}")
@@ -574,7 +619,7 @@ rc, out = shell("sh", "sh prctl_check.sh", env=envw())
 check("prctl check, MATCH = 4", rc == 0 and out.splitlines() == [
     "0 0 answered 2 dumpable 1 same object True", "a c_int subclass: TypeError, dumpable 1",
     "log: 2 answered, 1 refused"], out.replace("\n", " / "))
-open(os.path.join(WORK, "prctl_none.sh"), "w").write(found["prctl_check.sh"].replace("' \"$S\" 4\n", "' \"$S\" None\n"))
+write_text(os.path.join(WORK, "prctl_none.sh"), found["prctl_check.sh"].replace("' \"$S\" 4\n", "' \"$S\" None\n"))
 rc, out = shell("sh", "sh prctl_none.sh", env=envw())
 check("prctl check, MATCH = None", rc == 0 and out.splitlines() == ["0 0 answered 0 dumpable 0 same object True",
                                                                     "log: 0 answered, 0 refused"], out.replace("\n", " / "))
@@ -803,7 +848,7 @@ elif "rc=126" in out and "Permission denied" in out:  # the interpreter under te
     skip("namespace run: ", "uid 1000 cannot reach the interpreter under test (the namespace run)")
 else:
     check("namespace run", ns_ok(rc, out, os.path.realpath("/mnt")), out.replace("\n", " / "))  # R84-F2: where it leads
-    open(os.path.join(WORK, "ns_exe.sh"), "w").write(found["ns_check.sh"].replace(
+    write_text(os.path.join(WORK, "ns_exe.sh"), found["ns_check.sh"].replace(
         'print(\\"uid\\", os.getuid(), \\"pid\\", os.getpid(), \\"cwd\\", repr(os.getcwd()))', 'import sys; print(sys.executable)'))
     rc, out = shell("sh", "sh ns_exe.sh", env=envw())  # H13: the interpreter under test, not /usr/bin's
     os.makedirs(os.path.join(WORK, "relpy"), exist_ok=True)
@@ -848,7 +893,7 @@ else:
 pyl = [l for l in found["ns_check.sh"].splitlines() if l.startswith("py=")]
 shimd = os.path.join(WORK, "shimbin")
 os.makedirs(shimd, exist_ok=True)
-open(os.path.join(shimd, "python3"), "w").write('#!/bin/sh\nif [ -n "$PYENV_VERSION" ]; then exec /usr/bin/python3.12 "$@"; '
+write_text(os.path.join(shimd, "python3"), '#!/bin/sh\nif [ -n "$PYENV_VERSION" ]; then exec /usr/bin/python3.12 "$@"; '
                                                  'else exec /usr/bin/python3.11 "$@"; fi\n')
 os.chmod(os.path.join(shimd, "python3"), 0o755)
 if len(pyl) == 1 and os.path.exists("/usr/bin/python3.11") and os.path.exists("/usr/bin/python3.12"):
@@ -865,7 +910,7 @@ if len(pyline) != 1:                                                            
 elif not ROOT:
     check("namespace run: the command's status passes through (R70-F2)", None, "not root")
 else:
-    open(os.path.join(WORK, "ns_fail.sh"), "w").write(found["ns_check.sh"].replace(
+    write_text(os.path.join(WORK, "ns_fail.sh"), found["ns_check.sh"].replace(
         pyline[0], '    "$1" -c "raise SystemExit(5)"'))
     rc, out = shell("sh", "sh ns_fail.sh", env=envw())
     if "rc=126" in out and "Permission denied" in out:  # as the namespace run above: uid 1000 cannot reach it
@@ -882,12 +927,12 @@ rec.update(same=rec["a"], changed="case\tfailed\tassertion\tnone\nother\tfailed\
            short="case\tpassed\tOK\n", badout="case\tok\tOK\tnone\n", tabs=rec["a"] + "\t\t\t\n", spaces=rec["a"] + "   \n",
            blank="case\tpassed\tOK\tnone\n\nother\tfailed\tassertion\tnone\n")
 for n, t in rec.items():
-    open(os.path.join(WORK, f"{n}.tsv"), "w").write(t)
+    write_text(os.path.join(WORK, f"{n}.tsv"), t)
 want = dict(same=0, changed=1, missing=1, dup=2, short=2, badout=2, tabs=2, spaces=2, blank=0)
 got = {n: run(["python3", "-I", "compare_runs.py", "a.tsv", f"{n}.tsv"])[0] for n in want}
 check("compare_runs exit codes", got == want, " ".join(f"{n}={c}" for n, c in got.items()))
-open(os.path.join(WORK, "r1.tsv"), "w").write("case\tskipped\trequired command unavailable: git\tnone\n")  # R11-F2
-open(os.path.join(WORK, "r2.tsv"), "w").write("case\tskipped\trequired command unavailable: unshare\tnone\n")
+write_text(os.path.join(WORK, "r1.tsv"), "case\tskipped\trequired command unavailable: git\tnone\n")  # R11-F2
+write_text(os.path.join(WORK, "r2.tsv"), "case\tskipped\trequired command unavailable: unshare\tnone\n")
 rc, out = run(["python3", "-I", "compare_runs.py", "r1.tsv", "r2.tsv"])
 check("compare_runs: two reasons with the same first words differ, and the text records the whole reason",
       rc == 1 and "1 changed" in out and "the reason's whole text" in text["references/probe-recipes.md"]
@@ -935,8 +980,8 @@ flat = " ".join(text["SKILL.md"].split())
 check("SKILL.md: a newly exposed check rerun after what preceded it, else unresolved", seq == [1, 0, 1, 1]
       and "carried on past the earlier failure" in flat and "the cause is unresolved" in flat
       and "run that check alone" not in flat, f"{seq}")
-open(os.path.join(WORK, "empty.tsv"), "w").write("")
-open(os.path.join(WORK, "blanks.tsv"), "w").write("\n\n")
+write_text(os.path.join(WORK, "empty.tsv"), "")
+write_text(os.path.join(WORK, "blanks.tsv"), "\n\n")
 open(os.path.join(WORK, "bom.tsv"), "w", encoding="utf-8").write("\ufeff" + rec["a"])
 got = [shell("sh", c)[0] for c in ("python3 -I compare_runs.py a.tsv", "python3 -I compare_runs.py a.tsv a.tsv >&-",
                                    "python3 -I compare_runs.py a.tsv a.tsv > /dev/full", "python3 -I compare_runs.py empty.tsv a.tsv",
@@ -959,7 +1004,7 @@ check("compare_runs: a full nonblocking pipe, -u and buffered, same and changed:
 AUDIT = ("import sys, runpy\ndef audit(event, args):\n    if event == 'open' and args[0] == '/dev/null':\n"
          "        raise PermissionError(13, 'Permission denied')\nsys.addaudithook(audit)\n"
          "sys.argv = ['compare_runs.py'] + sys.argv[1:]\nrunpy.run_path(sys.argv[0], run_name='__main__')")
-open(os.path.join(WORK, "audit_devnull.py"), "w").write(AUDIT)
+write_text(os.path.join(WORK, "audit_devnull.py"), AUDIT)
 got = [shell("sh", f"python3 -I audit_devnull.py a.tsv {n} > /dev/full")[0] for n in ("same.tsv", "changed.tsv")]
 got += [shell("sh", "python3 -I audit_devnull.py empty.tsv a.tsv 2> /dev/full")[0]]  # stderr full, /dev/null refused
 check("compare_runs: a full disk with /dev/null refused: exit 2 (R28-F1)", got == [2, 2, 2], str(got))
@@ -976,7 +1021,7 @@ check("compare_runs: a BOM on a later line, and a last line cut short: exit 2 (B
 with open(os.path.join(WORK, "big_old.tsv"), "w") as o, open(os.path.join(WORK, "big_new.tsv"), "w") as n:
     for i in range(3000):
         o.write(f"run{i}\tpassed\t\t\n"); n.write(f"run{i}\tfailed\tsome reason text here\t\n")
-open(os.path.join(WORK, "drain_wrap.py"), "w").write(
+write_text(os.path.join(WORK, "drain_wrap.py"), 
     "import os, runpy, sys\nr = int(sys.argv[1]); real = os.write\ndef write(fd, data):\n    n = real(fd, data)\n"
     "    if fd == 1:\n        os.read(r, n)\n    return n\nos.write = write\nsys.argv = sys.argv[2:]\n"
     "runpy.run_path(sys.argv[0], run_name='__main__')\n")
@@ -1035,7 +1080,7 @@ if not os.path.lexists(os.path.join(WORK, "link")):
     os.symlink("real/sub", os.path.join(WORK, "link"))
 for n, t in files.items():
     p = os.path.join(WORK, n)
-    open(p, "w").write(t)
+    write_text(p, t)
     os.chmod(p, 0o755 if not n.endswith(".txt") else 0o644)
 overlays_before = open("/proc/self/mountinfo").read().count(" overlay ")
 P0, TD, HOST_DEV = os.environ["PATH"], os.path.join(WORK, "tooldir"), os.stat("/usr/bin").st_dev
@@ -1110,7 +1155,7 @@ mount -o remount,ro "$0/ne" && PATH="$0/ne:$PATH" {sh} "$0/hide.sh" unshare sh -
     else:
         check(f"hide.sh [{sh}]: / as a PATH directory is NOT PROBED (R35-F1)", None, "no plain file in /")
     bashsh = found["hide.sh"].replace('exec "$_hide_u" -m /bin/sh -c', 'exec "$_hide_u" -m /bin/bash -c')
-    open(os.path.join(WORK, "hide-bashsh.sh"), "w").write(bashsh)  # R36-F1: a system whose /bin/sh is bash
+    write_text(os.path.join(WORK, "hide-bashsh.sh"), bashsh)  # R36-F1: a system whose /bin/sh is bash
     for script in ("hide.sh", "hide-bashsh.sh"):
         rc1, out1 = shell(sh, f'unshare -m sh -c \'mount --bind "$1/h7/factor" /usr/bin/factor && PATH=//usr/bin /bin/sh '
                           f'"$1/{script}" unshare /usr/bin/factor 6\' sh "{WORK}"', env=envw())
@@ -1189,7 +1234,7 @@ mount -o remount,ro "$0/ne" && PATH="$0/ne:$PATH" {sh} "$0/hide.sh" unshare sh -
     for d in ("real", "home/bin", "~"):
         os.makedirs(os.path.join(TL, d), exist_ok=True)
     if not os.path.lexists(os.path.join(TL, "real", "unshare")):
-        open(os.path.join(TL, "real", "unshare"), "w").write("#!/bin/sh\n"); os.chmod(os.path.join(TL, "real", "unshare"), 0o755)
+        write_text(os.path.join(TL, "real", "unshare"), "#!/bin/sh\n"); os.chmod(os.path.join(TL, "real", "unshare"), 0o755)
     if not os.path.lexists(os.path.join(TL, "~", "bin")):
         os.symlink("bin", os.path.join(TL, "~", "bin"))
     for a in ("", "-n"):
@@ -1205,7 +1250,7 @@ mount -o remount,ro "$0/ne" && PATH="$0/ne:$PATH" {sh} "$0/hide.sh" unshare sh -
             check(f"hide.sh [{sh}]: {e} with HOME unset, {a or 'hidden'}: NOT PROBED", rc == 4 and out == []
                   and said == [f"hide: NOT PROBED: the PATH entry {e} starts with ~ and HOME is not set"], f"rc {rc}: {said + out}")
     os.makedirs(os.path.join(TL2, "~", "bin"), exist_ok=True); os.makedirs(os.path.join(TL2, "home"), exist_ok=True)
-    open(os.path.join(TL2, "~", "bin", "unshare"), "w").write("#!/bin/sh\necho literal\n"); os.chmod(os.path.join(TL2, "~", "bin", "unshare"), 0o755)
+    write_text(os.path.join(TL2, "~", "bin", "unshare"), "#!/bin/sh\necho literal\n"); os.chmod(os.path.join(TL2, "~", "bin", "unshare"), 0o755)
     PYRUN = ('python3 -c "import subprocess\ntry:\n    print(subprocess.run([\\"unshare\\"], capture_output=True, text=True).stdout.strip())'
              '\nexcept OSError as e:\n    print(e.errno)"')
     runs = [hide(sh, f"../hide.sh {a} unshare", PYRUN, env=envw(PATH=f"~/bin:{P0}", HOME=os.path.join(TL2, "home")), cwd=TL2) for a in ("", "-n")]
@@ -1240,7 +1285,7 @@ mount -o remount,ro "$0/ne" && PATH="$0/ne:$PATH" {sh} "$0/hide.sh" unshare sh -
     for name, var, said_want in (("mknod", "k", "make the whiteout for unshare"),  # R9-F2: each setup failure says so
                                  ("mkdir", "d", "make the overlay's directories under "), ("mount", "m", "mount its tmpfs")):
         variant = found["hide.sh"].replace(f"_hide_{var}=$(command -v {name})", f"_hide_{var}=/bin/false")
-        open(os.path.join(WORK, "hide-fail.sh"), "w").write(variant)
+        write_text(os.path.join(WORK, "hide-fail.sh"), variant)
         rc, out, said = hide(sh, "hide-fail.sh unshare", "echo ran", env=envw())
         check(f"hide.sh [{sh}]: a failing {name} is a 'could not' verdict", rc == 3 and out == [] and len(said) == 1
               and said[0].startswith("hide: could not " + said_want) and variant != found["hide.sh"], f"rc {rc}: {said + out}")
@@ -1248,7 +1293,7 @@ mount -o remount,ro "$0/ne" && PATH="$0/ne:$PATH" {sh} "$0/hide.sh" unshare sh -
     for tool in ("unshare", "mount", "mknod", "mkdir"):
         variant = found["hide.sh"].replace(f"command -v {tool})", f"command -v no-such-{tool})")
         assert variant != found["hide.sh"]
-        open(os.path.join(WORK, "hide-miss.sh"), "w").write(variant)
+        write_text(os.path.join(WORK, "hide-miss.sh"), variant)
         codes.append(shell(sh, f"{sh} hide-miss.sh unshare true", env=envw())[0])
     check(f"hide.sh [{sh}]: a missing unshare, mount, mknod or mkdir is NOT PROBED", codes == [4, 4, 4, 4], str(codes))
 # --- the third break test, on 415d8dc (BT3)
@@ -1310,7 +1355,7 @@ if not ROOT:
     check("namespace run: no interpreter path is NOT PROBED (BT3-H5)", None, "not root")
 else:
     os.makedirs(os.path.join(WORK, "nopy"), exist_ok=True)
-    open(os.path.join(WORK, "nopy", "python3"), "w").write("#!/bin/sh\nexit 0\n")
+    write_text(os.path.join(WORK, "nopy", "python3"), "#!/bin/sh\nexit 0\n")
     os.chmod(os.path.join(WORK, "nopy", "python3"), 0o755)
     rc, out = shell("sh", 'PATH="$S/nopy:$PATH" sh ns_check.sh', env=envw())
     check("namespace run: no interpreter path is NOT PROBED (BT3-H5)", rc == 4
@@ -1342,7 +1387,7 @@ if not ROOT:
 else:
     d1 = os.path.join(WORK, "bt4d1")
     os.makedirs(d1, exist_ok=True)
-    open(os.path.join(d1, "mytool"), "w").write("#!/bin/sh\necho mytool\n")
+    write_text(os.path.join(d1, "mytool"), "#!/bin/sh\necho mytool\n")
     os.chmod(os.path.join(d1, "mytool"), 0o755)
     os.chown(d1, 1000, 1000)
     os.chmod(d1, 0o2775)
@@ -1373,7 +1418,7 @@ else:
     os.makedirs(c, exist_ok=True)
     os.makedirs(os.path.join(WORK, "bt4c"), exist_ok=True)
     os.makedirs(os.path.join(WORK, "bt4w", "d", "bin"), exist_ok=True)
-    open(os.path.join(c, "mytool"), "w").write("#!/bin/sh\n")
+    write_text(os.path.join(c, "mytool"), "#!/bin/sh\n")
     os.chmod(os.path.join(c, "mytool"), 0o755)
     open(os.path.join(WORK, "bt4w", "d", "bin", "stranger"), "w").close()
     if not os.path.lexists(os.path.join(WORK, "bt4L")):
@@ -1388,7 +1433,7 @@ else:
         if variant == found["hide.sh"]:
             codes.append(f"{tool} not used")
             continue
-        open(os.path.join(WORK, "hide-miss.sh"), "w").write(variant)
+        write_text(os.path.join(WORK, "hide-miss.sh"), variant)
         codes.append(shell("sh", "sh hide-miss.sh unshare true", env=envw())[0])
     check("hide.sh: a missing chown or chmod is NOT PROBED (BT4-H1)", codes == [4, 4], str(codes))
 flat45 = " ".join(text["references/probe-recipes.md"].split())
@@ -1454,10 +1499,10 @@ else:
     ns5 = os.path.join(WORK, "bt5ns")
     os.makedirs(os.path.join(ns5, "d"), exist_ok=True)
     os.makedirs(os.path.join(ns5, "t"), exist_ok=True)
-    open(os.path.join(ns5, "t", "f"), "w").write("hi\n")
+    write_text(os.path.join(ns5, "t", "f"), "hi\n")
     if not os.path.lexists(os.path.join(ns5, "d", "link")):
         os.symlink("../t/f", os.path.join(ns5, "d", "link"))
-    open(os.path.join(ns5, "d", "zz"), "w").write("#!/bin/sh\n")
+    write_text(os.path.join(ns5, "d", "zz"), "#!/bin/sh\n")
     os.chmod(os.path.join(ns5, "d", "zz"), 0o755)
     got = []
     for args in ("", "-n"):
@@ -1469,7 +1514,7 @@ else:
     check("hide.sh: nosymfollow kept, hidden and in the control (BT5-H1)", got == [["before 1", "under 1"]] * 2, str(got))
     q = os.path.join(WORK, "bt5q", 'a"b')
     os.makedirs(q, exist_ok=True)
-    open(os.path.join(q, "zz"), "w").write("#!/bin/sh\n")
+    write_text(os.path.join(q, "zz"), "#!/bin/sh\n")
     os.chmod(os.path.join(q, "zz"), 0o755)
     got = [run(["sh", f"{WORK}/hide.sh"] + ([a] if a else []) + ["zz", "true"], env=envw(PATH=f"{q}:/usr/bin:/bin")) for a in ("", "-n")]
     check("hide.sh: a double quote in a name is NOT PROBED, hidden and in the control (BT5-H3)",
@@ -1529,9 +1574,9 @@ if not ROOT:
 else:
     d51 = os.path.join(WORK, "r51bin")
     os.makedirs(d51, exist_ok=True)
-    open(os.path.join(d51, "zz"), "w").write("#!/bin/sh\n")
+    write_text(os.path.join(d51, "zz"), "#!/bin/sh\n")
     os.chmod(os.path.join(d51, "zz"), 0o755)
-    open(os.path.join(WORK, "r51env"), "w").write("type() { builtin printf 'FUNCRAN\\n' >&2; }\n")
+    write_text(os.path.join(WORK, "r51env"), "type() { builtin printf 'FUNCRAN\\n' >&2; }\n")
     dash = os.path.realpath("/bin/sh")
     got = []
     for setup in ("type() { builtin printf 'FUNCRAN\\n' >&2; }; export -f type", f"export BASH_ENV={WORK}/r51env"):
@@ -1550,7 +1595,7 @@ if not ROOT:
 else:
     d52 = os.path.join(WORK, "r52bin")
     os.makedirs(d52, exist_ok=True)
-    open(os.path.join(d52, "-a"), "w").write("#!/bin/sh\necho dash-a ran\n")
+    write_text(os.path.join(d52, "-a"), "#!/bin/sh\necho dash-a ran\n")
     os.chmod(os.path.join(d52, "-a"), 0o755)
     got = []
     for sh in ("sh", "bash"):
@@ -1566,7 +1611,7 @@ if not ROOT:
 else:
     d53 = os.path.join(WORK, "r53bin")
     os.makedirs(d53, exist_ok=True)
-    open(os.path.join(d53, "-n"), "w").write("#!/bin/sh\n")
+    write_text(os.path.join(d53, "-n"), "#!/bin/sh\n")
     os.chmod(os.path.join(d53, "-n"), 0o755)
     got = []
     for sh in ("sh", "bash"):
@@ -1580,9 +1625,9 @@ else:
 # --- round 54
 d54 = os.path.join(WORK, "r54bin")
 os.makedirs(d54, exist_ok=True)
-open(os.path.join(d54, "--"), "w").write("#!/bin/sh\necho ran; exit 42\n")
+write_text(os.path.join(d54, "--"), "#!/bin/sh\necho ran; exit 42\n")
 os.chmod(os.path.join(d54, "--"), 0o755)
-open(os.path.join(d54, "zz"), "w").write("#!/bin/sh\n")
+write_text(os.path.join(d54, "zz"), "#!/bin/sh\n")
 os.chmod(os.path.join(d54, "zz"), 0o755)
 dash54 = os.path.realpath("/bin/sh")
 got = []
@@ -1606,7 +1651,7 @@ else:
 flat7 = " ".join(text["references/probe-recipes.md"].split())
 h7 = os.path.join(WORK, "bt7home")
 os.makedirs(h7, exist_ok=True)
-open(os.path.join(h7, ".bashrc"), "w").write("type() { return 1; }\n")
+write_text(os.path.join(h7, ".bashrc"), "type() { return 1; }\n")
 look = [l for l in found["hide.sh"].splitlines() if "type -P" in l][0]
 look = look[:look.index("> /dev/null")].strip()  # the lookup as written, with its own assignments and options
 e7 = {k: v for k, v in envw(HOME=h7, SSH_CLIENT="10.0.0.1 1 22", PATH="/usr/bin:/bin").items() if k != "SHLVL"}
@@ -2094,7 +2139,7 @@ if not os.path.exists(inv_path) or not PANDOC:
     for name in (NAME_ONE, NAME_INV):
         check(name, None, "no inventory.md in this tree" if PANDOC else NO_PANDOC)
 else:
-    all_rows, bad_rows = parse_inventory(open(inv_path, encoding="utf-8").read())  # R83-F1: every row, these two included
+    all_rows, bad_rows = parse_inventory(read_text(inv_path))  # R83-F1: every row, these two included
     rows = [r for r in all_rows if r not in (NAME_INV, NAME_WHY, NAME_LIST)]  # reconciled: not these, which print after it
 
     def rows_ok(rs):  # R82-F1, R83-F1: one concrete check per row, none twice
@@ -2113,7 +2158,7 @@ else:
 if not os.path.exists(inv_path) or not PANDOC:
     check(NAME_LIST, None, "no inventory.md in this tree" if PANDOC else NO_PANDOC)
 else:
-    declared = re.findall(r"^(\d+) checks\.$", open(inv_path, encoding="utf-8").read(), re.M)
+    declared = re.findall(r"^(\d+) checks\.$", read_text(inv_path), re.M)
     static, dynamic = static_names(os.path.abspath(sys.argv[0]))
     unlisted = sorted({n for n in {n for n, _, _ in CHECKED} | static if ID88.search(n) and n not in all_rows})
     check(NAME_LIST,
