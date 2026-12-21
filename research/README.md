@@ -27,4 +27,4 @@ The benchmark's pilot (`ff1ebfa`, `01384eb`) is in `2026-12-03-pilot-benchmark/`
 
 ## 2026-12-20: the gate of PR #5 and its kept counterexamples
 
-- `2026-12-20-pr5-break-test-gate/`: the gate PR #5 (`claude/break-test-lessons-179`) was reviewed with, which runs every recipe it changed as written and keeps each reproduced finding, from GPT review rounds 7 to 55 and seven break tests, as a check. `inventory.md` lists them; `README.md` says how to run it. Kept here as section 3A, step 5 of the skill asks, so that a later head, in another session, can rerun them.
+- `2026-12-20-pr5-break-test-gate/`: the gate PR #5 (`claude/break-test-lessons-179`) was reviewed with, which runs every recipe it changed as written and keeps each reproduced finding, from GPT review rounds 7 to 77, seven break tests and a Codex review, as a check. `inventory.md` lists them; `README.md` says how to run it. Kept here as section 3A, step 5 of the skill asks, so that a later head, in another session, can rerun them.

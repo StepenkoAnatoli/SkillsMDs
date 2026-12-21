@@ -1,8 +1,8 @@
 # Kept counterexamples: inventory
 
-Each row is one check in `gate-skill.py`, named by the identifier of the finding it keeps. The identifier says where the finding came from: `R<n>-F<m>`, a GPT review round on the head it reviewed; `Codex P<n>`, a Codex review finding; `BT<k>-H<m>` (and `H<m>`, `BT-1` for the first), a break test's hypothesis or finding on the head it tested. Command, for every row: `python3 -I gate-skill.py TREE WORK` (see README.md). Expected on PR #5's fixed head: `PASS`, or `NOT PROBED` with the reason the check gives: not root; uid 1000 cannot reach the interpreter; no relocatable interpreter given (BT_RELOC_PY); `python3.11` and `python3.12` not both in `/usr/bin` (BT2-H8); no cgroup of its own could be made for the wrapper's self-test (R56-F1); root reads every directory (R75-F1, the real case: the stand-in covers root); not root, or no kept `run-contained.sh` in the tree that takes `BT_CGROUP` (the Codex P2 check run contained). Checks without an identifier in their name (the skill's form, the recipes' own runs) are not listed.
+Each row is one check in `gate-skill.py`, named by the identifier of the finding it keeps. The identifier says where the finding came from: `R<n>-F<m>`, a GPT review round on the head it reviewed; `Codex P<n>`, a Codex review finding; `BT<k>-H<m>` (and `H<m>`, `BT-1` for the first), a break test's hypothesis or finding on the head it tested. Command, for every row: `python3 -I gate-skill.py TREE WORK` (see README.md). Expected on PR #5's fixed head: `PASS`, or `NOT PROBED` with the reason the check gives: not root; uid 1000 cannot reach the interpreter; no relocatable interpreter given (BT_RELOC_PY); `python3.11` and `python3.12` not both in `/usr/bin` (BT2-H8); no cgroup of its own could be made for the wrapper's self-test (R56-F1); root reads every directory (R75-F1, the real case: the stand-in covers root); not root, or no kept `run-contained.sh` in the tree that takes `BT_CGROUP`, or no cgroup of its own could be made (the two Codex P2 checks run contained). Checks without an identifier in their name (the skill's form, the recipes' own runs) are not listed.
 
-97 checks.
+99 checks.
 
 | Check | Found |
 |---|---|
@@ -100,6 +100,8 @@ Each row is one check in `gate-skill.py`, named by the identifier of the finding
 | gate: a command that times out is stopped with its descendants (Codex P2) | Codex P2: Codex review, on 2a7323f |
 | gate: a timed-out command that left its session stops the gate, run contained (Codex P2) | Codex P2: Codex review, on 2a7323f |
 | gate: its own parents in the cgroup are not leftovers of a timed-out command (Codex P2, uid run) | Codex P2: the uid 1000 run of its fix |
+| gate: each contained timeout check is recorded, NOT PROBED with its reason when it cannot run (R77-F1, R77-F2) | R77-F1, R77-F2: GPT round 77, on 653a987 |
 | attributes: a directory it cannot read is a mismatch, not left out (R75-F1, a stand-in) | R75-F1: GPT round 75, on e0038de |
 | attributes: a directory it cannot read, for real (R75-F1) | R75-F1: GPT round 75, on e0038de |
 | history table: one row alone, or no separator, is not a table (R75-F2) | R75-F2: GPT round 75, on e0038de |
+| history table: rows with other lines between them are not one table (R77-F3) | R77-F3: GPT round 77, on 653a987 |

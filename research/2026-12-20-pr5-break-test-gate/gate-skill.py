@@ -3,7 +3,7 @@
 # compared with what the text says it prints. Each check prints "CHECK <name>: PASS|FAIL|NOT PROBED <detail>"; the last
 # line is "GATE: <passed> PASS, <failed> FAIL, <n> NOT PROBED, <run> run". Exit 1 on any FAIL. The recipes' python3 is
 # the first on PATH; the validator runs under /usr/bin/python3 (it needs yaml). BT_VALIDATE names the validator.
-import hashlib, os, re, shlex, subprocess, sys, time, zipfile
+import hashlib, itertools, os, re, shlex, subprocess, sys, time, zipfile
 import shutil
 from shutil import which as shutil_which
 
@@ -223,7 +223,9 @@ _, hsep, hist = text["references/probe-recipes.md"].partition("## What #179's br
 
 
 def table_ok(section):  # R75-F2: a header, its separator, then at least one row, each with two columns
-    rows = [l for l in section.splitlines() if l.startswith("|")]
+    lines = section.splitlines()  # R77-F3: one table, its lines contiguous: the first run of "|" lines
+    start = next((i for i, l in enumerate(lines) if l.startswith("|")), len(lines))
+    rows = list(itertools.takewhile(lambda l: l.startswith("|"), lines[start:]))
     return (len(rows) >= 3 and all(l.count("|") == 3 for l in rows)
             and re.fullmatch(r"\|\s*:?-{3,}:?\s*\|\s*:?-{3,}:?\s*\|", rows[1]) is not None), len(rows)
 
@@ -234,6 +236,10 @@ check("history table: there, a header, its separator and rows, two columns each"
 check("history table: one row alone, or no separator, is not a table (R75-F2)",
       not table_ok("| a | b |\n")[0] and not table_ok("| a | b |\n| c | d |\n| e | f |\n")[0]
       and table_ok("| a | b |\n|---|---|\n| e | f |\n")[0])
+check("history table: rows with other lines between them are not one table (R77-F3)",
+      not table_ok("| a | b |\ntext\n|---|---|\npara\n| e | f |\n")[0]
+      and not table_ok("| a | b |\n|---|---|\n\n| e | f |\n")[0]
+      and table_ok("intro\n\n| a | b |\n|---|---|\n| e | f |\n\nafter\n")[0])
 zpath, unz = os.path.join(WORK, "break-test.zip"), os.path.join(WORK, "unzipped")
 with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
     for n in text:
@@ -1454,24 +1460,39 @@ time.sleep(2.5)
 check("gate: a command that times out is stopped with its descendants (Codex P2)",
       (rc_to, out_to) == (124, "timed out") and time.time() - t0 < 8 and not os.path.exists(mark_to),
       f"{rc_to} {out_to!r}, marker {'written' if os.path.exists(mark_to) else 'not written'}")
-if not ROOT or not os.path.exists(rcw) or "BT_CGROUP" not in open(rcw).read():
-    check("gate: a timed-out command that left its session stops the gate, run contained (Codex P2)", None,
-          "needs root and the kept run-contained.sh")
-else:  # the gate's own run() and helpers, run in a cgroup of their own: a descendant that left the session (setsid)
-    src = open(os.path.abspath(sys.argv[0])).read()
+CONTAINED = [  # Codex P2, run contained: (name, command, under a waiting parent shell, its judge on (rc, log))
+    ("gate: a timed-out command that left its session stops the gate, run contained (Codex P2)",
+     "setsid sleep 30 & sleep 100", False,
+     lambda rc, log: "CHECK gate: a command that timed out left nothing running: FAIL" in log
+     and log.rstrip().endswith("(stopped: a timed-out command left processes)") and rc == 9),
+    ("gate: its own parents in the cgroup are not leftovers of a timed-out command (Codex P2, uid run)",
+     "sleep 100", True,
+     lambda rc, log: rc == 0 and "left nothing running" not in log and "(124, 'timed out')" in log)]
+
+
+def contained_checks(cgroot):  # R77-F1, R77-F2: one (name, ok, detail) for every CONTAINED check, whatever is missing
+    if not ROOT or not os.path.exists(rcw) or "BT_CGROUP" not in open(rcw).read():
+        return [(n, None, "needs root and the kept run-contained.sh") for n, *_ in CONTAINED]
+    src = open(os.path.abspath(sys.argv[0])).read()  # the gate's own run() and helpers, in a cgroup of their own
     parts = [re.search(r"\ndef %s\(.*?\n\n\n" % n, src, re.S).group(0) for n in
              ("check", "finish", "own_cgroup", "ancestors", "others_left", "run")]
-    def harness_run(name, cmd, wrap):  # wrap: the harness under a shell that waits for it, a parent in the same cgroup
-        harness = os.path.join(WORK, name + ".py")
+    out = []
+    for i, (name, cmd, wrap, judge) in enumerate(CONTAINED):
+        harness = os.path.join(WORK, f"timeout-harness-{i}.py")
         with open(harness, "w") as f:
             f.write("import os, subprocess, sys, time\nresults = []\nWORK = os.getcwd()\n" + "".join(parts) +
                     f"print(run(['sh', '-c', {cmd!r}], timeout=1))\n")
-        cgs = f"/sys/fs/cgroup/pids/btgate-selftest-{os.getpid()}-{os.urandom(4).hex()}"
-        os.mkdir(cgs)
+        cgs = os.path.join(cgroot, f"btgate-selftest-{os.getpid()}-{os.urandom(4).hex()}")
+        try:
+            os.mkdir(cgs)  # fails if it exists: never a cgroup this check did not make
+        except OSError as error:
+            out.append((name, None, f"no cgroup of its own: {error}"))
+            continue
         argv = ["/usr/bin/python3", "-I", harness]
-        if wrap:
+        if wrap:  # a parent in the same cgroup that waits for the gate, as in the uid 1000 run
             argv = ["sh", "-c", '"$@"; exit $?', "sh"] + argv
-        rc_s, _ = run(["sh", rcw, os.path.join(WORK, name + ".log")] + argv, env=envw(BT_CGROUP=cgs), timeout=60)
+        logp = os.path.join(WORK, f"timeout-harness-{i}.log")
+        rc_s, _ = run(["sh", rcw, logp] + argv, env=envw(BT_CGROUP=cgs), timeout=60)
         for q in open(os.path.join(cgs, "cgroup.procs")).read().split():
             os.kill(int(q), 9)  # what the harness left, in the cgroup made here
         for _ in range(50):
@@ -1479,14 +1500,16 @@ else:  # the gate's own run() and helpers, run in a cgroup of their own: a desce
                 break
             time.sleep(0.1)
         os.rmdir(cgs)
-        return rc_s, open(os.path.join(WORK, name + ".log")).read()
-    rc_s, hlog = harness_run("timeout-harness", "setsid sleep 30 & sleep 100", False)
-    check("gate: a timed-out command that left its session stops the gate, run contained (Codex P2)",
-          "CHECK gate: a command that timed out left nothing running: FAIL" in hlog
-          and hlog.rstrip().endswith("(stopped: a timed-out command left processes)") and rc_s == 9, f"rc {rc_s}: {hlog[-200:]!r}")
-    rc_w, wlog = harness_run("timeout-harness-wrapped", "sleep 100", True)
-    check("gate: its own parents in the cgroup are not leftovers of a timed-out command (Codex P2, uid run)",
-          rc_w == 0 and "left nothing running" not in wlog and "(124, 'timed out')" in wlog, f"rc {rc_w}: {wlog[-200:]!r}")
+        log = open(logp).read()
+        out.append((name, judge(rc_s, log), f"rc {rc_s}: {log[-200:]!r}"))
+    return out
+
+
+for name, ok, detail in contained_checks("/sys/fs/cgroup/pids"):
+    check(name, ok, detail)
+nocg = contained_checks(os.path.join(WORK, "no-cgroup-hierarchy-here"))
+check("gate: each contained timeout check is recorded, NOT PROBED with its reason when it cannot run (R77-F1, R77-F2)",
+      [n for n, *_ in nocg] == [n for n, *_ in CONTAINED] and all(ok is None for _, ok, _ in nocg), str(nocg))
 check("gate: a recipe not found once stops it, its summary printed, exit 1 (R72-F1)",
       all(rc == 1 and last.startswith("GATE: ") and last.endswith("(stopped: a recipe not found once)") and not tb
           for _, rc, last, tb in got72), str(got72))
