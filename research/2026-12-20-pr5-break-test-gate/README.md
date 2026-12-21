@@ -19,7 +19,7 @@ tail -1 "$S/gate.log"
 exit "$status"
 ```
 
-- Root with `CAP_SYS_ADMIN` (mount and PID namespaces, overlayfs, seccomp, bind mounts) runs every check; as another user the root-only checks are NOT PROBED with that reason.
+- Root with `CAP_SYS_ADMIN` (mount and PID namespaces, overlayfs, seccomp, bind mounts) runs the root-only checks; as another user they are NOT PROBED with that reason. Even as root, a check whose other needs the host lacks (a cgroup of its own, `BT_RELOC_PY`, both `python3.11` and `python3.12` in `/usr/bin`, a directory it cannot read, which root never meets) is NOT PROBED, each with its reason; `inventory.md` lists them, and the gate requires a reason in every NOT PROBED record.
 - `BT_VALIDATE` names skill-creator's `quick_validate.py` (it needs PyYAML, and runs under `/usr/bin/python3`). It is not copied here.
 - `BT_RELOC_PY`, optional: the directory of a relocatable Python (a python-build-standalone build, such as one `uv python install` makes). The checks that build a throwaway root with `/mnt` as a link use it; without it they are NOT PROBED.
 - The recipes run under the first `python3` on PATH: put another version first to run them under it.

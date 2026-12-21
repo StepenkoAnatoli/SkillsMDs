@@ -271,15 +271,30 @@ else:
 check("attributes: git config given in the environment does not reach the fixtures (R70-F1)",
       ("research/2026-12-20-pr5-break-test-gate/run.sh", "eol", "unspecified") in fix_envcfg, str(fix_envcfg))
 check("code fences balanced", all(t.count("```") % 2 == 0 for t in text.values()))
-_, hsep, hist = text["references/probe-recipes.md"].partition("## What #179's break tests taught")  # R73-F1: may be gone
+def history_section(md):  # R88-F1: the heading line itself, exactly once, to the next level-2 heading; else none
+    heads = [m for m in re.finditer(r"^## What #179's break tests taught[ \t]*$", md, re.M)]
+    if len(heads) != 1:
+        return "", ""
+    rest = md[heads[0].end():]
+    nxt = re.search(r"^## ", rest, re.M)
+    return "## What #179's break tests taught", rest[:nxt.start()] if nxt else rest
+
+
+hsep, hist = history_section(text["references/probe-recipes.md"])  # R73-F1: may be gone
+hs88 = [bool(history_section(t)[0]) for t in ("x\n## What #179's break tests taught\nbody\n",
+        "x ## What #179's break tests taught\n", "## What #179's break tests taught, and more\n",
+        "### What #179's break tests taught\n", "## What #179's break tests taught\na\n## What #179's break tests taught\nb\n")]
+check("history table: its heading is the line itself, once, not the words inside another line (R88-F1)",
+      hs88 == [True, False, False, False, False] and history_section("## What #179's break tests taught\nA\n## Next\nB\n")[1]
+      == "\nA\n", str(hs88))
 
 
 def parse_table(text, ncols=2):  # R85-F1..F3, R86-F1/F2, R87-F1..F3: the one table in a documented subset of Markdown,
     lines = text.splitlines()   # not all of it: no code blocks at all (a fence line, or a line indented to a 4-column
     code = [(k + 1, l) for k, l in enumerate(lines)  # tab stop, tabs expanded), which is refused, not read; then the
-            if re.match(r"[ \t]*(`{3,}|~{3,})", l) or (l.strip() and l.expandtabs(4).startswith("    "))]
+            if re.match(r"[ \t]*(`{3,}|~{3,}|<)", l) or (l.strip() and l.expandtabs(4).startswith("    "))]  # R88-F2: HTML
     if code:                    # table is the first row a separator follows, one block of rows, each with one pipe at
-        return None, [], [(k, l, "code: this reader takes no code blocks") for k, l in code]  # each end (taken off
+        return None, [], [(k, l, "code or HTML: this reader takes neither") for k, l in code]  # each end (taken off
     errors = []                 # once) and ncols non-empty cells; text before it is free; a line with a pipe after it
                                 # is refused (a row cut off from the table)
     def cells(k, line, report=True):
@@ -328,6 +343,9 @@ check("history table: a table in code is no table, prose with a pipe before it i
       "R86-F2, R87-F1..F3)", got86 == [True, False, False, False, True, False, False], str(got86))
 T87 = [table_ok(t) for t in ("~~~\n~~~ text\n" + T86 + "\n~~~\n", "".join(" \t" + l + "\n" for l in T86.splitlines()),
                               T86 + "~~~text\n| x | y |\n~~~\n", "\t" + T86)]
+check("history table: an HTML block, a table in it or not, is refused, not read (R88-F2)",
+      [table_ok(t)[0] for t in ("<pre>\n" + T86 + "</pre>\n", T86 + "\n<details>\n| x | y |\n</details>\n", "  <!-- c -->\n\n" + T86)]
+      == [False, False, False])
 check("history table: a fence line anywhere, or a line indented to a tab stop, is code, refused, not read (R87-F1..F3)",
       all(not ok for ok, _ in T87) and all(any(len(e) == 3 for e in parse_table(t)[2]) for t in (
           "~~~\n~~~ text\n" + T86 + "\n~~~\n", T86 + "~~~text\n| x | y |\n~~~\n")), str(T87))
@@ -1816,6 +1834,7 @@ check("gate: an inventory row with no outer pipe, after the table or in it, no s
 inv_path = os.path.join(TREE, "research", "2026-12-20-pr5-break-test-gate", "inventory.md")
 NAME_INV = "gate: every inventory row printed a record, PASS, FAIL or NOT PROBED with its reason (BT8-H5)"
 NAME_WHY = "gate: every NOT PROBED record says why (R79-F1)"
+NAME_LIST = "gate: every check named by a finding is in the inventory, and its count is the rows' (R88-F3)"
 
 
 def has_reason(x):  # R81-F1: None is no reason (str(None) is "None"), nor is an empty or blank text
@@ -1845,13 +1864,13 @@ if not os.path.exists(inv_path):
     check(NAME_INV, None, "no inventory.md in this tree")
 else:
     all_rows, bad_rows = parse_inventory(open(inv_path).read())  # R83-F1: every row, these two included
-    rows = [r for r in all_rows if r not in (NAME_INV, NAME_WHY)]  # reconciled: not these two, which print after it
+    rows = [r for r in all_rows if r not in (NAME_INV, NAME_WHY, NAME_LIST)]  # reconciled: not these, which print after it
 
     def rows_ok(rs):  # R82-F1, R83-F1: one concrete check per row, none twice
         return not any("<" in r and ">" in r for r in rs) and len(set(rs)) == len(rs)
-    dup_test = [rows_ok(all_rows + [n]) for n in (NAME_INV, NAME_WHY)] + [rows_ok(["a: x", "b: y"])]
+    dup_test = [rows_ok(all_rows + [n]) for n in (NAME_INV, NAME_WHY, NAME_LIST)] + [rows_ok(["a: x", "b: y"])]
     check("gate: every inventory row names one check, no placeholder (R82-F1)", rows_ok(all_rows) and not bad_rows
-          and dup_test == [False, False, True], f"{[r for r in all_rows if '<' in r and '>' in r]}; "
+          and dup_test == [False, False, False, True], f"{[r for r in all_rows if '<' in r and '>' in r]}; "
           f"twice: {sorted({r for r in all_rows if all_rows.count(r) > 1})}; a second NAME_INV, NAME_WHY row: {dup_test}; "
           f"not rows of the table: {bad_rows}")
     missing = reconcile(rows, [n for n, _, _ in CHECKED], SKIPPED)
@@ -1860,6 +1879,12 @@ else:
             check(name, None, skip_detail(reason))
     check(NAME_INV, len(rows) > 0 and all(records for _, records in missing),
           f"{len(rows)} rows; no record and no skipped block: {[r for r, rec in missing if not rec]}")
+ID88 = re.compile(r"\(([^()]*\b(?:R\d+-F\d+|BT\d+-H\d+|BT-\d+|H\d+|Codex P\d+)\b[^()]*)\)\s*$")  # R88-F3: a kept one
+if os.path.exists(inv_path):
+    declared = re.findall(r"^(\d+) checks\.$", open(inv_path).read(), re.M)
+    unlisted = sorted({n for n, _, _ in CHECKED if ID88.search(n) and n not in all_rows})
+    check(NAME_LIST,
+          not unlisted and declared == [str(len(all_rows))], f"not listed: {unlisted}; declared {declared}, rows {len(all_rows)}")
 no_why = unreasoned(CHECKED)  # every record of this run, the inventory's NOT PROBED ones above included
 check(NAME_WHY, no_why == [], f"{sum(ok is None for _, ok, _ in CHECKED)} NOT PROBED; with no reason: {no_why}")
 
