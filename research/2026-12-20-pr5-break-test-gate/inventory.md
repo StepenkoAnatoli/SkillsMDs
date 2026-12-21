@@ -2,7 +2,7 @@
 
 Each row is one check in `gate-skill.py`, named by the identifier of the finding it keeps. The identifier says where the finding came from: `R<n>-F<m>`, a GPT review round on the head it reviewed; `Codex P<n>`, a Codex review finding; `BT8-H<n>`, the eighth break test's hypothesis; `BT<k>-H<m>` (and `H<m>`, `BT-1` for the first), a break test's hypothesis or finding on the head it tested. Command, for every row: `python3 -I gate-skill.py TREE WORK` (see README.md). Expected on PR #5's fixed head: `PASS`, or `NOT PROBED` with the reason the check gives: not root; uid 1000 cannot reach the interpreter; no relocatable interpreter given (BT_RELOC_PY); `python3.11` and `python3.12` not both in `/usr/bin` (BT2-H8); no cgroup of its own could be made for the wrapper's self-test (R56-F1); root reads every directory (R75-F1, the real case: the stand-in covers root); not root, or no kept `run-contained.sh` in the tree that takes `BT_CGROUP`, or no cgroup of its own could be made (the two Codex P2 checks run contained); not run contained, in a cgroup run-contained.sh names in BT_IN_CGROUP (the no-cgroup check, BT8-H1); a bash that reads no bashrc under ssh (BT7-H1's control, BT8-H3); no user attributes file reaching git (BT8-H2's control). A check a skipped block would have run prints NOT PROBED "not run: <the block's reason>" (BT8-H5). Checks without an identifier in their name (the skill's form, the recipes' own runs) are not listed; every check whose name ends with one is, which the gate checks (R88-F3). The table is one block: its header, its separator, then one row per check, each line with one pipe at each end and two cells; the gate refuses any other shape, and any line with a pipe after the table; the table is found by its header and separator, and the file holds no code block (a fence line, or a line indented to a tab stop) and no HTML block (a line starting with `<`), which the gate refuses rather than reads (R84-F1, R85-F1, R85-F2, R86-F1, R86-F2, R87-F1 to R87-F3).
 
-137 checks.
+139 checks.
 
 | Check | Found |
 |---|---|
@@ -143,3 +143,5 @@ Each row is one check in `gate-skill.py`, named by the identifier of the finding
 | history table: its heading is the line itself, once, not the words inside another line (R88-F1) | R88-F1: GPT round 88, on a6979cd |
 | history table: an HTML block, a table in it or not, is refused, not read (R88-F2) | R88-F2: GPT round 88, on a6979cd |
 | gate: every check named by a finding is in the inventory, and its count is the rows' (R88-F3) | R88-F3: GPT round 88, on a6979cd |
+| history table: a heading in a code block is no heading, before it or after it (R89-F1) | R89-F1: GPT round 89, on 71f19fc |
+| gate: the names from its own source include a skipped block's, and a suffixed identifier counts (R89-F2, R89-F3) | R89-F2, R89-F3: GPT round 89, on 71f19fc |

@@ -3,7 +3,7 @@
 # compared with what the text says it prints. Each check prints "CHECK <name>: PASS|FAIL|NOT PROBED <detail>"; the last
 # line is "GATE: <passed> PASS, <failed> FAIL, <n> NOT PROBED, <run> run". Exit 1 on any FAIL. The recipes' python3 is
 # the first on PATH; the validator runs under /usr/bin/python3 (it needs yaml). BT_VALIDATE names the validator.
-import hashlib, itertools, os, re, shlex, subprocess, sys, time, zipfile
+import hashlib, itertools, os, re, shlex, subprocess, sys, tempfile, time, zipfile
 import shutil
 from shutil import which as shutil_which
 
@@ -271,13 +271,30 @@ else:
 check("attributes: git config given in the environment does not reach the fixtures (R70-F1)",
       ("research/2026-12-20-pr5-break-test-gate/run.sh", "eol", "unspecified") in fix_envcfg, str(fix_envcfg))
 check("code fences balanced", all(t.count("```") % 2 == 0 for t in text.values()))
-def history_section(md):  # R88-F1: the heading line itself, exactly once, to the next level-2 heading; else none
-    heads = [m for m in re.finditer(r"^## What #179's break tests taught[ \t]*$", md, re.M)]
+def in_code(lines):  # R89-F1: each line, whether it is in a fenced block (its fences included) or indented code
+    out, fence = [], None
+    for line in lines:
+        m = re.match(r" {0,3}(`{3,}|~{3,})(.*)$", line)
+        if fence:
+            out.append(True)
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not m.group(2).strip():
+                fence = None
+        elif m:
+            out.append(True)
+            fence = m.group(1)
+        else:
+            out.append(bool(line.strip()) and line.expandtabs(4).startswith("    "))
+    return out
+
+
+def history_section(md):  # R88-F1, R89-F1: the heading line itself, once, outside code, to the next level-2 heading
+    lines = md.splitlines(keepends=True)  # outside code; else none
+    code = in_code([l.rstrip("\n") for l in lines])
+    heads = [k for k, l in enumerate(lines) if not code[k] and re.fullmatch(r"## What #179's break tests taught[ \t]*\n?", l)]
     if len(heads) != 1:
         return "", ""
-    rest = md[heads[0].end():]
-    nxt = re.search(r"^## ", rest, re.M)
-    return "## What #179's break tests taught", rest[:nxt.start()] if nxt else rest
+    nxt = next((k for k in range(heads[0] + 1, len(lines)) if not code[k] and lines[k].startswith("## ")), len(lines))
+    return "## What #179's break tests taught", "".join(lines[heads[0] + 1:nxt])
 
 
 hsep, hist = history_section(text["references/probe-recipes.md"])  # R73-F1: may be gone
@@ -286,7 +303,12 @@ hs88 = [bool(history_section(t)[0]) for t in ("x\n## What #179's break tests tau
         "### What #179's break tests taught\n", "## What #179's break tests taught\na\n## What #179's break tests taught\nb\n")]
 check("history table: its heading is the line itself, once, not the words inside another line (R88-F1)",
       hs88 == [True, False, False, False, False] and history_section("## What #179's break tests taught\nA\n## Next\nB\n")[1]
-      == "\nA\n", str(hs88))
+      == "A\n", str(hs88))
+hs89 = [history_section(t)[1] for t in (
+    "intro\n\n```md\n## What #179's break tests taught\n\n| a | b |\n|---|---|\n| c | d |\n\n## Next\n```\n",
+    "## What #179's break tests taught\nA\n```\n## Not a heading\n```\nB\n## Next\nC\n")]
+check("history table: a heading in a code block is no heading, before it or after it (R89-F1)",
+      hs89 == ["", "A\n```\n## Not a heading\n```\nB\n"], str(hs89))
 
 
 def parse_table(text, ncols=2):  # R85-F1..F3, R86-F1/F2, R87-F1..F3: the one table in a documented subset of Markdown,
@@ -737,8 +759,13 @@ got = [run(["python3", "-I", "compare_runs.py", *ab]) for ab in (("no-such.tsv",
                                                                   ("unzipped", "ok.tsv"))]  # R22-F2: unreadable input
 check("compare_runs: a file that cannot be read is exit 2, with its path", [rc for rc, _ in got] == [2, 2, 2]
       and all("cannot be read" in out and "Traceback" not in out for _, out in got), str(got))
-seq = [shell("sh", f"cd $(mktemp -d) && {c}")[0] for c in ("touch stale && false && test ! -e stale", "test ! -e stale",
-       "touch stale && true && test ! -e stale", "touch stale; false; test ! -e stale")]  # R22-F1, GPT's sequence
+seq, seqdirs = [], []
+for c in ("touch stale && false && test ! -e stale", "test ! -e stale", "touch stale && true && test ! -e stale",
+          "touch stale; false; test ! -e stale"):  # R22-F1, GPT's sequence; R89-F4: each in a directory of its own, removed
+    with tempfile.TemporaryDirectory(dir=WORK) as d:
+        seq.append(shell("sh", c, cwd=d)[0])
+        seqdirs.append(d)
+seq = seq if not any(os.path.exists(d) for d in seqdirs) else seq + ["a directory left"]
 flat = " ".join(text["SKILL.md"].split())
 check("SKILL.md: a newly exposed check rerun after what preceded it, else unresolved", seq == [1, 0, 1, 1]
       and "carried on past the earlier failure" in flat and "the cause is unresolved" in flat
@@ -1831,6 +1858,37 @@ bad85 = [parse_inventory(t)[1] for t in (T85 + "a: x | dup |\n", T85 + "\na: x |
                                         T85.replace("| Check | Found |", "| Name | Found |"))]
 check("gate: an inventory row with no outer pipe, after the table or in it, no separator, an extra pipe or another "
       "header is refused (R85-F1, R85-F2)", all(bad85) and parse_inventory(T85) == (["a: x"], []), str(bad85))
+ID88 = re.compile(r"\(([^()]*\b(?:R\d+-F\d+[a-z]?|BT\d+-H\d+[a-z]?|BT-\d+|H\d+[a-z]?|Codex P\d+)\b[^()]*)\)\s*$")  # R88-F3,
+# R89-F2: a kept one, a letter suffix (BT2-H9b) included
+
+
+def static_names(path):  # R89-F3: every check name the gate's own source gives, run or not: a literal, a NAME_ constant,
+    import ast           # or an f-string over {sh} alone (bash, sh); others are counted, not known
+    tree = ast.parse(open(path).read())
+    consts = {t.id: n.value.value for n in tree.body if isinstance(n, ast.Assign) and isinstance(n.value, ast.Constant)
+              and isinstance(n.value.value, str) for t in n.targets if isinstance(t, ast.Name)}
+    known, other = set(), 0
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "check" and node.args):
+            continue
+        a = node.args[0]
+        if isinstance(a, ast.Constant) and isinstance(a.value, str):
+            known.add(a.value)
+        elif isinstance(a, ast.Name) and a.id in consts:
+            known.add(consts[a.id])
+        elif isinstance(a, ast.JoinedStr) and all(isinstance(v, ast.Constant) or (isinstance(v, ast.FormattedValue)
+                                                   and isinstance(v.value, ast.Name) and v.value.id == "sh") for v in a.values):
+            for sh_ in ("bash", "sh"):
+                known.add("".join(v.value if isinstance(v, ast.Constant) else sh_ for v in a.values))
+        else:
+            other += 1
+    return known, other
+
+
+st89 = static_names(os.path.abspath(sys.argv[0]))[0]
+check("gate: the names from its own source include a skipped block's, and a suffixed identifier counts (R89-F2, R89-F3)",
+      "hide.sh [sh]: a builtin's file hidden (H10)" in st89 and "run-contained.sh: a process left only below it is 9 (R59-F1)"
+      in st89 and bool(ID88.search("x (BT2-H9b)")) and bool(ID88.search("x (BT2-H9a, BT3-H4)")), f"{len(st89)} names")
 inv_path = os.path.join(TREE, "research", "2026-12-20-pr5-break-test-gate", "inventory.md")
 NAME_INV = "gate: every inventory row printed a record, PASS, FAIL or NOT PROBED with its reason (BT8-H5)"
 NAME_WHY = "gate: every NOT PROBED record says why (R79-F1)"
@@ -1879,12 +1937,13 @@ else:
             check(name, None, skip_detail(reason))
     check(NAME_INV, len(rows) > 0 and all(records for _, records in missing),
           f"{len(rows)} rows; no record and no skipped block: {[r for r, rec in missing if not rec]}")
-ID88 = re.compile(r"\(([^()]*\b(?:R\d+-F\d+|BT\d+-H\d+|BT-\d+|H\d+|Codex P\d+)\b[^()]*)\)\s*$")  # R88-F3: a kept one
 if os.path.exists(inv_path):
     declared = re.findall(r"^(\d+) checks\.$", open(inv_path).read(), re.M)
-    unlisted = sorted({n for n, _, _ in CHECKED if ID88.search(n) and n not in all_rows})
+    static, dynamic = static_names(os.path.abspath(sys.argv[0]))
+    unlisted = sorted({n for n in {n for n, _, _ in CHECKED} | static if ID88.search(n) and n not in all_rows})
     check(NAME_LIST,
-          not unlisted and declared == [str(len(all_rows))], f"not listed: {unlisted}; declared {declared}, rows {len(all_rows)}")
+          not unlisted and declared == [str(len(all_rows))], f"not listed: {unlisted}; declared {declared}, rows {len(all_rows)}; "
+          f"{len(static)} names from the source, {dynamic} built at run time")
 no_why = unreasoned(CHECKED)  # every record of this run, the inventory's NOT PROBED ones above included
 check(NAME_WHY, no_why == [], f"{sum(ok is None for _, ok, _ in CHECKED)} NOT PROBED; with no reason: {no_why}")
 
