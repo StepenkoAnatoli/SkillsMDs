@@ -167,7 +167,8 @@ def attr_mismatches(tree, env=None, walk=os.walk):  # the files git must keep LF
         return [("cannot read", getattr(e, "filename", "") or "", str(e)) for e in errors]
     p = subprocess.run(["git", "-C", tree, "check-attr", "-z", "text", "eol", "--"] + files,
                        capture_output=True, stdin=subprocess.DEVNULL, env=env)  # R65-F1: what git applies; R66-F1: -z: a
-    fields = p.stdout.decode("utf-8", "surrogateescape").split("\0")[:-1]  # name is not quoted
+    fields = [os.fsdecode(f) for f in p.stdout.split(b"\0")[:-1]]  # name is not quoted; R94-F4: decoded as os.walk
+    # decodes the names it gives (the file system encoding), so they compare equal whatever the locale
     got = sorted(tuple(fields[k:k + 3]) for k in range(0, len(fields), 3))
     want = sorted((f, a, v) for f in files for a, v in (("text", "set"), ("eol", "lf")))
     if p.returncode != 0 or len(fields) % 3 != 0:
@@ -185,7 +186,8 @@ def git_env(home, inherit={}):  # R69-F1, R70-F1, BT8-H2: no user, system, XDG o
 def info_attrs(repo, env):  # BT8-H2: the clone's own $GIT_DIR/info/attributes outranks .gitattributes: any rule there
     rc, gd = run(["git", "-C", repo, "rev-parse", "--absolute-git-dir"], env=env)
     f = os.path.join(gd, "info", "attributes")
-    rules = [l for l in open(f).read().splitlines() if l.strip() and not l.lstrip().startswith("#")] if (
+    rules = [l for l in open(f, encoding="utf-8", errors="surrogateescape").read().splitlines()  # R94-F2
+             if l.strip() and not l.lstrip().startswith("#")] if (
         rc == 0 and os.path.exists(f)) else []
     return [("info/attributes", "rule", l) for l in rules] + ([("git rev-parse", str(rc), gd)] if rc else [])
 
@@ -207,24 +209,19 @@ def attr_fixture(name, rule, extra, inherit={}):  # R68-F1: rounds 65 to 67's co
         f.write("break-test-20261006T054659Z-1-001/** text eol=lf\n" + rule)
     with open(os.path.join(repo, "break-test-20261006T054659Z-1-001", "break-test", "SKILL.md"), "w") as f:
         f.write("x\n")
-    for rel, body in extra:
-        os.makedirs(os.path.dirname(os.path.join(gate, rel)), exist_ok=True)
-        with open(os.path.join(gate, rel), "w") as f:
-            f.write(body)
+    for rel, body in extra:  # R94-F4: by its UTF-8 bytes, a name any file system encoding can hold
+        path = os.path.join(os.fsencode(gate), rel.encode("utf-8"))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(body.encode("utf-8"))
     return attr_mismatches(repo, fenv)
 
 
 GATE_RULE = "research/2026-12-20-pr5-break-test-gate/** text eol=lf\n"
-try:  # R93-F5: a file system encoding that cannot name the file (ASCII, UTF-8 mode off) cannot hold the fixture
-    os.fsencode("résumé.md")
-    fix_ok = attr_fixture("unicode", GATE_RULE, [("résumé.md", "x\n")])
-except UnicodeEncodeError as error:
-    fix_ok = error
+fix_ok = attr_fixture("unicode", GATE_RULE, [("résumé.md", "x\n")])  # R94-F4: under any file system encoding
 fix_nested = attr_fixture("nested", GATE_RULE, [("sub/x.sh", "echo x\n"), ("sub/.gitattributes", "x.sh eol=crlf\n")])
 fix_off = attr_fixture("commented", "# " + GATE_RULE, [("run.sh", "echo x\n")])
-check("attributes: a non-ASCII name with the right attributes passes (R66-F1 fixture)",
-      None if isinstance(fix_ok, UnicodeEncodeError) else fix_ok == [],
-      f"the file system encoding ({sys.getfilesystemencoding()}) cannot name it" if isinstance(fix_ok, UnicodeEncodeError) else str(fix_ok))
+check("attributes: a non-ASCII name with the right attributes passes (R66-F1 fixture)", fix_ok == [], str(fix_ok))
 check("attributes: a nested file git makes CRLF is caught (R67-F1 fixture)",
       ("research/2026-12-20-pr5-break-test-gate/sub/x.sh", "eol", "crlf") in fix_nested, str(fix_nested))
 check("attributes: a commented-out rule is caught (R65-F1 fixture)",
@@ -291,8 +288,9 @@ TITLE = "What #179's break tests taught"
 def md_blocks(text):  # the top-level blocks as pandoc parses text (gfm), each with (first line, line after it); None
     if not PANDOC:    # without pandoc
         return None
-    p = subprocess.run([PANDOC, "-f", "gfm+sourcepos", "-t", "json"], input=text.encode("utf-8", "surrogateescape"),
-                       capture_output=True, timeout=120)  # R93-F5: UTF-8 both ways, whatever the locale
+    text = re.sub(r"\r\n?", "\n", text)  # R94-F3: one line ending, \n, before pandoc reads it and the gate indexes it
+    p = subprocess.run([PANDOC, "-f", "gfm+sourcepos", "--preserve-tabs", "-t", "json"],  # R94-F5: tabs kept in code
+                       input=text.encode("utf-8", "surrogateescape"), capture_output=True, timeout=120)  # R93-F5: UTF-8
     if p.returncode:
         raise RuntimeError(f"pandoc: {p.stderr.decode('utf-8', 'replace').strip()}")
     out = []
@@ -345,6 +343,24 @@ def md_prose(x):  # R92-F2: the text of pandoc blocks or inlines without code or
     return ""
 
 
+def md_code(text):  # R94-F5: each python or sh code block, at any depth, as pandoc reads it (tabs kept), with its last
+    blocks = md_blocks(text)  # newline; None without pandoc
+    if blocks is None:
+        return None
+    out = []
+
+    def walk(x):
+        if isinstance(x, dict):
+            if x["t"] == "CodeBlock" and set(x["c"][0][1]) & {"python", "sh"}:
+                out.append((x["c"][0][1][0], x["c"][1] + "\n"))
+            walk(x.get("c"))
+        elif isinstance(x, list):
+            for i in x:
+                walk(i)
+    walk([b for b, _, _ in blocks])
+    return out
+
+
 def fences_closed(text):  # R90-F4, R91-F3, R92-F1: every fenced code block pandoc finds, at any depth, ends at a closing
     blocks = md_blocks(text)  # fence of its own: its last line, from its container's column, the same character, at
     if blocks is None:        # least as long, up to 3 spaces before, only blanks after; indented code has none to close
@@ -370,14 +386,15 @@ def fences_closed(text):  # R90-F4, R91-F3, R92-F1: every fenced code block pand
         if len(own) <= (body.count("\n") + 1 if body else 0):
             continue  # indented code: every line of it is text, nothing to close
         l0, c0 = spans[0][0], spans[0][1]
-        m = re.match(r" {0,3}(`{3,}|~{3,})", lines[l0 - 1][c0 - 1:] if l0 - 1 < len(lines) else "")
+        m = re.match(r" {0,3}(`{3,}|~{3,})", lines[l0 - 1].expandtabs(4)[c0 - 1:] if l0 - 1 < len(lines) else "")  # R94-F1
         if not m:
             continue
         fence, last = m.group(1), own[-1]
         if last == l0 or last > len(lines):
             return False  # only its opener, or it runs past the text's end: never closed
         col = 1 if len(spans) == 1 else next(b for a, b, e, d in spans if a <= last < (e if d == 1 else e + 1))
-        if not re.fullmatch(r" {0,3}" + re.escape(fence[0]) + "{%d,}[ \t]*" % len(fence), lines[last - 1][col - 1:]):
+        if not re.fullmatch(r" {0,3}" + re.escape(fence[0]) + "{%d,}[ \t]*" % len(fence),
+                            lines[last - 1].expandtabs(4)[col - 1:]):  # R94-F1: pandoc's columns count a tab to the next 4
             return False
     return True
 
@@ -457,6 +474,8 @@ MD = {  # R91: each Markdown self-test, by pandoc's gfm reader: (name, what it g
            "backtick in its info, as CommonMark reads them (R91-F1..F3)",
     "r92": "code fences: in a list or a blockquote, a closer indented four spaces, indented code of tildes; a table then code "
            "or a pipe in a blockquote (R92-F1, R92-F2)",
+    "r94": "code fences: a tab after a blockquote marker, CR line ends; a block with ``` in its text extracted whole "
+           "(R94-F1, R94-F3, R94-F5)",
     "r93": "code fences: an opener's info as its only line, a closer less indented than its opener, U+2028 and CRLF; a second "
            "table in a blockquote; UTF-8 to pandoc (R93-F1..F5)",
 }
@@ -514,6 +533,9 @@ else:
                                         "```\r\nx\r\n```\r\n", "```\n```\n", "```\n")]
     got93 += [table_ok(T86 + "\n> " + "\n> ".join(T86.splitlines()) + "\n")[0], bool(md_blocks("caf\u00e9"))]
     check(MD["r93"], got93 == [False, True, True, True, True, False, False, True], str(got93))
+    got94 = [fences_closed(t) for t in (">\t~~~\n", "> ~~~\n>\t~~~\n", "~~~\rtext\r~~~\r", "~~~\r\ntext\r\n~~~\r\n")]
+    cut94 = md_code("```python\nx = '```'\ny = 1\n```\n")  # R94-F5: three backticks inside the block's text
+    check(MD["r94"], got94 == [False, True, True, True] and cut94 == [("python", "x = '```'\ny = 1\n")], f"{got94} {cut94}")
 zpath, unz = os.path.join(WORK, "break-test.zip"), os.path.join(WORK, "unzipped")
 with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
     for n in text:
@@ -526,7 +548,10 @@ rc, out = run(["/usr/bin/python3", VALIDATE, os.path.join(unz, "break-test")])
 check("package: the zip's files unchanged and valid", same and rc == 0, out.splitlines()[-1] if out else "")
 
 # --- the recipes, extracted as written
-blocks = re.findall(r"```(python|sh)\n(.*?)```", text["references/probe-recipes.md"], re.S)
+blocks = md_code(text["references/probe-recipes.md"])
+BLOCKS_BY = "pandoc"
+if blocks is None:  # without pandoc, the fences' own pattern, which a ``` inside a block's text would cut short
+    blocks, BLOCKS_BY = re.findall(r"```(python|sh)\n(.*?)```", text["references/probe-recipes.md"], re.S), "a pattern (no pandoc)"
 marks = {"prctl_shim.py": "# $S/prctl_shim.py", "prctl_check.sh": "import prctl_shim as shim",
          "errno0.py": "# $S/errno0.py", "errno0_check.sh": "from errno0 import errno0\nheld",
          "ns_check.sh": "setpriv --reuid=1000", "compare_runs.py": "# $S/compare_runs.py", "hide.sh": "# $S/hide.sh [-n] "}
@@ -538,7 +563,7 @@ for name, mark in marks.items():
         open(os.path.join(WORK, name), "w").write(hits[0])
 missing = sorted(set(marks) - set(found))
 check("recipes: each found once", not missing,
-      ", ".join(f"{n} ({sum(marks[n] in b for _, b in blocks)} found)" for n in missing) or "7 of 7")
+      (", ".join(f"{n} ({sum(marks[n] in b for _, b in blocks)} found)" for n in missing) or "7 of 7") + f", read by {BLOCKS_BY}")
 
 
 if missing:  # R72-F1: every check below runs a recipe it extracted: none of them can say anything without it
@@ -2069,7 +2094,7 @@ if not os.path.exists(inv_path) or not PANDOC:
     for name in (NAME_ONE, NAME_INV):
         check(name, None, "no inventory.md in this tree" if PANDOC else NO_PANDOC)
 else:
-    all_rows, bad_rows = parse_inventory(open(inv_path).read())  # R83-F1: every row, these two included
+    all_rows, bad_rows = parse_inventory(open(inv_path, encoding="utf-8").read())  # R83-F1: every row, these two included
     rows = [r for r in all_rows if r not in (NAME_INV, NAME_WHY, NAME_LIST)]  # reconciled: not these, which print after it
 
     def rows_ok(rs):  # R82-F1, R83-F1: one concrete check per row, none twice
@@ -2088,7 +2113,7 @@ else:
 if not os.path.exists(inv_path) or not PANDOC:
     check(NAME_LIST, None, "no inventory.md in this tree" if PANDOC else NO_PANDOC)
 else:
-    declared = re.findall(r"^(\d+) checks\.$", open(inv_path).read(), re.M)
+    declared = re.findall(r"^(\d+) checks\.$", open(inv_path, encoding="utf-8").read(), re.M)
     static, dynamic = static_names(os.path.abspath(sys.argv[0]))
     unlisted = sorted({n for n in {n for n, _, _ in CHECKED} | static if ID88.search(n) and n not in all_rows})
     check(NAME_LIST,
