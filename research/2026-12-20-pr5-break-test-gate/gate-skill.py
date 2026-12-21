@@ -3,7 +3,7 @@
 # compared with what the text says it prints. Each check prints "CHECK <name>: PASS|FAIL|NOT PROBED <detail>"; the last
 # line is "GATE: <passed> PASS, <failed> FAIL, <n> NOT PROBED, <run> run". Exit 1 on any FAIL. The recipes' python3 is
 # the first on PATH; the validator runs under /usr/bin/python3 (it needs yaml). BT_VALIDATE names the validator.
-import hashlib, itertools, os, re, shlex, subprocess, sys, tempfile, time, zipfile
+import hashlib, itertools, json, os, re, shlex, subprocess, sys, tempfile, time, zipfile
 import shutil
 from shutil import which as shutil_which
 
@@ -270,153 +270,195 @@ else:
           any(m[0] == "cannot read" for m in fix_real), str(fix_real))
 check("attributes: git config given in the environment does not reach the fixtures (R70-F1)",
       ("research/2026-12-20-pr5-break-test-gate/run.sh", "eol", "unspecified") in fix_envcfg, str(fix_envcfg))
-def blocks(lines):  # R89-F1, R90-F1, R90-F4: each line's block, outside of which a heading counts: "code" (a fenced
-    out, fence, html = [], None, None  # block, its fences included, or indented code), "html" (an HTML block: a comment,
-    for line in lines:                 # <pre>, <script>, <style> or <textarea> to its closing marker, any other tag to a
-        m = re.match(r" {0,3}(`{3,}|~{3,})(.*)$", line)  # blank line), or None; and the fence left open at the end
-        if fence:
-            out.append("code")
-            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not m.group(2).strip():
-                fence = None
-        elif html:
-            out.append("html")
-            if (html == "blank" and not line.strip()) or (html != "blank" and html in line.lower()):
-                html = None
-        elif m:
-            out.append("code")
-            fence = m.group(1)
-        elif re.match(r" {0,3}<", line):
-            out.append("html")
-            low = line.lower()
-            ends = {"<!--": "-->", "<?": "?>", "<![cdata[": "]]>", "<!": ">"}
-            start = next((k for k in ("<!--", "<![cdata[", "<?", "<!") if low.lstrip().startswith(k)), None)
-            tag = re.match(r" {0,3}<(pre|script|style|textarea)\b", low)
-            html = ends[start] if start else f"</{tag.group(1)}>" if tag else "blank"
-            if html != "blank" and html in low[low.index("<") + (len(start) if start else 1):]:
-                html = None  # opened and closed on the same line
-        else:
-            out.append("code" if line.strip() and line.expandtabs(4).startswith("    ") else None)
-    return out, fence
+PANDOC = shutil_which(os.environ.get("BT_PANDOC", "pandoc"))  # R91-F1..F3: Markdown is read by pandoc's gfm reader,
+# not by rules of the gate's own; BT_PANDOC names another (or none: a run without it)
+NO_PANDOC = "no pandoc: headings, tables and fences are read through it (R91-F1..F3)"
+TITLE = "What #179's break tests taught"
 
 
-def in_code(lines):  # R89-F1: kept for its callers: a line in code or HTML
-    return [b is not None for b in blocks(lines)[0]]
+def md_blocks(text):  # the top-level blocks as pandoc parses text (gfm), each with (first line, line after it); None
+    if not PANDOC:    # without pandoc
+        return None
+    p = subprocess.run([PANDOC, "-f", "gfm+sourcepos", "-t", "json"], input=text, capture_output=True, text=True, timeout=120)
+    if p.returncode:
+        raise RuntimeError(f"pandoc: {p.stderr.strip()}")
+    out = []
+    for b in json.loads(p.stdout)["blocks"]:
+        attr = b["c"][0] if b["t"] in ("Div", "Table", "CodeBlock") else b["c"][1] if b["t"] == "Header" else None
+        if b["t"] == "Div" and attr[0] == "" and not attr[1] and len(b["c"][1]) == 1:
+            b = b["c"][1][0]  # sourcepos wraps a block that has no attributes of its own in a Div that carries them
+        pos = [kv[1] for kv in (attr[2] if attr else []) if kv[0] == "data-pos"]
+        spans = [tuple(map(int, m)) for m in re.findall(r"(\d+):\d+-(\d+):(\d+)", pos[0])] if pos else []
+        first = min(a for a, _, _ in spans) if spans else None
+        after = max(e if c == 1 else e + 1 for _, e, c in spans) if spans else None
+        out.append((b, first, after))
+    return out
 
 
-def fences_closed(text):  # R90-F4: every fence opened is closed, by the same character, at least as long, blanks after
-    return blocks(text.splitlines())[1] is None
+def md_text(x):  # the text of pandoc inlines or blocks
+    if isinstance(x, list):
+        return "".join(md_text(i) for i in x)
+    if isinstance(x, dict):
+        if x["t"] == "Str":
+            return x["c"]
+        if x["t"] in ("Space", "SoftBreak", "LineBreak"):
+            return " "
+        if x["t"] in ("Code", "CodeBlock", "RawInline", "RawBlock"):
+            return x["c"][1]
+        return md_text(x.get("c", []))
+    return ""
 
 
-def ends_section(lines, k, where):  # R90-F2: a level-1 or level-2 heading: ATX (up to 3 spaces, then a space, a tab or
-    l = lines[k]                    # the line's end) or setext (the line under a paragraph line, of = or -)
-    if re.match(r" {0,3}#{1,2}(?:[ \t]|$)", l):
-        return k
-    if k + 1 < len(lines) and where[k + 1] is None and re.fullmatch(r" {0,3}(=+|-+)[ \t]*", lines[k + 1]) and l.strip() \
-            and not re.match(r" {0,3}(#|>|[-*+] |\d+[.)] |\|)", l):
-        return k
-    return None
+def fences_closed(text):  # R90-F4, R91-F3: every fenced code block pandoc finds is closed: after its opening line, a
+    blocks = md_blocks(text)  # line of the same character, at least as long, only blanks after; None without pandoc
+    if blocks is None:
+        return None
+    lines, found = text.splitlines(), []
+
+    def walk(x):
+        if isinstance(x, dict):
+            if x["t"] == "CodeBlock":
+                found.append(x)
+            walk(x.get("c"))
+        elif isinstance(x, list):
+            for i in x:
+                walk(i)
+    walk([b for b, _, _ in blocks])
+    starts = []
+    for x in found:
+        pos = [kv[1] for kv in x["c"][0][2] if kv[0] == "data-pos"]
+        m = re.search(r"(\d+):\d+-", pos[0]) if pos else None
+        if m:
+            starts.append(int(m.group(1)))
+    for k in starts:
+        m = re.match(r"([> \t]*?)(`{3,}|~{3,})", lines[k - 1]) if k - 1 < len(lines) else None
+        if not m:
+            continue  # indented code: nothing to close
+        fence = m.group(2)
+        if not any(re.fullmatch(r"[> \t]*" + re.escape(fence[0]) + "{%d,}[ \t]*" % len(fence), l) for l in lines[k:]):
+            return False
+    return True
 
 
-def history_section(md):  # R88-F1, R89-F1: the heading line itself, once, outside code, to the next level-2 heading
-    lines = md.splitlines(keepends=True)  # outside code and HTML (R90-F1); else none
-    bare = [l.rstrip("\n") for l in lines]
-    where = blocks(bare)[0]
-    heads = [k for k, l in enumerate(lines) if where[k] is None and re.fullmatch(r"## What #179's break tests taught[ \t]*\n?", l)]
+def history_section(md):  # R88-F1, R89-F1, R90-F1/F2, R91-F1/F2: the level-2 heading TITLE, once, as pandoc reads it
+    blocks = md_blocks(md)  # (outside code and HTML, ATX or setext), to the next level-1 or level-2 heading
+    if blocks is None:
+        return None, None
+    heads = [i for i, (b, _, _) in enumerate(blocks) if b["t"] == "Header" and b["c"][0] == 2 and md_text(b["c"][2]) == TITLE]
     if len(heads) != 1:
         return "", ""
-    nxt = next((k for k in range(heads[0] + 1, len(lines)) if where[k] is None and ends_section(bare, k, where) is not None),
-               len(lines))  # R90-F2: any level-1 or level-2 heading ends it
-    return "## What #179's break tests taught", "".join(lines[heads[0] + 1:nxt])
+    i = heads[0]
+    nxt = next((j for j in range(i + 1, len(blocks)) if blocks[j][0]["t"] == "Header" and blocks[j][0]["c"][0] <= 2), None)
+    lines = md.splitlines(keepends=True)
+    end = blocks[nxt][1] - 1 if nxt is not None else len(lines)
+    return "## " + TITLE, "".join(lines[blocks[i][2] - 1:end])
 
 
-check("code fences balanced", all(fences_closed(t) for t in text.values()), str([n for n, t in text.items() if not fences_closed(t)]))
-fc90 = [fences_closed(t) for t in ("~~~\nx\n", "````\nx\n```\n", "````\nx\n````\n", "```\nx\n~~~\n```\n", "``` a\nx\n``` b\n```\n")]
-check("code fences: one left open, or closed by a shorter or another fence, is not closed (R90-F4)",
-      fc90 == [False, False, True, True, True], str(fc90))
-hsep, hist = history_section(text["references/probe-recipes.md"])  # R73-F1: may be gone
-hs88 = [bool(history_section(t)[0]) for t in ("x\n## What #179's break tests taught\nbody\n",
-        "x ## What #179's break tests taught\n", "## What #179's break tests taught, and more\n",
-        "### What #179's break tests taught\n", "## What #179's break tests taught\na\n## What #179's break tests taught\nb\n")]
-check("history table: its heading is the line itself, once, not the words inside another line (R88-F1)",
-      hs88 == [True, False, False, False, False] and history_section("## What #179's break tests taught\nA\n## Next\nB\n")[1]
-      == "A\n", str(hs88))
-hs89 = [history_section(t)[1] for t in (
-    "intro\n\n```md\n## What #179's break tests taught\n\n| a | b |\n|---|---|\n| c | d |\n\n## Next\n```\n",
-    "## What #179's break tests taught\nA\n```\n## Not a heading\n```\nB\n## Next\nC\n")]
-H90 = "## What #179's break tests taught\n"
-hs90 = [history_section(t)[1] for t in ("<details>\n" + H90 + "A\n</details>\n", "<!-- note\n" + H90 + "-->\n" + H90 + "A\n",
-        H90 + "A\n# Top\nB\n", H90 + "A\n   ## Next\nB\n", H90 + "A\n##\tNext\nB\n", H90 + "A\n\nNext\n----\nB\n",
-        H90 + "A\n\nNext\n===\nB\n", H90 + "A\n### Sub\nB\n", H90 + "| a | b |\n|---|---|\n\n---\nB\n")]
-check("history table: a heading in an HTML block is no heading, and any level-1 or level-2 heading ends the section (R90-F1, "
-      "R90-F2)", hs90 == ["", "A\n", "A\n", "A\n", "A\n", "A\n\n", "A\n\n", "A\n### Sub\nB\n",
-                          "| a | b |\n|---|---|\n\n---\nB\n"], str(hs90))
-check("history table: a heading in a code block is no heading, before it or after it (R89-F1)",
-      hs89 == ["", "A\n```\n## Not a heading\n```\nB\n"], str(hs89))
+def raw_cells(line, ncols=2):  # a table line as written: one pipe at each end, ncols non-empty cells (no \| in them)
+    t = line.strip()
+    if not (t.startswith("|") and t.endswith("|") and len(t) > 1):
+        return None
+    c = [x.strip() for x in t[1:-1].split("|")]
+    return c if len(c) == ncols and all(c) else None
 
 
-def parse_table(text, ncols=2):  # R85-F1..F3, R86-F1/F2, R87-F1..F3: the one table in a documented subset of Markdown,
-    lines = text.splitlines()   # not all of it: no code blocks at all (a fence line, or a line indented to a 4-column
-    code = [(k + 1, l) for k, l in enumerate(lines)  # tab stop, tabs expanded), which is refused, not read; then the
-            if re.match(r"[ \t]*(`{3,}|~{3,}|<)", l) or (l.strip() and l.expandtabs(4).startswith("    "))]  # R88-F2: HTML
-    if code:                    # table is the first row a separator follows, one block of rows, each with one pipe at
-        return None, [], [(k, l, "code or HTML: this reader takes neither") for k, l in code]  # each end (taken off
-    errors = []                 # once) and ncols non-empty cells; text before it is free; a line with a pipe after it
-                                # is refused (a row cut off from the table)
-    def cells(k, line, report=True):
-        t = line.strip()
-        c = [x.strip() for x in t[1:-1].split("|")] if t.startswith("|") and t.endswith("|") and len(t) > 1 else None
-        if c is None or len(c) != ncols or not all(c):
-            if report:
-                errors.append((k + 1, line))
-            return None
-        return c
-
-    def is_sep(c):
-        return c is not None and all(re.fullmatch(r":?-{3,}:?", x) for x in c)
-    start = next((k for k in range(len(lines) - 1) if cells(k, lines[k], False) and not is_sep(cells(k, lines[k], False))
-                  and is_sep(cells(k + 1, lines[k + 1], False))), None)
-    if start is None:
-        return None, [], [(0, "no table: no row followed by a separator")]
-    end = next((k for k in range(start, len(lines)) if not lines[k].strip()), len(lines))
-    header = cells(start, lines[start])
-    rows = [c for k in range(start + 2, end) if (c := cells(k, lines[k])) is not None]
-    errors += [(k + 1, lines[k]) for k in range(end, len(lines)) if "|" in lines[k]]
-    return header, rows, errors
+def read_table(text, header=None, ncols=2):  # R75..R91: the one table in text, as pandoc finds it; its lines as written,
+    blocks = md_blocks(text)  # each raw_cells (pandoc drops a cell too many); no block after it with a pipe in its
+    if blocks is None:        # text but code and HTML (a row cut off from the table); returns (header, rows, errors)
+        return None, None, [(0, NO_PANDOC)]
+    tables = [k for k, (b, _, _) in enumerate(blocks) if b["t"] == "Table"]
+    if len(tables) != 1:
+        return None, [], [(0, f"{len(tables)} tables, not one")]
+    k = tables[0]
+    _, first, after = blocks[k]
+    lines, errors, rows = text.splitlines(), [], []
+    for n in range(first, after):
+        c = raw_cells(lines[n - 1], ncols)
+        if c is None:
+            errors.append((n, lines[n - 1]))
+        elif n == first + 1:
+            if not all(re.fullmatch(r":?-{3,}:?", x) for x in c):
+                errors.append((n, lines[n - 1]))
+        elif n > first + 1:
+            rows.append(c)
+    head = raw_cells(lines[first - 1], ncols)
+    if header is not None and head != header:
+        errors.append((0, f"the header is {head}"))
+    errors += [(bf, md_text(b)) for b, bf, _ in blocks[k + 1:] if b["t"] not in ("CodeBlock", "RawBlock") and "|" in md_text(b)]
+    return head, rows, errors
 
 
-def table_ok(section):  # R75-F2, R77-F3, R85-F3: a header, its separator, then at least one row, two columns each, one
-    header, rows, errors = parse_table(section)  # block, nothing table-like after it
-    return (not errors and len(rows) >= 1), 2 + len(rows) if header else 0
+def table_ok(section):  # R75-F2, R77-F3, R85-F3: one table, its header, its separator and at least one row, two columns
+    head, rows, errors = read_table(section)  # each, nothing cut off after it
+    if rows is None and head is None and errors and errors[0][1] == NO_PANDOC:
+        return None, 0
+    return (not errors and bool(rows)), 2 + len(rows) if head else 0
 
 
-hist_ok, nrows = table_ok(hist)
-check("history table: there, a header, its separator and rows, two columns each", bool(hsep) and hist_ok,
-      f"{nrows} rows" if hsep else "no heading \"What #179's break tests taught\"")
-check("history table: one row alone, or no separator, is not a table (R75-F2)",
-      not table_ok("| a | b |\n")[0] and not table_ok("| a | b |\n| c | d |\n| e | f |\n")[0]
-      and table_ok("| a | b |\n|---|---|\n| e | f |\n")[0])
-check("history table: rows with other lines between them are not one table (R77-F3)",
-      not table_ok("| a | b |\ntext\n|---|---|\npara\n| e | f |\n")[0]
-      and not table_ok("| a | b |\n|---|---|\n\n| e | f |\n")[0]
-      and table_ok("intro\n\n| a | b |\n|---|---|\n| e | f |\n\nafter\n")[0])
-H85 = "| Rule | Observation |\n|---|---|\n| A | happened |\n"
-T86 = "| a | b |\n|---|---|\n| c | d |\n"  # R86-F1, R86-F2: code is not a table, prose before one is free
-got86 = [table_ok(t)[0] for t in (T86, "text\n\n" + "".join("    " + l + "\n" for l in T86.splitlines()),
-                                  "text\n\n```\n" + T86 + "```\n", "~~~md\n" + T86 + "~~~\n",
-                                  "Columns are A | B.\n\n" + T86, T86 + "\n```\n| x | y |\n```\n", T86 + "\nx | y\n")]
-check("history table: a table in code is no table, prose with a pipe before it is free, code after it is refused (R86-F1, "
-      "R86-F2, R87-F1..F3)", got86 == [True, False, False, False, True, False, False], str(got86))
-T87 = [table_ok(t) for t in ("~~~\n~~~ text\n" + T86 + "\n~~~\n", "".join(" \t" + l + "\n" for l in T86.splitlines()),
-                              T86 + "~~~text\n| x | y |\n~~~\n", "\t" + T86)]
-check("history table: an HTML block, a table in it or not, is refused, not read (R88-F2)",
-      [table_ok(t)[0] for t in ("<pre>\n" + T86 + "</pre>\n", T86 + "\n<details>\n| x | y |\n</details>\n", "  <!-- c -->\n\n" + T86)]
-      == [False, False, False])
-check("history table: a fence line anywhere, or a line indented to a tab stop, is code, refused, not read (R87-F1..F3)",
-      all(not ok for ok, _ in T87) and all(any(len(e) == 3 for e in parse_table(t)[2]) for t in (
-          "~~~\n~~~ text\n" + T86 + "\n~~~\n", T86 + "~~~text\n| x | y |\n~~~\n")), str(T87))
-check("history table: a row cut off after the table, a valid one or not, makes it not one table (R85-F3)",
-      [table_ok(t)[0] for t in (H85, H85 + "\n| B | happened |\n", H85 + "\n| B | c | d |\n", H85 + "\nafter\n")]
-      == [True, False, False, True])
+MD = {  # R91: each Markdown self-test, by pandoc's gfm reader: (name, what it gives, what CommonMark/GFM says)
+    "fences": "code fences balanced",
+    "f90": "code fences: one left open, or closed by a shorter or another fence, is not closed (R90-F4)",
+    "h88": "history table: its heading is the line itself, once, not the words inside another line (R88-F1)",
+    "h90": "history table: a heading in an HTML block is no heading, and any level-1 or level-2 heading ends the section "
+           "(R90-F1, R90-F2)",
+    "h89": "history table: a heading in a code block is no heading, before it or after it (R89-F1)",
+    "main": "history table: there, a header, its separator and rows, two columns each",
+    "t75": "history table: one row alone, or no separator, is not a table (R75-F2)",
+    "t77": "history table: rows with other lines between them are not one table (R77-F3)",
+    "t86": "history table: a table in code is no table, prose with a pipe before it is free, code after it too (R86-F1, R86-F2)",
+    "t88": "history table: a table in an HTML block is no table, and HTML before or after one is HTML (R88-F2)",
+    "t87": "history table: a closing fence with text after it, or a space and a tab, still code; a fence ends a table "
+           "(R87-F1..F3)",
+    "t85": "history table: a row cut off after the table, a valid one or not, makes it not one table (R85-F3)",
+    "r91": "history table: an autolink before the heading, two thematic breaks, a setext heading of two lines, a fence with a "
+           "backtick in its info, as CommonMark reads them (R91-F1..F3)",
+}
+if not PANDOC:
+    for name in MD.values():
+        check(name, None, NO_PANDOC)
+    hsep, hist = "", ""
+else:
+    check(MD["fences"], all(fences_closed(t) for t in text.values()), str([n for n, t in text.items() if not fences_closed(t)]))
+    fc90 = [fences_closed(t) for t in ("~~~\nx\n", "````\nx\n```\n", "````\nx\n````\n", "```\nx\n~~~\n```\n", "``` a\nx\n``` b\n```\n")]
+    check(MD["f90"], fc90 == [False, False, True, True, True], str(fc90))
+    hsep, hist = history_section(text["references/probe-recipes.md"])  # R73-F1: may be gone
+    H90 = "## " + TITLE + "\n"
+    hs88 = [bool(history_section(t)[0]) for t in ("x\n" + H90 + "body\n", "x " + H90, "## " + TITLE + ", and more\n",
+                                                  "#" + H90, H90 + "a\n" + H90 + "b\n")]
+    check(MD["h88"], hs88 == [True, False, False, False, False] and history_section(H90 + "A\n## Next\nB\n")[1] == "A\n",
+          str(hs88))
+    hs90 = [history_section(t)[1] for t in ("<details>\n" + H90 + "A\n</details>\n", "<!-- note\n" + H90 + "-->\n" + H90 + "A\n",
+            H90 + "A\n# Top\nB\n", H90 + "A\n   ## Next\nB\n", H90 + "A\n##\tNext\nB\n", H90 + "A\n\nNext\n----\nB\n",
+            H90 + "A\n\nNext\n===\nB\n", H90 + "A\n### Sub\nB\n", H90 + "| a | b |\n|---|---|\n\n---\nB\n")]
+    check(MD["h90"], hs90 == ["", "A\n", "A\n", "A\n", "A\n", "A\n\n", "A\n\n", "A\n### Sub\nB\n",
+                              "| a | b |\n|---|---|\n\n---\nB\n"], str(hs90))
+    hs89 = [history_section(t)[1] for t in ("intro\n\n```md\n" + H90 + "\n| a | b |\n|---|---|\n| c | d |\n\n## Next\n```\n",
+                                            H90 + "A\n```\n## Not a heading\n```\nB\n## Next\nC\n")]
+    check(MD["h89"], hs89 == ["", "A\n```\n## Not a heading\n```\nB\n"], str(hs89))
+    hist_ok, nrows = table_ok(hist)
+    check(MD["main"], bool(hsep) and hist_ok, f"{nrows} rows" if hsep else f"no heading \"{TITLE}\"")
+    check(MD["t75"], not table_ok("| a | b |\n")[0] and not table_ok("| a | b |\n| c | d |\n| e | f |\n")[0]
+          and table_ok("| a | b |\n|---|---|\n| e | f |\n")[0])
+    check(MD["t77"], not table_ok("| a | b |\ntext\n|---|---|\npara\n| e | f |\n")[0]
+          and not table_ok("| a | b |\n|---|---|\n\n| e | f |\n")[0]
+          and table_ok("intro\n\n| a | b |\n|---|---|\n| e | f |\n\nafter\n")[0])
+    T86 = "| a | b |\n|---|---|\n| c | d |\n"
+    got86 = [table_ok(t)[0] for t in (T86, "text\n\n" + "".join("    " + l + "\n" for l in T86.splitlines()),
+                                      "text\n\n```\n" + T86 + "```\n", "~~~md\n" + T86 + "~~~\n",
+                                      "Columns are A | B.\n\n" + T86, T86 + "\n```\n| x | y |\n```\n", T86 + "\nx | y\n")]
+    check(MD["t86"], got86 == [True, False, False, False, True, True, False], str(got86))
+    got88 = [table_ok(t)[0] for t in ("<pre>\n" + T86 + "</pre>\n", T86 + "\n<details>\n| x | y |\n</details>\n",
+                                      "  <!-- c -->\n\n" + T86)]
+    check(MD["t88"], got88 == [False, True, True], str(got88))
+    got87 = [table_ok(t)[0] for t in ("~~~\n~~~ text\n" + T86 + "\n~~~\n", "".join(" \t" + l + "\n" for l in T86.splitlines()),
+                                      T86 + "~~~text\n| x | y |\n~~~\n", "\t" + T86)]
+    check(MD["t87"], got87 == [False, False, True, False], str(got87))
+    H85 = "| Rule | Observation |\n|---|---|\n| A | happened |\n"
+    got85 = [table_ok(t)[0] for t in (H85, H85 + "\n| B | happened |\n", H85 + "\n| B | c | d |\n", H85 + "\nafter\n")]
+    check(MD["t85"], got85 == [True, False, False, True], str(got85))
+    got91 = [history_section("<https://x.example>\n" + H90 + "A\n")[1], history_section(H90 + "A\n\n***\n---\nB\n")[1],
+             history_section(H90 + "A\n\nNext\nline two\n---\nB\n")[1], fences_closed("```a`b\n```\nx\n")]
+    check(MD["r91"], got91 == ["A\n", "A\n\n***\n---\nB\n", "A\n\n", False], str(got91))
 zpath, unz = os.path.join(WORK, "break-test.zip"), os.path.join(WORK, "unzipped")
 with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
     for n in text:
@@ -1678,8 +1720,9 @@ for case, name, edit in (  # R73-F1: no history heading (and a broken marker, to
                   timeout=300)
     got73.append((case, rc, out.splitlines()[-1] if out else "", out))
 check("gate: no history heading is a FAIL, not an error, and the summary follows (R73-F1)",
-      got73[0][1] == 1 and "CHECK history table: there, a header, its separator and rows, two columns each: FAIL" in got73[0][3]
-      and got73[0][2].startswith("GATE: ") and "Traceback" not in got73[0][3], str(got73[0][:3]))
+      None if not PANDOC else got73[0][1] == 1 and "CHECK history table: there, a header, its separator and rows, two columns "
+      "each: FAIL" in got73[0][3] and got73[0][2].startswith("GATE: ") and "Traceback" not in got73[0][3],
+      NO_PANDOC if not PANDOC else str(got73[0][:3]))
 check("gate: an error it did not expect is a FAIL, with the summary, exit 1 (R73-F1)",
       got73[1][1] == 1 and "CHECK gate: ran to its end: FAIL" in got73[1][3]
       and got73[1][2].endswith("(stopped: the gate itself failed)"), str(got73[1][:3]))
@@ -1887,20 +1930,25 @@ def reconcile(rows, names, skipped):  # BT8-H5, R82-F1: (row, the record it gets
     return out
 
 
-def parse_inventory(md):  # R84-F1, R85-F1, R85-F2: the inventory's one table (parse_table), its header | Check | Found |
-    header, rows, bad = parse_table(md)
-    return [r[0] for r in rows], bad + ([] if header == ["Check", "Found"] else [(0, f"the header is {header}")])
+def parse_inventory(md):  # R84-F1, R85-F1/F2, R91: the inventory's one table (read_table), its header | Check | Found |
+    _, rows, bad = read_table(md, header=["Check", "Found"])
+    return [r[0] for r in rows or []], bad
 
 
-inv_test = parse_inventory("| Check | Found |\n|---|---|\n| a: x | R1 |\n|a: x|R2|\n|  b: y  |   R3   |\n| c | d | e |\n")
-check("gate: the inventory is read whatever a row's spacing, and a row of another shape is refused (R84-F1)",
-      inv_test == (["a: x", "a: x", "b: y"], [(6, "| c | d | e |")]), str(inv_test))
-T85 = "| Check | Found |\n|---|---|\n| a: x | R1 |\n"  # R85-F1, R85-F2: each of these is refused, by its line
-bad85 = [parse_inventory(t)[1] for t in (T85 + "a: x | dup |\n", T85 + "\na: x | dup |\n", T85.replace("|---|---|\n", ""),
-                                        T85.replace("| a: x | R1 |", "|| a: x | R1 |"), T85.replace("| a: x | R1 |", "| a: x | R1 ||"),
-                                        T85.replace("| Check | Found |", "| Name | Found |"))]
-check("gate: an inventory row with no outer pipe, after the table or in it, no separator, an extra pipe or another "
-      "header is refused (R85-F1, R85-F2)", all(bad85) and parse_inventory(T85) == (["a: x"], []), str(bad85))
+NAME_I84 = "gate: the inventory is read whatever a row's spacing, and a row of another shape is refused (R84-F1)"
+NAME_I85 = ("gate: an inventory row with no outer pipe, after the table or in it, no separator, an extra pipe or another "
+            "header is refused (R85-F1, R85-F2)")
+if not PANDOC:
+    check(NAME_I84, None, NO_PANDOC)
+    check(NAME_I85, None, NO_PANDOC)
+else:
+    inv_test = parse_inventory("| Check | Found |\n|---|---|\n| a: x | R1 |\n|a: x|R2|\n|  b: y  |   R3   |\n| c | d | e |\n")
+    check(NAME_I84, inv_test == (["a: x", "a: x", "b: y"], [(6, "| c | d | e |")]), str(inv_test))
+    T85 = "| Check | Found |\n|---|---|\n| a: x | R1 |\n"  # R85-F1, R85-F2: each of these is refused, by its line
+    bad85 = [parse_inventory(t)[1] for t in (T85 + "a: x | dup |\n", T85 + "\na: x | dup |\n", T85.replace("|---|---|\n", ""),
+                                            T85.replace("| a: x | R1 |", "|| a: x | R1 |"), T85.replace("| a: x | R1 |", "| a: x | R1 ||"),
+                                            T85.replace("| Check | Found |", "| Name | Found |"))]
+    check(NAME_I85, all(bad85) and parse_inventory(T85) == (["a: x"], []), str(bad85))
 ID88 = re.compile(r"\(([^()]*\b(?:R\d+-F\d+[a-z]?|BT\d+-H\d+[a-z]?|BT-\d+|H\d+[a-z]?|Codex P\d+)\b[^()]*)\)\s*$")  # R88-F3,
 # R89-F2: a kept one, a letter suffix (BT2-H9b) included
 
@@ -1961,8 +2009,10 @@ rec_test = reconcile(["a: x (A)", "h [bash]: y (B)", "h [sh]: y (B)", "q: w (D)"
                      [("h [sh]: ", "not root")])  # R82-F1: one shell's run, the other's skipped
 check("gate: the inventory reconciliation finds a row with no record, and one a skipped block covers (BT8-H5)",
       rec_test == [("h [sh]: y (B)", [("h [sh]: y (B)", "not root")]), ("q: w (D)", None)], str(rec_test))
-if not os.path.exists(inv_path):
-    check(NAME_INV, None, "no inventory.md in this tree")
+NAME_ONE = "gate: every inventory row names one check, no placeholder (R82-F1)"
+if not os.path.exists(inv_path) or not PANDOC:
+    for name in (NAME_ONE, NAME_INV):
+        check(name, None, "no inventory.md in this tree" if PANDOC else NO_PANDOC)
 else:
     all_rows, bad_rows = parse_inventory(open(inv_path).read())  # R83-F1: every row, these two included
     rows = [r for r in all_rows if r not in (NAME_INV, NAME_WHY, NAME_LIST)]  # reconciled: not these, which print after it
@@ -1970,7 +2020,7 @@ else:
     def rows_ok(rs):  # R82-F1, R83-F1: one concrete check per row, none twice
         return not any("<" in r and ">" in r for r in rs) and len(set(rs)) == len(rs)
     dup_test = [rows_ok(all_rows + [n]) for n in (NAME_INV, NAME_WHY, NAME_LIST)] + [rows_ok(["a: x", "b: y"])]
-    check("gate: every inventory row names one check, no placeholder (R82-F1)", rows_ok(all_rows) and not bad_rows
+    check(NAME_ONE, rows_ok(all_rows) and not bad_rows
           and dup_test == [False, False, False, True], f"{[r for r in all_rows if '<' in r and '>' in r]}; "
           f"twice: {sorted({r for r in all_rows if all_rows.count(r) > 1})}; a second NAME_INV, NAME_WHY row: {dup_test}; "
           f"not rows of the table: {bad_rows}")
@@ -1980,7 +2030,9 @@ else:
             check(name, None, skip_detail(reason))
     check(NAME_INV, len(rows) > 0 and all(records for _, records in missing),
           f"{len(rows)} rows; no record and no skipped block: {[r for r, rec in missing if not rec]}")
-if os.path.exists(inv_path):
+if not os.path.exists(inv_path) or not PANDOC:
+    check(NAME_LIST, None, "no inventory.md in this tree" if PANDOC else NO_PANDOC)
+else:
     declared = re.findall(r"^(\d+) checks\.$", open(inv_path).read(), re.M)
     static, dynamic = static_names(os.path.abspath(sys.argv[0]))
     unlisted = sorted({n for n in {n for n, _, _ in CHECKED} | static if ID88.search(n) and n not in all_rows})
