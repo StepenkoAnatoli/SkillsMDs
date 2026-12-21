@@ -40,6 +40,7 @@ VALIDATE = os.environ.get("BT_VALIDATE", "quick_validate.py")
 BASE = os.environ.get("BT_BASE", "d8df47c4b4813d6de68cfd7f8154519715e0b209")
 ROOT = os.geteuid() == 0
 SYSADMIN = bool(int([l for l in open("/proc/self/status") if l.startswith("CapEff:")][0].split()[1], 16) >> 21 & 1)
+NNP0 = [l for l in open("/proc/self/status") if l.startswith("NoNewPrivs:")][0].split()[1] == "1"  # R84-F3: inherited
 os.makedirs(WORK, exist_ok=True)
 
 
@@ -480,7 +481,7 @@ got = [shim(m, DEL) for m in (4, "None")]
 check("shim: errcheck set, deleted and called, active and control", got == ["None None 1"] * 2, repr(got))
 
 # errno0: the descriptors it takes are the three lowest free once ctypes is imported (BT-1: an import can hold one)
-def errno0_want(prefix, nnp, setp=not SYSADMIN):  # what the check prints, from four opens made the same way in the same interpreter
+def errno0_want(prefix, nnp, setp=not SYSADMIN and not NNP0):  # what the check prints, from four opens made the same way in the same interpreter
     rc, out = shell("sh", f"{prefix} python3 -I -c 'import ctypes, os; print(*[os.open(\"/\", 0) for _ in range(4)])'")
     four = [int(x) for x in out.split()]
     held, nxt = four[:3], four[3]
@@ -490,13 +491,14 @@ def errno0_want(prefix, nnp, setp=not SYSADMIN):  # what the check prints, from 
                f"fd -1: -1 errno 9 | no_new_privs: {nnp} set here: {setp}"]
 
 
-for name, prefix, nnp, setp in (("errno0 check", "", not SYSADMIN, not SYSADMIN),
-                                ("errno0 check: descriptors 3 to 5 inherited (R16-F1)", "exec 3</ 4</ 5</;", not SYSADMIN, not SYSADMIN),
-                                ("errno0 check: descriptor 6 inherited (R17-F1)", "exec 6</dev/null;", not SYSADMIN, not SYSADMIN),
+NNP, SETP = NNP0 or not SYSADMIN, not SYSADMIN and not NNP0  # R84-F3: in effect after; set by the helper (not inherited)
+for name, prefix, nnp, setp in (("errno0 check", "", NNP, SETP),
+                                ("errno0 check: descriptors 3 to 5 inherited (R16-F1)", "exec 3</ 4</ 5</;", NNP, SETP),
+                                ("errno0 check: descriptor 6 inherited (R17-F1)", "exec 6</dev/null;", NNP, SETP),
                                 ("errno0 check under setpriv --no-new-privs: inherited, not set here (R7-F3)",
                                  "exec setpriv --no-new-privs", True, False),
                                 ("errno0 check as root without CAP_SYS_ADMIN (H12)",
-                                 "exec setpriv --bounding-set=-sys_admin --inh-caps=-sys_admin", True, True)):
+                                 "exec setpriv --bounding-set=-sys_admin --inh-caps=-sys_admin", True, not NNP0)):
     if not ROOT and "bounding-set" in prefix:
         check(name, None, "not root")
         continue
@@ -518,17 +520,31 @@ H9A = ("import io, sys; sys.path.insert(0, sys.argv[1]); import errno0 as m\n"  
 rc, out = run(["python3", "-I", "-c", H9A, WORK])  # BT2-H9a, and BT3-H4: nnp known after this refusal too
 check("errno0: another architecture refused, not installed answering nothing, nnp known (BT2-H9a, BT3-H4)", rc == 0
       and out.splitlines() == ["95 errno0 models x86_64 calls only, which this interpreter does not make: not installed",
-                               "False False"], repr(out))
+                               f"False {NNP0}"], repr(out))  # R84-F3: nnp as inherited
 H9B = H11.replace("ctypes.set_errno(13)", "ctypes.set_errno(1)").replace(
     'print(errno0.nnp_set, errno0.nnp, real(None).prctl(39, 0, 0, 0, 0))', 'print(errno0.nnp_set, errno0.nnp)')
 rc, out = run(["python3", "-I", "-c", H9B, WORK])
 check("errno0: a first refusal other than EACCES leaves nnp known (BT2-H9b)", rc == 0
-      and out.splitlines() == ["the filter was not installed", f"False {not SYSADMIN and False}"], repr(out))
+      and out.splitlines() == ["the filter was not installed", f"False {NNP0}"], repr(out))  # R84-F3: as inherited
+if not shutil_which("setpriv"):  # R84-F3: the two refusals with NO_NEW_PRIVS inherited, whatever this gate's own state
+    check("errno0: the refusals say NO_NEW_PRIVS as inherited, under setpriv --no-new-privs (R84-F3)", None, "no setpriv")
+else:
+    got84 = [run(["setpriv", "--no-new-privs", "python3", "-I", "-c", c, WORK]) for c in (H9A, H9B)]
+    check("errno0: the refusals say NO_NEW_PRIVS as inherited, under setpriv --no-new-privs (R84-F3)",
+          [(rc, o.splitlines()[-1:]) for rc, o in got84] == [(0, ["False True"])] * 2, str(got84))
 rc, out = run(["python3", "-I", "-c", "import fcntl, os, sys; sys.path.insert(0, sys.argv[1]); from errno0 import errno0\n"
                "fd = fcntl.fcntl(os.open('/', 0), fcntl.F_DUPFD, 20); errno0(217, 6); print(fd, len(os.listdir(fd)) > 0)",
                WORK])  # R7-F2: the duplicate os.listdir makes lands below the minimum, so the listing is not answered
 check("errno0: a duplicate below the minimum is listed, as the text says", rc == 0 and out == "20 True", repr(out))
 
+def ns_ok(rc, out, mnt):  # R84-F2: the namespace run's success, its working directory the physical one, by its repr
+    return rc == 0 and f"uid 1000 pid 3 cwd {os.path.join(mnt, 'tree')!r}" in out.splitlines() and "rc=0" in out.splitlines()
+
+
+ok84 = [ns_ok(0, f"uid 1000 pid 3 cwd {c!r}\nrc=0", m) for c, m in (("/mnt/tree", "/mnt"), ("/var/mnt/tree", "/var/mnt"),
+                                                                    ("/var/mnt/tree", "/mnt"), ("/mnt/tree", "/var/mnt"))]
+check("namespace run: success is judged by where /mnt leads, a link to /var/mnt included (R84-F2)",
+      ok84 == [True, True, False, False] and not ns_ok(1, "uid 1000 pid 3 cwd '/mnt/tree'\nrc=1", "/mnt"), str(ok84))
 # the unprivileged namespace run
 mounts_before = open("/proc/self/mountinfo").read().count(" /mnt ")
 rc, out = shell("sh", "sh ns_check.sh", env=envw())
@@ -539,7 +555,7 @@ elif "rc=126" in out and "Permission denied" in out:  # the interpreter under te
     check("namespace run", None, "uid 1000 cannot reach the interpreter under test, as the text says: " + out.splitlines()[-1])
     skip("namespace run: ", "uid 1000 cannot reach the interpreter under test (the namespace run)")
 else:
-    check("namespace run", rc == 0 and "uid 1000 pid 3 cwd '/mnt/tree'" in out and "rc=0" in out, out.replace("\n", " / "))
+    check("namespace run", ns_ok(rc, out, os.path.realpath("/mnt")), out.replace("\n", " / "))  # R84-F2: where it leads
     open(os.path.join(WORK, "ns_exe.sh"), "w").write(found["ns_check.sh"].replace(
         'print(\\"uid\\", os.getuid(), \\"pid\\", os.getpid(), \\"cwd\\", repr(os.getcwd()))', 'import sys; print(sys.executable)'))
     rc, out = shell("sh", "sh ns_exe.sh", env=envw())  # H13: the interpreter under test, not /usr/bin's
@@ -1167,8 +1183,8 @@ else:
                     f"cp -a {UVPY}/. opt/py/ && cp {WORK}/ns_check.sh tmp/ && {CHROOT} . /bin/sh -c "
                     "\"mount -t proc proc /proc; export S=/tmp/s PATH=/opt/py/bin:/usr/bin:/bin; sh /tmp/ns_check.sh\"'",
                     env=envw())
-    check("namespace run: the physical working directory, by its repr, where /mnt is a link (R47-F2)", rc == 0
-          and "uid 1000 pid 3 cwd '/var/mnt/tree'" in out and "rc=0" in out
+    check("namespace run: the physical working directory, by its repr, where /mnt is a link (R47-F2)",
+          ns_ok(rc, out, "/var/mnt")
           and "`'/var/mnt/tree'` for ostree's" in " ".join(text["references/probe-recipes.md"].split()), f"rc {rc}: {out!r}")
 # --- the fifth break test, on f532f0b (BT5), and R48-F1
 R48 = ("import ctypes, os, sys; sys.path.insert(0, sys.argv[1]); import prctl_shim as s\n"
@@ -1741,6 +1757,26 @@ def reconcile(rows, names, skipped):  # BT8-H5, R82-F1: (row, the record it gets
     return out
 
 
+def parse_inventory(md):  # R84-F1: the table's rows whatever their spacing, each cell stripped; header and separator
+    rows, bad, seen_header = [], [], False  # known by their text; any other line starting "|" that is not two cells is bad
+    for number, line in enumerate(md.splitlines(), 1):
+        if not line.lstrip().startswith("|"):
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) != 2 or not all(cells):
+            bad.append((number, line))
+        elif not seen_header and cells == ["Check", "Found"]:
+            seen_header = True
+        elif all(re.fullmatch(r":?-{3,}:?", c) for c in cells):
+            continue
+        else:
+            rows.append(cells[0])
+    return rows, bad + ([] if seen_header else [(0, "no header row | Check | Found |")])
+
+
+inv_test = parse_inventory("| Check | Found |\n|---|---|\n| a: x | R1 |\n|a: x|R2|\n|  b: y  |   R3   |\n| c | d | e |\n")
+check("gate: the inventory is read whatever a row's spacing, and a row of another shape is refused (R84-F1)",
+      inv_test == (["a: x", "a: x", "b: y"], [(6, "| c | d | e |")]), str(inv_test))
 inv_path = os.path.join(TREE, "research", "2026-12-20-pr5-break-test-gate", "inventory.md")
 NAME_INV = "gate: every inventory row printed a record, PASS, FAIL or NOT PROBED with its reason (BT8-H5)"
 NAME_WHY = "gate: every NOT PROBED record says why (R79-F1)"
@@ -1772,16 +1808,16 @@ check("gate: the inventory reconciliation finds a row with no record, and one a 
 if not os.path.exists(inv_path):
     check(NAME_INV, None, "no inventory.md in this tree")
 else:
-    all_rows = [l.split(" | ")[0][2:] for l in open(inv_path).read().splitlines()
-                if l.startswith("| ") and not l.startswith("| Check |")]  # R83-F1: every row, these two included
+    all_rows, bad_rows = parse_inventory(open(inv_path).read())  # R83-F1: every row, these two included
     rows = [r for r in all_rows if r not in (NAME_INV, NAME_WHY)]  # reconciled: not these two, which print after it
 
     def rows_ok(rs):  # R82-F1, R83-F1: one concrete check per row, none twice
         return not any("<" in r and ">" in r for r in rs) and len(set(rs)) == len(rs)
     dup_test = [rows_ok(all_rows + [n]) for n in (NAME_INV, NAME_WHY)] + [rows_ok(["a: x", "b: y"])]
-    check("gate: every inventory row names one check, no placeholder (R82-F1)", rows_ok(all_rows)
+    check("gate: every inventory row names one check, no placeholder (R82-F1)", rows_ok(all_rows) and not bad_rows
           and dup_test == [False, False, True], f"{[r for r in all_rows if '<' in r and '>' in r]}; "
-          f"twice: {sorted({r for r in all_rows if all_rows.count(r) > 1})}; a second NAME_INV, NAME_WHY row: {dup_test}")
+          f"twice: {sorted({r for r in all_rows if all_rows.count(r) > 1})}; a second NAME_INV, NAME_WHY row: {dup_test}; "
+          f"not rows of the table: {bad_rows}")
     missing = reconcile(rows, [n for n, _, _ in CHECKED], SKIPPED)
     for row, records in missing:
         for name, reason in records or []:
