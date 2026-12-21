@@ -274,12 +274,36 @@ check("code fences balanced", all(t.count("```") % 2 == 0 for t in text.values()
 _, hsep, hist = text["references/probe-recipes.md"].partition("## What #179's break tests taught")  # R73-F1: may be gone
 
 
-def table_ok(section):  # R75-F2: a header, its separator, then at least one row, each with two columns
-    lines = section.splitlines()  # R77-F3: one table, its lines contiguous: the first run of "|" lines
-    start = next((i for i, l in enumerate(lines) if l.startswith("|")), len(lines))
-    rows = list(itertools.takewhile(lambda l: l.startswith("|"), lines[start:]))
-    return (len(rows) >= 3 and all(l.count("|") == 3 for l in rows)
-            and re.fullmatch(r"\|\s*:?-{3,}:?\s*\|\s*:?-{3,}:?\s*\|", rows[1]) is not None), len(rows)
+def parse_table(text, ncols=2):  # R85-F1..F3: the one table in text: its header, its separator, then data rows, one
+    lines = text.splitlines()   # block of lines, each with one pipe at each end (taken off once) and ncols cells, none
+    start = next((k for k, l in enumerate(lines) if "|" in l), None)  # empty; any line with a pipe after it is refused
+    if start is None:
+        return None, [], [(0, "no table")]
+    end = next((k for k in range(start, len(lines)) if not lines[k].strip()), len(lines))
+    block, errors = lines[start:end], []
+
+    def cells(k, line):
+        t = line.strip()
+        if not (t.startswith("|") and t.endswith("|") and len(t) > 1):
+            errors.append((k + 1, line))
+            return None
+        c = [x.strip() for x in t[1:-1].split("|")]
+        if len(c) != ncols or not all(c):
+            errors.append((k + 1, line))
+            return None
+        return c
+    header = cells(start, block[0])
+    sep = cells(start + 1, block[1]) if len(block) > 1 else errors.append((start + 2, "no separator")) or None
+    if sep is not None and not all(re.fullmatch(r":?-{3,}:?", x) for x in sep):
+        errors.append((start + 2, block[1]))
+    rows = [c for k, line in enumerate(block[2:], start + 2) if (c := cells(k, line)) is not None]
+    errors += [(k + 1, lines[k]) for k in range(end, len(lines)) if "|" in lines[k]]  # a row cut off from the table
+    return header, rows, errors
+
+
+def table_ok(section):  # R75-F2, R77-F3, R85-F3: a header, its separator, then at least one row, two columns each, one
+    header, rows, errors = parse_table(section)  # block, nothing table-like after it
+    return (not errors and len(rows) >= 1), 2 + len(rows) if header else 0
 
 
 hist_ok, nrows = table_ok(hist)
@@ -292,6 +316,10 @@ check("history table: rows with other lines between them are not one table (R77-
       not table_ok("| a | b |\ntext\n|---|---|\npara\n| e | f |\n")[0]
       and not table_ok("| a | b |\n|---|---|\n\n| e | f |\n")[0]
       and table_ok("intro\n\n| a | b |\n|---|---|\n| e | f |\n\nafter\n")[0])
+H85 = "| Rule | Observation |\n|---|---|\n| A | happened |\n"
+check("history table: a row cut off after the table, a valid one or not, makes it not one table (R85-F3)",
+      [table_ok(t)[0] for t in (H85, H85 + "\n| B | happened |\n", H85 + "\n| B | c | d |\n", H85 + "\nafter\n")]
+      == [True, False, False, True])
 zpath, unz = os.path.join(WORK, "break-test.zip"), os.path.join(WORK, "unzipped")
 with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
     for n in text:
@@ -1757,26 +1785,20 @@ def reconcile(rows, names, skipped):  # BT8-H5, R82-F1: (row, the record it gets
     return out
 
 
-def parse_inventory(md):  # R84-F1: the table's rows whatever their spacing, each cell stripped; header and separator
-    rows, bad, seen_header = [], [], False  # known by their text; any other line starting "|" that is not two cells is bad
-    for number, line in enumerate(md.splitlines(), 1):
-        if not line.lstrip().startswith("|"):
-            continue
-        cells = [c.strip() for c in line.strip().strip("|").split("|")]
-        if len(cells) != 2 or not all(cells):
-            bad.append((number, line))
-        elif not seen_header and cells == ["Check", "Found"]:
-            seen_header = True
-        elif all(re.fullmatch(r":?-{3,}:?", c) for c in cells):
-            continue
-        else:
-            rows.append(cells[0])
-    return rows, bad + ([] if seen_header else [(0, "no header row | Check | Found |")])
+def parse_inventory(md):  # R84-F1, R85-F1, R85-F2: the inventory's one table (parse_table), its header | Check | Found |
+    header, rows, bad = parse_table(md)
+    return [r[0] for r in rows], bad + ([] if header == ["Check", "Found"] else [(0, f"the header is {header}")])
 
 
 inv_test = parse_inventory("| Check | Found |\n|---|---|\n| a: x | R1 |\n|a: x|R2|\n|  b: y  |   R3   |\n| c | d | e |\n")
 check("gate: the inventory is read whatever a row's spacing, and a row of another shape is refused (R84-F1)",
       inv_test == (["a: x", "a: x", "b: y"], [(6, "| c | d | e |")]), str(inv_test))
+T85 = "| Check | Found |\n|---|---|\n| a: x | R1 |\n"  # R85-F1, R85-F2: each of these is refused, by its line
+bad85 = [parse_inventory(t)[1] for t in (T85 + "a: x | dup |\n", T85 + "\na: x | dup |\n", T85.replace("|---|---|\n", ""),
+                                        T85.replace("| a: x | R1 |", "|| a: x | R1 |"), T85.replace("| a: x | R1 |", "| a: x | R1 ||"),
+                                        T85.replace("| Check | Found |", "| Name | Found |"))]
+check("gate: an inventory row with no outer pipe, after the table or in it, no separator, an extra pipe or another "
+      "header is refused (R85-F1, R85-F2)", all(bad85) and parse_inventory(T85) == (["a: x"], []), str(bad85))
 inv_path = os.path.join(TREE, "research", "2026-12-20-pr5-break-test-gate", "inventory.md")
 NAME_INV = "gate: every inventory row printed a record, PASS, FAIL or NOT PROBED with its reason (BT8-H5)"
 NAME_WHY = "gate: every NOT PROBED record says why (R79-F1)"
