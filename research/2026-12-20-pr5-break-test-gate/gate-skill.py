@@ -270,33 +270,69 @@ else:
           any(m[0] == "cannot read" for m in fix_real), str(fix_real))
 check("attributes: git config given in the environment does not reach the fixtures (R70-F1)",
       ("research/2026-12-20-pr5-break-test-gate/run.sh", "eol", "unspecified") in fix_envcfg, str(fix_envcfg))
-check("code fences balanced", all(t.count("```") % 2 == 0 for t in text.values()))
-def in_code(lines):  # R89-F1: each line, whether it is in a fenced block (its fences included) or indented code
-    out, fence = [], None
-    for line in lines:
-        m = re.match(r" {0,3}(`{3,}|~{3,})(.*)$", line)
+def blocks(lines):  # R89-F1, R90-F1, R90-F4: each line's block, outside of which a heading counts: "code" (a fenced
+    out, fence, html = [], None, None  # block, its fences included, or indented code), "html" (an HTML block: a comment,
+    for line in lines:                 # <pre>, <script>, <style> or <textarea> to its closing marker, any other tag to a
+        m = re.match(r" {0,3}(`{3,}|~{3,})(.*)$", line)  # blank line), or None; and the fence left open at the end
         if fence:
-            out.append(True)
+            out.append("code")
             if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not m.group(2).strip():
                 fence = None
+        elif html:
+            out.append("html")
+            if (html == "blank" and not line.strip()) or (html != "blank" and html in line.lower()):
+                html = None
         elif m:
-            out.append(True)
+            out.append("code")
             fence = m.group(1)
+        elif re.match(r" {0,3}<", line):
+            out.append("html")
+            low = line.lower()
+            ends = {"<!--": "-->", "<?": "?>", "<![cdata[": "]]>", "<!": ">"}
+            start = next((k for k in ("<!--", "<![cdata[", "<?", "<!") if low.lstrip().startswith(k)), None)
+            tag = re.match(r" {0,3}<(pre|script|style|textarea)\b", low)
+            html = ends[start] if start else f"</{tag.group(1)}>" if tag else "blank"
+            if html != "blank" and html in low[low.index("<") + (len(start) if start else 1):]:
+                html = None  # opened and closed on the same line
         else:
-            out.append(bool(line.strip()) and line.expandtabs(4).startswith("    "))
-    return out
+            out.append("code" if line.strip() and line.expandtabs(4).startswith("    ") else None)
+    return out, fence
+
+
+def in_code(lines):  # R89-F1: kept for its callers: a line in code or HTML
+    return [b is not None for b in blocks(lines)[0]]
+
+
+def fences_closed(text):  # R90-F4: every fence opened is closed, by the same character, at least as long, blanks after
+    return blocks(text.splitlines())[1] is None
+
+
+def ends_section(lines, k, where):  # R90-F2: a level-1 or level-2 heading: ATX (up to 3 spaces, then a space, a tab or
+    l = lines[k]                    # the line's end) or setext (the line under a paragraph line, of = or -)
+    if re.match(r" {0,3}#{1,2}(?:[ \t]|$)", l):
+        return k
+    if k + 1 < len(lines) and where[k + 1] is None and re.fullmatch(r" {0,3}(=+|-+)[ \t]*", lines[k + 1]) and l.strip() \
+            and not re.match(r" {0,3}(#|>|[-*+] |\d+[.)] |\|)", l):
+        return k
+    return None
 
 
 def history_section(md):  # R88-F1, R89-F1: the heading line itself, once, outside code, to the next level-2 heading
-    lines = md.splitlines(keepends=True)  # outside code; else none
-    code = in_code([l.rstrip("\n") for l in lines])
-    heads = [k for k, l in enumerate(lines) if not code[k] and re.fullmatch(r"## What #179's break tests taught[ \t]*\n?", l)]
+    lines = md.splitlines(keepends=True)  # outside code and HTML (R90-F1); else none
+    bare = [l.rstrip("\n") for l in lines]
+    where = blocks(bare)[0]
+    heads = [k for k, l in enumerate(lines) if where[k] is None and re.fullmatch(r"## What #179's break tests taught[ \t]*\n?", l)]
     if len(heads) != 1:
         return "", ""
-    nxt = next((k for k in range(heads[0] + 1, len(lines)) if not code[k] and lines[k].startswith("## ")), len(lines))
+    nxt = next((k for k in range(heads[0] + 1, len(lines)) if where[k] is None and ends_section(bare, k, where) is not None),
+               len(lines))  # R90-F2: any level-1 or level-2 heading ends it
     return "## What #179's break tests taught", "".join(lines[heads[0] + 1:nxt])
 
 
+check("code fences balanced", all(fences_closed(t) for t in text.values()), str([n for n, t in text.items() if not fences_closed(t)]))
+fc90 = [fences_closed(t) for t in ("~~~\nx\n", "````\nx\n```\n", "````\nx\n````\n", "```\nx\n~~~\n```\n", "``` a\nx\n``` b\n```\n")]
+check("code fences: one left open, or closed by a shorter or another fence, is not closed (R90-F4)",
+      fc90 == [False, False, True, True, True], str(fc90))
 hsep, hist = history_section(text["references/probe-recipes.md"])  # R73-F1: may be gone
 hs88 = [bool(history_section(t)[0]) for t in ("x\n## What #179's break tests taught\nbody\n",
         "x ## What #179's break tests taught\n", "## What #179's break tests taught, and more\n",
@@ -307,6 +343,13 @@ check("history table: its heading is the line itself, once, not the words inside
 hs89 = [history_section(t)[1] for t in (
     "intro\n\n```md\n## What #179's break tests taught\n\n| a | b |\n|---|---|\n| c | d |\n\n## Next\n```\n",
     "## What #179's break tests taught\nA\n```\n## Not a heading\n```\nB\n## Next\nC\n")]
+H90 = "## What #179's break tests taught\n"
+hs90 = [history_section(t)[1] for t in ("<details>\n" + H90 + "A\n</details>\n", "<!-- note\n" + H90 + "-->\n" + H90 + "A\n",
+        H90 + "A\n# Top\nB\n", H90 + "A\n   ## Next\nB\n", H90 + "A\n##\tNext\nB\n", H90 + "A\n\nNext\n----\nB\n",
+        H90 + "A\n\nNext\n===\nB\n", H90 + "A\n### Sub\nB\n", H90 + "| a | b |\n|---|---|\n\n---\nB\n")]
+check("history table: a heading in an HTML block is no heading, and any level-1 or level-2 heading ends the section (R90-F1, "
+      "R90-F2)", hs90 == ["", "A\n", "A\n", "A\n", "A\n", "A\n\n", "A\n\n", "A\n### Sub\nB\n",
+                          "| a | b |\n|---|---|\n\n---\nB\n"], str(hs90))
 check("history table: a heading in a code block is no heading, before it or after it (R89-F1)",
       hs89 == ["", "A\n```\n## Not a heading\n```\nB\n"], str(hs89))
 
