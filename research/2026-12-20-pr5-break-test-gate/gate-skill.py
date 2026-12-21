@@ -274,30 +274,41 @@ check("code fences balanced", all(t.count("```") % 2 == 0 for t in text.values()
 _, hsep, hist = text["references/probe-recipes.md"].partition("## What #179's break tests taught")  # R73-F1: may be gone
 
 
-def parse_table(text, ncols=2):  # R85-F1..F3: the one table in text: its header, its separator, then data rows, one
-    lines = text.splitlines()   # block of lines, each with one pipe at each end (taken off once) and ncols cells, none
-    start = next((k for k, l in enumerate(lines) if "|" in l), None)  # empty; any line with a pipe after it is refused
-    if start is None:
-        return None, [], [(0, "no table")]
-    end = next((k for k in range(start, len(lines)) if not lines[k].strip()), len(lines))
-    block, errors = lines[start:end], []
+def parse_table(text, ncols=2):  # R85-F1..F3, R86-F1, R86-F2: the one table in text, outside code: the first row that a
+    lines = text.splitlines()   # separator follows, then one block of rows, each with one pipe at each end (taken off
+    code, fence = [], None      # once) and ncols non-empty cells; text before it is free, and any line with a pipe
+    for line in lines:          # after it, outside code, is refused (a row cut off from the table)
+        m = re.match(r" {0,3}(`{3,}|~{3,})", line)
+        if fence:
+            code.append(True)
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence):
+                fence = None
+        elif m:
+            code.append(True)
+            fence = m.group(1)
+        else:
+            code.append(line.startswith("    ") or line.startswith("\t"))  # an indented code line
+    errors = []
 
-    def cells(k, line):
+    def cells(k, line, report=True):
         t = line.strip()
-        if not (t.startswith("|") and t.endswith("|") and len(t) > 1):
-            errors.append((k + 1, line))
-            return None
-        c = [x.strip() for x in t[1:-1].split("|")]
-        if len(c) != ncols or not all(c):
-            errors.append((k + 1, line))
+        c = [x.strip() for x in t[1:-1].split("|")] if t.startswith("|") and t.endswith("|") and len(t) > 1 else None
+        if c is None or len(c) != ncols or not all(c):
+            if report:
+                errors.append((k + 1, line))
             return None
         return c
-    header = cells(start, block[0])
-    sep = cells(start + 1, block[1]) if len(block) > 1 else errors.append((start + 2, "no separator")) or None
-    if sep is not None and not all(re.fullmatch(r":?-{3,}:?", x) for x in sep):
-        errors.append((start + 2, block[1]))
-    rows = [c for k, line in enumerate(block[2:], start + 2) if (c := cells(k, line)) is not None]
-    errors += [(k + 1, lines[k]) for k in range(end, len(lines)) if "|" in lines[k]]  # a row cut off from the table
+
+    def is_sep(c):
+        return c is not None and all(re.fullmatch(r":?-{3,}:?", x) for x in c)
+    start = next((k for k in range(len(lines) - 1) if not code[k] and not code[k + 1] and cells(k, lines[k], False)
+                  and not is_sep(cells(k, lines[k], False)) and is_sep(cells(k + 1, lines[k + 1], False))), None)
+    if start is None:
+        return None, [], [(0, "no table: no row followed by a separator, outside code")]
+    end = next((k for k in range(start, len(lines)) if not lines[k].strip()), len(lines))
+    header = cells(start, lines[start])
+    rows = [c for k in range(start + 2, end) if (c := cells(k, lines[k])) is not None]
+    errors += [(k + 1, lines[k]) for k in range(end, len(lines)) if "|" in lines[k] and not code[k]]
     return header, rows, errors
 
 
@@ -317,6 +328,12 @@ check("history table: rows with other lines between them are not one table (R77-
       and not table_ok("| a | b |\n|---|---|\n\n| e | f |\n")[0]
       and table_ok("intro\n\n| a | b |\n|---|---|\n| e | f |\n\nafter\n")[0])
 H85 = "| Rule | Observation |\n|---|---|\n| A | happened |\n"
+T86 = "| a | b |\n|---|---|\n| c | d |\n"  # R86-F1, R86-F2: code is not a table, prose before one is free
+got86 = [table_ok(t)[0] for t in (T86, "text\n\n" + "".join("    " + l + "\n" for l in T86.splitlines()),
+                                  "text\n\n```\n" + T86 + "```\n", "~~~md\n" + T86 + "~~~\n",
+                                  "Columns are A | B.\n\n" + T86, T86 + "\n```\n| x | y |\n```\n", T86 + "\nx | y\n")]
+check("history table: a table in code is no table, prose with a pipe before it is free, code after it is (R86-F1, R86-F2)",
+      got86 == [True, False, False, False, True, True, False], str(got86))
 check("history table: a row cut off after the table, a valid one or not, makes it not one table (R85-F3)",
       [table_ok(t)[0] for t in (H85, H85 + "\n| B | happened |\n", H85 + "\n| B | c | d |\n", H85 + "\nafter\n")]
       == [True, False, False, True])
