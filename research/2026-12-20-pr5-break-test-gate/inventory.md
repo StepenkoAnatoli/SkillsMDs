@@ -114,8 +114,8 @@ Each row is one check in `gate-skill.py`, named by the identifier of the finding
 | run-contained.sh: a second run on a cgroup a run holds is refused, and the first's result is its own (BT8-H7) | BT8-H7: break test 8, on 34f4db5 |
 | run-contained.sh: a count left by tasks exited and not reaped is said so, not as a process running (BT8-H8) | BT8-H8: break test 8, on 34f4db5 |
 | gate: started with env -i in the default btgate cgroup, it still finds it (the env -i run of BT8-H1's fix) | the env -i run of BT8-H1's fix, on 8ae0a2b |
-| gate: a NOT PROBED record with no reason is found, one with a reason is not (R79-F1) | R79-F1: GPT round 79, on bbfa1e2 |
+| gate: a NOT PROBED record with no reason is found, one with a reason is not (R79-F1) | R79-F1: GPT round 79, on bbfa1e2; None, R81-F1: GPT round 81, on 90d3bd9 |
 | gate: every NOT PROBED record says why (R79-F1) | R79-F1: GPT round 79, on bbfa1e2 |
-| gate: a skipped block's empty reason stays empty through its prefix, and is found (R80-F1) | R80-F1: GPT round 80, on 4d624a2 |
+| gate: a skipped block's empty reason stays empty through its prefix, and is found (R80-F1) | R80-F1: GPT round 80, on 4d624a2; None, R81-F1: GPT round 81, on 90d3bd9 |
 | run-contained.sh: a lock it cannot open is 9, NOT RUN CONTAINED, under dash and bash (R80-F2) | R80-F2: GPT round 80, on 4d624a2 |
 | namespace run: a setup that fails is NOT PROBED, exit 4, and runs nothing after it (R80-F3) | R80-F3: GPT round 80, on 4d624a2 |

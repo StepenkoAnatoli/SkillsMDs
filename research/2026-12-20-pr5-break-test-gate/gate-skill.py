@@ -1734,20 +1734,25 @@ NAME_INV = "gate: every inventory row printed a record, PASS, FAIL or NOT PROBED
 NAME_WHY = "gate: every NOT PROBED record says why (R79-F1)"
 
 
+def has_reason(x):  # R81-F1: None is no reason (str(None) is "None"), nor is an empty or blank text
+    return x is not None and bool(str(x).strip())
+
+
 def unreasoned(records):  # R79-F1: the NOT PROBED records with no reason
-    return [n for n, ok, d in records if ok is None and not str(d).strip()]
+    return [n for n, ok, d in records if ok is None and not has_reason(d)]
 
 
 def skip_detail(reason):  # R80-F1: a skipped block's reason, checked before its prefix: none stays empty
-    return f"not run: {reason}" if str(reason).strip() else ""
+    return f"not run: {reason}" if has_reason(reason) else ""
 
 
-why_test = unreasoned([("a", None, "not root"), ("b", None, ""), ("c", None, "  "), ("d", True, ""), ("e", False, "")])
-check("gate: a NOT PROBED record with no reason is found, one with a reason is not (R79-F1)", why_test == ["b", "c"],
+why_test = unreasoned([("a", None, "not root"), ("b", None, ""), ("c", None, "  "), ("d", True, ""), ("e", False, ""),
+                       ("f", None, None)])  # R81-F1: None too
+check("gate: a NOT PROBED record with no reason is found, one with a reason is not (R79-F1)", why_test == ["b", "c", "f"],
       str(why_test))
-via_skip = unreasoned([(n, None, skip_detail(r)) for n, r in (("x", ""), ("y", "   "), ("z", "not root"))])
-check("gate: a skipped block's empty reason stays empty through its prefix, and is found (R80-F1)", via_skip == ["x", "y"],
-      str(via_skip))
+via_skip = unreasoned([(n, None, skip_detail(r)) for n, r in (("x", ""), ("y", "   "), ("z", "not root"), ("w", None))])
+check("gate: a skipped block's empty reason stays empty through its prefix, and is found (R80-F1)",
+      via_skip == ["x", "y", "w"], str(via_skip))  # R81-F1: a reason of None, as "not run: None", passed before
 rec_test = reconcile(["a: x (A)", "h [<shell>]: y (B)", "h [<shell>]: z (C)", "q: w (D)"], ["a: x (A)", "h [bash]: y (B)"],
                      [("h [sh]: ", "not root")])
 check("gate: the inventory reconciliation finds a row with no record, and one a skipped block covers (BT8-H5)",
