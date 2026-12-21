@@ -44,14 +44,22 @@ os.makedirs(WORK, exist_ok=True)
 
 
 def own_cgroup():  # BT8-H1: the cgroup run-contained.sh runs this gate in (its BT_IN_CGROUP, any name, v1 or v2),
-    cg = os.environ.get("BT_IN_CGROUP")  # when the gate is listed in it, else None
-    if not cg:
-        return None
-    try:
-        with open(os.path.join(cg, "cgroup.procs")) as f:  # one it cannot see (a namespace hid it) is None
-            return cg if str(os.getpid()) in f.read().split() else None
-    except OSError:
-        return None
+    cgs = [os.environ.get("BT_IN_CGROUP")]  # when the gate is listed in it, else None; with BT_IN_CGROUP gone (env -i),
+    try:  # the default one, a v1 pids cgroup named btgate..., as /proc/self/cgroup names it
+        for line in open("/proc/self/cgroup"):
+            _, ctl, path = line.rstrip("\n").split(":", 2)
+            if "pids" in ctl.split(",") and os.path.basename(path).startswith("btgate"):
+                cgs.append(os.path.join("/sys/fs/cgroup/pids", path.lstrip("/")))
+    except (OSError, ValueError):
+        pass
+    for cg in filter(None, cgs):
+        try:
+            with open(os.path.join(cg, "cgroup.procs")) as f:  # one it cannot see (a namespace hid it) is not it
+                if str(os.getpid()) in f.read().split():
+                    return cg
+        except OSError:
+            pass
+    return None
 
 
 def ancestors():  # the gate's own parents (run-contained.sh's shell, a wrapper that did not exec): not leftovers
@@ -1613,6 +1621,14 @@ check("gate: a recipe not found once stops it, its summary printed, exit 1 (R72-
 check("hide.sh: nothing left mounted here", open("/proc/self/mountinfo").read().count(" overlay ") == overlays_before
       and os.stat("/usr/bin").st_dev == HOST_DEV and run(["factor", "6"])[1] == "6: 2 3")
 
+NAME_ENVI = "gate: started with env -i in the default btgate cgroup, it still finds it (the env -i run of BT8-H1's fix)"
+here = own_cgroup()
+if not here or not os.path.basename(here).startswith("btgate") or "/sys/fs/cgroup/pids/" not in here:
+    check(NAME_ENVI, None, f"not run contained in a btgate cgroup on /sys/fs/cgroup/pids ({here})")
+else:  # the gate's own own_cgroup(), with no environment at all: BT_IN_CGROUP gone
+    src_oc = re.search(r"\ndef own_cgroup\(.*?\n\n\n", open(os.path.abspath(sys.argv[0])).read(), re.S).group(0)
+    rc_e, out_e = run(["env", "-i", "/usr/bin/python3", "-I", "-c", "import os\n" + src_oc + "print(own_cgroup())"])
+    check(NAME_ENVI, (rc_e, out_e) == (0, here), f"{rc_e} {out_e!r}, want {here!r}")
 NAME_H7 = "run-contained.sh: a second run on a cgroup a run holds is refused, and the first's result is its own (BT8-H7)"
 NAME_H8 = "run-contained.sh: a count left by tasks exited and not reaped is said so, not as a process running (BT8-H8)"
 cg7 = f"/sys/fs/cgroup/pids/rc-selftest-{os.getpid()}-{os.urandom(4).hex()}"
