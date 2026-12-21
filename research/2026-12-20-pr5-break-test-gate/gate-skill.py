@@ -8,10 +8,12 @@ import shutil
 from shutil import which as shutil_which
 
 results = []  # R74-F1: first, with the functions below, so even the setup ends in a FAIL and the summary
+CHECKED, SKIPPED = [], []  # BT8-H5: the names checked, and the blocks skipped (their head, the reason), for the inventory
 
 
 def check(name, ok, detail=""):
     results.append(ok)
+    CHECKED.append(name)
     word = "PASS" if ok is True else "NOT PROBED" if ok is None else "FAIL"
     print(f"CHECK {name}: {word} {detail}".rstrip(), flush=True)
 
@@ -41,17 +43,15 @@ SYSADMIN = bool(int([l for l in open("/proc/self/status") if l.startswith("CapEf
 os.makedirs(WORK, exist_ok=True)
 
 
-def own_cgroup():  # the pids cgroup this gate runs in, when it is one of run-contained.sh's (btgate...), else None
+def own_cgroup():  # BT8-H1: the cgroup run-contained.sh runs this gate in (its BT_IN_CGROUP, any name, v1 or v2),
+    cg = os.environ.get("BT_IN_CGROUP")  # when the gate is listed in it, else None
+    if not cg:
+        return None
     try:
-        for line in open("/proc/self/cgroup"):
-            _, ctl, path = line.rstrip("\n").split(":", 2)
-            if "pids" in ctl.split(",") and os.path.basename(path).startswith("btgate"):
-                cg = os.path.join("/sys/fs/cgroup/pids", path.lstrip("/"))
-                with open(os.path.join(cg, "cgroup.procs")):  # one it cannot see (a namespace hid it) is None
-                    return cg
+        with open(os.path.join(cg, "cgroup.procs")) as f:  # one it cannot see (a namespace hid it) is None
+            return cg if str(os.getpid()) in f.read().split() else None
     except OSError:
-        pass
-    return None
+        return None
 
 
 def ancestors():  # the gate's own parents (run-contained.sh's shell, a wrapper that did not exec): not leftovers
@@ -104,6 +104,15 @@ def shell(sh, script, env=None, cwd=None):
     return run([sh, "-c", script], env=env, cwd=cwd)
 
 
+def skip(head, reason):  # BT8-H5: a block not run; each inventory row under this head gets its NOT PROBED at the end
+    SKIPPED.append((head, reason))
+
+
+check("gate: run contained, it knows its cgroup, so a timed-out command's leftovers stop it (BT8-H1)",
+      True if own_cgroup() else None, own_cgroup() or "not run contained (no BT_IN_CGROUP that lists it): a timed-out "
+      "command's descendants that left its session are not looked for")
+
+
 def envw(**kw):
     e = dict(os.environ, S=WORK)
     e.update(kw)
@@ -151,7 +160,23 @@ def attr_mismatches(tree, env=None, walk=os.walk):  # the files git must keep LF
     return [g for g in got if g not in want] + [w for w in want if w not in got]
 
 
-bad_attrs = attr_mismatches(TREE)
+def git_env(home, inherit={}):  # R69-F1, R70-F1, BT8-H2: no user, system, XDG or environment git setting reaches it
+    os.makedirs(home, exist_ok=True)
+    e = {k: v for k, v in dict(os.environ, **inherit).items() if not k.startswith("GIT_")}
+    e.update(HOME=home, XDG_CONFIG_HOME=home, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_ATTR_NOSYSTEM="1")
+    return e
+
+
+def info_attrs(repo, env):  # BT8-H2: the clone's own $GIT_DIR/info/attributes outranks .gitattributes: any rule there
+    rc, gd = run(["git", "-C", repo, "rev-parse", "--absolute-git-dir"], env=env)
+    f = os.path.join(gd, "info", "attributes")
+    rules = [l for l in open(f).read().splitlines() if l.strip() and not l.lstrip().startswith("#")] if (
+        rc == 0 and os.path.exists(f)) else []
+    return [("info/attributes", "rule", l) for l in rules] + ([("git rev-parse", str(rc), gd)] if rc else [])
+
+
+MAIN_GIT = git_env(os.path.join(WORK, "attr-main-home"))
+bad_attrs = info_attrs(TREE, MAIN_GIT) + attr_mismatches(TREE, MAIN_GIT)
 check(".gitattributes keeps the skill and the kept gate LF, as git applies it to each file (R65-F1, R66-F1)",
       bad_attrs == [], str(bad_attrs[:4]))
 
@@ -161,11 +186,7 @@ def attr_fixture(name, rule, extra, inherit={}):  # R68-F1: rounds 65 to 67's co
     gate = os.path.join(repo, "research", "2026-12-20-pr5-break-test-gate")
     os.makedirs(os.path.join(repo, "break-test-20261006T054659Z-1-001", "break-test"), exist_ok=True)
     os.makedirs(gate, exist_ok=True)
-    home = os.path.join(WORK, "attr-home")  # R69-F1: no user, system or XDG config or attributes reach the fixtures
-    os.makedirs(home, exist_ok=True)
-    fenv = {k: v for k, v in dict(os.environ, **inherit).items() if not k.startswith("GIT_")}  # R70-F1: no GIT_CONFIG_*
-    fenv.update(HOME=home, XDG_CONFIG_HOME=home, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",  # or other
-                GIT_ATTR_NOSYSTEM="1")  # git setting from the environment either
+    fenv = git_env(os.path.join(WORK, "attr-home"), inherit)  # R69-F1, R70-F1: no user, system or environment setting
     run(["git", "init", "-q", repo], env=fenv)
     with open(os.path.join(repo, ".gitattributes"), "w") as f:
         f.write("break-test-20261006T054659Z-1-001/** text eol=lf\n" + rule)
@@ -193,6 +214,26 @@ with open(envattrs, "w") as f:
 fix_envcfg = attr_fixture("envcfg", "# " + GATE_RULE, [("run.sh", "echo x\n")],  # R70-F1: config from the environment
                           {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.attributesFile",
                            "GIT_CONFIG_VALUE_0": envattrs, "GIT_CONFIG_PARAMETERS": f"'core.attributesFile={envattrs}'"})
+
+uh = os.path.join(WORK, "bt8h2-home")  # BT8-H2: a user's attributes file, as the main check would have read it
+os.makedirs(os.path.join(uh, ".config", "git"), exist_ok=True)
+with open(os.path.join(uh, ".config", "git", "attributes"), "w") as f:
+    f.write("* text eol=lf\n")
+off_repo = os.path.join(WORK, "attr-commented")
+leak = attr_mismatches(off_repo, {k: v for k, v in dict(os.environ, HOME=uh).items() if k != "XDG_CONFIG_HOME"})
+iso = attr_mismatches(off_repo, git_env(os.path.join(WORK, "attr-h2-home"), {"HOME": uh}))
+info_repo = os.path.join(WORK, "attr-info")
+attr_fixture("info", GATE_RULE, [("run.sh", "echo x\n")])
+os.makedirs(os.path.join(info_repo, ".git", "info"), exist_ok=True)
+with open(os.path.join(info_repo, ".git", "info", "attributes"), "w") as f:
+    f.write("# a comment\nresearch/** -text\n")
+info = info_attrs(info_repo, MAIN_GIT)
+NAME_H2 = "attributes: the main check reads no user's attributes, and reports the clone's info/attributes (BT8-H2)"
+if leak != []:  # the control: without the isolation the user's file does reach git, so the case is real here
+    check(NAME_H2, None, f"a user's attributes file did not reach git here: {leak[:2]}")
+else:
+    check(NAME_H2, ("research/2026-12-20-pr5-break-test-gate/run.sh", "eol", "unspecified") in iso
+          and info == [("info/attributes", "rule", "research/** -text")], f"{iso[:2]} {info}")
 
 
 def failing_walk(top, onerror=None):  # R75-F1 stand-in for root, who can read any directory: sub cannot be read
@@ -479,8 +520,10 @@ mounts_before = open("/proc/self/mountinfo").read().count(" /mnt ")
 rc, out = shell("sh", "sh ns_check.sh", env=envw())
 if not ROOT and "Operation not permitted" in out:
     check("namespace run", None, "not root: unshare refused, as the text says")
+    skip("namespace run: ", "not root: unshare refused (the namespace run)")  # BT8-H5: each of its rows gets a record
 elif "rc=126" in out and "Permission denied" in out:  # the interpreter under test is where uid 1000 cannot reach it
     check("namespace run", None, "uid 1000 cannot reach the interpreter under test, as the text says: " + out.splitlines()[-1])
+    skip("namespace run: ", "uid 1000 cannot reach the interpreter under test (the namespace run)")
 else:
     check("namespace run", rc == 0 and "uid 1000 pid 3 cwd '/mnt/tree'" in out and "rc=0" in out, out.replace("\n", " / "))
     open(os.path.join(WORK, "ns_exe.sh"), "w").write(found["ns_check.sh"].replace(
@@ -721,6 +764,7 @@ for sh in ("bash", "sh"):
     rc, out, said = hide(sh, "hide.sh unshare", PROBE, **VENV)
     if not ROOT and rc == 4 and any("NOT PROBED" in l for l in said):
         check(f"hide.sh [{sh}]", None, "not root: " + said[-1])
+        skip(f"hide.sh [{sh}]: ", "not root (the hide.sh runs under " + sh + ")")  # BT8-H5
         continue
     check(f"hide.sh [{sh}]: absent, its neighbour and the venv as before", rc == 0 and out == [
         "none", "None True", "config read", "abs 127"] and len(said) == 1 and RUNNING.fullmatch(said[0]) is not None,
@@ -941,6 +985,7 @@ for case, setup in (("a, a read-only bind stacked on the mount", "mount --bind d
                     ("b, a read-only filesystem under a rw mount", "mount -o remount,ro d && mount -o remount,bind,rw d")):
     if not ROOT:
         check(f"hide.sh: ro kept, case {case} (BT3-H1)", None, "not root")
+        check(f"hide.sh: ro kept, case {case}, hidden and in the control (BT3-H1)", None, "not root")  # BT8-H5
         continue
     got = []
     for args in ("", "-n"):
@@ -996,7 +1041,9 @@ check("shim: the log is a path name, not a file, as the text says (R43-F1)", rc 
 check("shim: the comment says a path name, not a file (R44-F1)", "the same file for the whole process"
       not in text["references/probe-recipes.md"] and "the same pathname for the whole process" in text["references/probe-recipes.md"])
 if not ROOT:
-    for n in ("owner and mode kept (BT4-H1)", "a covered mount's options not taken (BT4-H2)", "a colon refused (BT4-H3)",
+    for n in ("owner and mode kept, hidden and in the control, umask 022 and 077 (BT4-H1)",  # BT8-H5: the run's names
+              "a covered mount's options not taken, ro kept, hidden and in the control (BT4-H2)",
+              "a colon in the directory's name is NOT PROBED, hidden and in the control (BT4-H3)",
               "a missing chown or chmod is NOT PROBED (BT4-H1)"):
         check("hide.sh: " + n, None, "not root")
 else:
@@ -1107,7 +1154,8 @@ check("shim: a forked child starts from its parent's LOG_LOST, as the text says 
       and [l for l in out.splitlines() if not l.startswith("prctl_shim: ")] == ["child 1", "parent 1"]
       and "a forked child starting from its parent's count" in " ".join(text["references/probe-recipes.md"].split()), repr(out))
 if not ROOT:
-    for n in ("nosymfollow kept (BT5-H1)", "a double quote in a name is NOT PROBED (BT5-H3)", "an S with a comma is NOT PROBED (BT5-H3)"):
+    for n in ("nosymfollow kept, hidden and in the control (BT5-H1)",  # BT8-H5: the run's names
+              "a double quote in a name is NOT PROBED, hidden and in the control (BT5-H3)", "an S with a comma is NOT PROBED (BT5-H3)"):
         check("hide.sh: " + n, None, "not root")
 else:
     ns5 = os.path.join(WORK, "bt5ns")
@@ -1270,8 +1318,15 @@ look = [l for l in found["hide.sh"].splitlines() if "type -P" in l][0]
 look = look[:look.index("> /dev/null")].strip()  # the lookup as written, with its own assignments and options
 e7 = {k: v for k, v in envw(HOME=h7, SSH_CLIENT="10.0.0.1 1 22", PATH="/usr/bin:/bin").items() if k != "SHLVL"}
 rc, out = run(["sh", "-c", f'_hide_tool=ls; {look}'], env=e7)
-check("hide.sh: the last lookup reads no bashrc, under ssh with SHLVL unset (BT7-H1)", rc == 0 and out.endswith("/ls")
-      and "no bashrc (`--norc`" in flat7, f"rc {rc}: {out!r} from {look!r}")
+rc_c, out_c = run(["sh", "-c", f'_hide_tool=ls; {look.replace(" --norc", "")}'], env=e7)  # BT8-H3: the control
+NAME_BT7H1 = "hide.sh: the last lookup reads no bashrc, under ssh with SHLVL unset (BT7-H1)"
+if " --norc" not in look:
+    check(NAME_BT7H1, False, f"no --norc in the lookup: {look!r}")
+elif rc_c == 0 and out_c.endswith("/ls"):  # without --norc the bashrc's type did not answer: the case is not made here
+    check(NAME_BT7H1, None, f"this bash reads no bashrc under ssh (without --norc: rc {rc_c}: {out_c!r})")
+else:
+    check(NAME_BT7H1, rc == 0 and out.endswith("/ls") and "no bashrc (`--norc`" in flat7, f"rc {rc}: {out!r} from {look!r}"
+          f"; without --norc: rc {rc_c}: {out_c!r}")
 rc, out = run(["bash", f"{WORK}/hide.sh", "-n", "unshare", "true"], env=dict(envw(), POSIXLY_CORRECT="1", **{"BASH_FUNC_exec%%": "() { :; }"}))
 check("hide.sh: bash refusing its environment leaves no hide: line, read as NOT PROBED, as the text says (BT7-H2)",
       rc == 2 and not any(l.startswith("hide:") for l in out.splitlines())
@@ -1301,18 +1356,22 @@ def left_behind(rc, out, mark):  # R60-F1: a 9 for a process left, not a refusal
 check("run-contained.sh: a refusal before the run is not taken for a process left (R60-F1)",
       not left_behind(9, "NOT RUN CONTAINED: /x holds 1 processes already, in it or in a cgroup below it", "/")
       and left_behind(9, "rc=0 left=1 peak=3\nLEFT RUNNING (in /x itself; the rest are in cgroups below it):\nsleep 30", "/"))
-if not os.path.exists(rcw):
-    check("run-contained.sh: the command's status, 9 for a process left (R56-F1)", False, "not in this tree")
+R56 = "run-contained.sh: the command's status, 9 for a process left, the command having run (R56-F1, R60-F1)"
+if not os.path.exists(rcw):  # BT8-H5: the same name in every branch, and the block's other rows NOT PROBED by skip()
+    check(R56, False, "not in this tree")
+    skip("run-contained.sh: ", "not in this tree")
 elif "BT_CGROUP" not in open(rcw).read():  # one that ignores it would run these in the cgroup the gate runs in
-    check("run-contained.sh: the command's status, 9 for a process left (R56-F1)", False, "it takes no BT_CGROUP: not run")
+    check(R56, False, "it takes no BT_CGROUP: not run")
+    skip("run-contained.sh: ", "it takes no BT_CGROUP: not run")
 elif not ROOT:
-    check("run-contained.sh: the command's status, 9 for a process left (R56-F1)", None, "not root")
+    check(R56, None, "not root")
+    skip("run-contained.sh: ", "not root")
 else:
     cg = f"/sys/fs/cgroup/pids/btgate-selftest-{os.getpid()}-{os.urandom(4).hex()}"  # R57-F1: its own, made here
     try:
         os.mkdir(cg)  # fails if it exists: never a cgroup this check did not make
     except OSError as error:
-        check("run-contained.sh: the command's status, 9 for a process left (R56-F1)", None, f"no cgroup of its own: {error}")
+        check(R56, None, f"no cgroup of its own: {error}")
     else:
         def settled():  # pids.current drops a moment after a process is reaped: wait for 0 before each run
             for _ in range(50):
@@ -1321,10 +1380,13 @@ else:
                 time.sleep(0.1)
         mark = os.path.join(WORK, "left-ran")
         outs = []
-        for c in ("exit 0", "exit 1", "exit 7", 'echo ran > "$0"; sleep 30 & exit 0'):
-            settled()
-            outs.append(run(["sh", rcw, os.devnull, "sh", "-c", c, mark], env=envw(BT_CGROUP=cg)))  # argv: paths as they are
-        got = [rc for rc, _ in outs[:3]] + [left_behind(*outs[3], mark)]
+        try:  # BT8-H4: a cgroup made but not usable (no pids.current) is NOT PROBED, not a crash
+            for c in ("exit 0", "exit 1", "exit 7", 'echo ran > "$0"; sleep 30 & exit 0'):
+                settled()
+                outs.append(run(["sh", rcw, os.devnull, "sh", "-c", c, mark], env=envw(BT_CGROUP=cg)))  # argv: as they are
+        except OSError as error:
+            outs = error
+        got = [rc for rc, _ in outs[:3]] + [left_behind(*outs[3], mark)] if isinstance(outs, list) else [f"{outs}"]
         try:
             for p in open(os.path.join(cg, "cgroup.procs")).read().split():
                 os.kill(int(p), 9)  # the sleep this check started, in the cgroup it made
@@ -1335,8 +1397,10 @@ else:
             os.rmdir(cg)
         except OSError as error:
             got.append(f"cleanup: {error}")
-        check("run-contained.sh: the command's status, 9 for a process left, the command having run (R56-F1, R60-F1)",
-              got == [0, 1, 7, True], f"{got} {outs[3]!r}")
+        if isinstance(outs, list):
+            check(R56, got == [0, 1, 7, True], f"{got} {outs[3]!r}")
+        else:
+            check(R56, None, f"its cgroup {cg} is not usable: {outs}")
     fake = os.path.join(WORK, "fakecg")  # R57-F2, R57-F3, R58-F1: a directory standing in for the cgroup files
     for sub in ("f2", "f3", "f4", "f5", "f6", "f7", "f8"):
         os.makedirs(os.path.join(fake, sub), exist_ok=True)
@@ -1486,27 +1550,36 @@ def contained_checks(cgroot):  # R77-F1, R77-F2: one (name, ok, detail) for ever
     for i, (name, cmd, wrap, judge) in enumerate(CONTAINED):
         harness = os.path.join(WORK, f"timeout-harness-{i}.py")
         with open(harness, "w") as f:
-            f.write("import os, subprocess, sys, time\nresults = []\nWORK = os.getcwd()\n" + "".join(parts) +
+            f.write("import os, subprocess, sys, time\nresults, CHECKED = [], []\nWORK = os.getcwd()\n" + "".join(parts) +
                     f"print(run(['sh', '-c', {cmd!r}], timeout=1))\n")
-        cgs = os.path.join(cgroot, f"btgate-selftest-{os.getpid()}-{os.urandom(4).hex()}")
+        cgs = os.path.join(cgroot, f"rc-selftest-{os.getpid()}-{os.urandom(4).hex()}")  # BT8-H1: not named btgate
         try:
             os.mkdir(cgs)  # fails if it exists: never a cgroup this check did not make
         except OSError as error:
             out.append((name, None, f"no cgroup of its own: {error}"))
             continue
         argv = ["/usr/bin/python3", "-I", harness]
-        if wrap:  # a parent in the same cgroup that waits for the gate, as in the uid 1000 run
-            argv = ["sh", "-c", '"$@"; exit $?', "sh"] + argv
+        if wrap:  # BT8-H6: two parents in the same cgroup that wait for the gate, so one level is not enough
+            argv = ["sh", "-c", 'sh -c \'"$@"; exit $?\' sh "$@"; exit $?', "sh"] + argv
         logp = os.path.join(WORK, f"timeout-harness-{i}.log")
-        rc_s, _ = run(["sh", rcw, logp] + argv, env=envw(BT_CGROUP=cgs), timeout=60)
-        for q in open(os.path.join(cgs, "cgroup.procs")).read().split():
-            os.kill(int(q), 9)  # what the harness left, in the cgroup made here
-        for _ in range(50):
-            if open(os.path.join(cgs, "pids.current")).read().strip() == "0":
-                break
-            time.sleep(0.1)
-        os.rmdir(cgs)
-        log = open(logp).read()
+        said = ""
+        try:  # BT8-H4: a cgroup made but not usable, or a wrapper that refused before its log, is NOT PROBED, not a crash
+            rc_s, said = run(["sh", rcw, logp] + argv, env=envw(BT_CGROUP=cgs), timeout=60)
+            for q in open(os.path.join(cgs, "cgroup.procs")).read().split():
+                os.kill(int(q), 9)  # what the harness left, in the cgroup made here
+            for _ in range(50):
+                if open(os.path.join(cgs, "pids.current")).read().strip() == "0":
+                    break
+                time.sleep(0.1)
+            log = open(logp).read()
+        except OSError as error:
+            out.append((name, None, f"not run contained in {cgs}: {error}; the wrapper said {said[-200:]!r}"))
+            continue
+        finally:
+            try:
+                os.rmdir(cgs)
+            except OSError:
+                pass
         out.append((name, judge(rc_s, log), f"rc {rc_s}: {log[-200:]!r}"))
     return out
 
@@ -1517,11 +1590,18 @@ nocg_root = os.path.join(WORK, "no-cgroup-hierarchy-here")
 nocg = contained_checks(nocg_root)
 check("gate: each contained timeout check is recorded, NOT PROBED with its reason when it cannot run (R77-F1, R77-F2)",
       [n for n, *_ in nocg] == [n for n, *_ in CONTAINED] and all(ok is None for _, ok, _ in nocg)
-      and all(d.startswith("no cgroup of its own: [Errno 2] ") and f"'{nocg_root}/btgate-selftest-" in d
+      and all(d.startswith("no cgroup of its own: [Errno 2] ") and f"'{nocg_root}/rc-selftest-" in d
               if CONTAINED_CAN_RUN else d == CONTAINED_NEEDS for _, _, d in nocg), str(nocg))  # R78-F1: the reason too
+plain_root = os.path.join(WORK, "a-plain-directory")  # BT8-H4: a cgroup root that exists and is not one
+os.makedirs(plain_root, exist_ok=True)
+plain = contained_checks(plain_root)
+check("gate: a cgroup it makes but cannot use is NOT PROBED for each contained check, with the reason (BT8-H4)",
+      [n for n, *_ in plain] == [n for n, *_ in CONTAINED] and all(ok is None for _, ok, _ in plain)
+      and all(f"not run contained in {plain_root}/rc-selftest-" in d and "NOT RUN CONTAINED: no cgroup at" in d
+              if CONTAINED_CAN_RUN else d == CONTAINED_NEEDS for _, _, d in plain), str(plain))
 NAME_NOCG = "gate: a btgate cgroup a namespace hides is no cgroup, so a timeout cannot stop the gate on it (the no-cgroup run)"
 if not ROOT or own_cgroup() is None:
-    check(NAME_NOCG, None, "needs root and a btgate cgroup it runs in (run contained)")
+    check(NAME_NOCG, None, "needs root and a cgroup it runs in (run contained, BT_IN_CGROUP)")
 else:  # the gate's own own_cgroup(), in a mount namespace whose /sys/fs/cgroup is an empty tmpfs
     src_oc = re.search(r"\ndef own_cgroup\(.*?\n\n\n", open(os.path.abspath(sys.argv[0])).read(), re.S).group(0)
     rc_n, out_n = run(["unshare", "-m", "sh", "-c", 'mount -t tmpfs none /sys/fs/cgroup && exec "$@"', "sh",
@@ -1532,5 +1612,104 @@ check("gate: a recipe not found once stops it, its summary printed, exit 1 (R72-
           for _, rc, last, tb in got72), str(got72))
 check("hide.sh: nothing left mounted here", open("/proc/self/mountinfo").read().count(" overlay ") == overlays_before
       and os.stat("/usr/bin").st_dev == HOST_DEV and run(["factor", "6"])[1] == "6: 2 3")
+
+NAME_H7 = "run-contained.sh: a second run on a cgroup a run holds is refused, and the first's result is its own (BT8-H7)"
+NAME_H8 = "run-contained.sh: a count left by tasks exited and not reaped is said so, not as a process running (BT8-H8)"
+cg7 = f"/sys/fs/cgroup/pids/rc-selftest-{os.getpid()}-{os.urandom(4).hex()}"
+cg8 = f"/sys/fs/cgroup/pids/rc-selftest-{os.getpid()}-{os.urandom(4).hex()}"
+h78 = CONTAINED_NEEDS
+if CONTAINED_CAN_RUN:
+    try:  # BT8-H4, the class: cgroups of its own, or NOT PROBED with the reason
+        os.mkdir(cg7)
+        try:
+            os.mkdir(cg8)
+        except OSError:
+            os.rmdir(cg7)
+            raise
+        h78 = None
+    except OSError as error:
+        h78 = f"no cgroup of its own: {error}"
+if h78:
+    check(NAME_H7, None, h78)
+    check(NAME_H8, None, h78)
+else:
+    d7 = os.path.join(WORK, "bt8h7")
+    os.makedirs(os.path.join(d7, "shim"), exist_ok=True)
+    fifo, ready = os.path.join(d7, "fifo"), os.path.join(d7, "ready")
+    for f in (fifo, ready):
+        if os.path.lexists(f):
+            os.unlink(f)
+    os.mkfifo(fifo)
+    with open(os.path.join(d7, "shim", "mktemp"), "w") as f:  # run A waits here, past its checks, until B has tried
+        f.write(f'#!/bin/sh\n: > {shlex.quote(ready)}\ncat {shlex.quote(fifo)} > /dev/null\nexec /usr/bin/mktemp "$@"\n')
+    os.chmod(os.path.join(d7, "shim", "mktemp"), 0o755)
+    a7 = subprocess.Popen(["sh", rcw, os.path.join(d7, "a.log"), "true"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          text=True, stdin=subprocess.DEVNULL, start_new_session=True,
+                          env=envw(BT_CGROUP=cg7, PATH=os.path.join(d7, "shim") + ":" + os.environ["PATH"]))
+    for _ in range(300):
+        if os.path.exists(ready) or a7.poll() is not None:
+            break
+        time.sleep(0.05)
+    rc_b, out_b = run(["sh", rcw, os.path.join(d7, "b.log"), "sleep", "3"], env=envw(BT_CGROUP=cg7), timeout=30)
+    if os.path.exists(ready):
+        with open(fifo, "w") as f:
+            f.write("go\n")
+    out_a = a7.communicate(timeout=60)[0]
+    for q in open(os.path.join(cg7, "cgroup.procs")).read().split():
+        os.kill(int(q), 9)  # B's sleep, had B run anyway
+    for _ in range(50):
+        if open(os.path.join(cg7, "pids.current")).read().strip() == "0":
+            break
+        time.sleep(0.1)
+    os.rmdir(cg7)
+    check(NAME_H7, os.path.exists(ready) and rc_b == 9 and "is in use by another run" in out_b
+          and a7.returncode == 0 and "rc=0 left=0" in out_a, f"B: {rc_b} {out_b!r}; A: {a7.returncode} {out_a!r}")
+    init8 = os.path.join(WORK, "bt8h8-init.py")
+    with open(init8, "w") as f:  # a PID 1 that waits only for its own child: the orphan that exits stays unreaped
+        f.write("import os, sys\npid = os.fork()\nif pid == 0:\n    os.execvp('sh', ['sh', sys.argv[1], os.devnull, "
+                "'sh', '-c', '(sleep 0.2 &); sleep 1; exit 0'])\n_, st = os.waitpid(pid, 0)\n"
+                "print('exit', os.waitstatus_to_exitcode(st))\n")
+    rc8, out8 = run(["unshare", "-pf", "--mount-proc", "/usr/bin/python3", "-I", init8, rcw], env=envw(BT_CGROUP=cg8), timeout=60)
+    try:
+        os.rmdir(cg8)
+    except OSError as error:
+        out8 += f" (cleanup: {error})"
+    check(NAME_H8, "COUNTED, NOT LISTED: 1 task(s)" in out8 and "LEFT RUNNING" not in out8 and out8.endswith("exit 9"),
+          f"{rc8} {out8!r}")
+
+
+def row_re(row):  # an inventory row's name; <shell> stands for a word the run fills in (bash, sh, dash, a case)
+    return re.compile(".+?".join(re.escape(part) for part in row.split("<shell>")))
+
+
+def reconcile(rows, names, skipped):  # BT8-H5: (row, the record it gets) for each row that no check printed
+    out = []
+    for row in rows:
+        rx = row_re(row)
+        if any(rx.fullmatch(n) for n in names):
+            continue
+        head = row[:row.index(": ") + 2] if ": " in row else row
+        why = [(h, r) for h, r in skipped if row_re(head).fullmatch(h)]
+        out.append((row, [(h + row[len(head):], r) for h, r in why] or None))
+    return out
+
+
+inv_path = os.path.join(TREE, "research", "2026-12-20-pr5-break-test-gate", "inventory.md")
+NAME_INV = "gate: every inventory row printed a record, PASS, FAIL or NOT PROBED with its reason (BT8-H5)"
+rec_test = reconcile(["a: x (A)", "h [<shell>]: y (B)", "h [<shell>]: z (C)", "q: w (D)"], ["a: x (A)", "h [bash]: y (B)"],
+                     [("h [sh]: ", "not root")])
+check("gate: the inventory reconciliation finds a row with no record, and one a skipped block covers (BT8-H5)",
+      rec_test == [("h [<shell>]: z (C)", [("h [sh]: z (C)", "not root")]), ("q: w (D)", None)], str(rec_test))
+if not os.path.exists(inv_path):
+    check(NAME_INV, None, "no inventory.md in this tree")
+else:
+    rows = [l.split(" | ")[0][2:] for l in open(inv_path).read().splitlines()
+            if l.startswith("| ") and not l.startswith("| Check |") and l.split(" | ")[0][2:] != NAME_INV]  # not itself
+    missing = reconcile(rows, list(CHECKED), SKIPPED)
+    for row, records in missing:
+        for name, reason in records or []:
+            check(name, None, f"not run: {reason}")
+    check(NAME_INV, len(rows) > 0 and all(records for _, records in missing),
+          f"{len(rows)} rows; no record and no skipped block: {[r for r, rec in missing if not rec]}")
 
 finish()

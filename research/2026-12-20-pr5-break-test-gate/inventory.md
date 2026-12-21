@@ -1,8 +1,8 @@
 # Kept counterexamples: inventory
 
-Each row is one check in `gate-skill.py`, named by the identifier of the finding it keeps. The identifier says where the finding came from: `R<n>-F<m>`, a GPT review round on the head it reviewed; `Codex P<n>`, a Codex review finding; `BT<k>-H<m>` (and `H<m>`, `BT-1` for the first), a break test's hypothesis or finding on the head it tested. Command, for every row: `python3 -I gate-skill.py TREE WORK` (see README.md). Expected on PR #5's fixed head: `PASS`, or `NOT PROBED` with the reason the check gives: not root; uid 1000 cannot reach the interpreter; no relocatable interpreter given (BT_RELOC_PY); `python3.11` and `python3.12` not both in `/usr/bin` (BT2-H8); no cgroup of its own could be made for the wrapper's self-test (R56-F1); root reads every directory (R75-F1, the real case: the stand-in covers root); not root, or no kept `run-contained.sh` in the tree that takes `BT_CGROUP`, or no cgroup of its own could be made (the two Codex P2 checks run contained); not run contained, in a btgate cgroup (the no-cgroup check). Checks without an identifier in their name (the skill's form, the recipes' own runs) are not listed.
+Each row is one check in `gate-skill.py`, named by the identifier of the finding it keeps. The identifier says where the finding came from: `R<n>-F<m>`, a GPT review round on the head it reviewed; `Codex P<n>`, a Codex review finding; `BT8-H<n>`, the eighth break test's hypothesis; `BT<k>-H<m>` (and `H<m>`, `BT-1` for the first), a break test's hypothesis or finding on the head it tested. Command, for every row: `python3 -I gate-skill.py TREE WORK` (see README.md). Expected on PR #5's fixed head: `PASS`, or `NOT PROBED` with the reason the check gives: not root; uid 1000 cannot reach the interpreter; no relocatable interpreter given (BT_RELOC_PY); `python3.11` and `python3.12` not both in `/usr/bin` (BT2-H8); no cgroup of its own could be made for the wrapper's self-test (R56-F1); root reads every directory (R75-F1, the real case: the stand-in covers root); not root, or no kept `run-contained.sh` in the tree that takes `BT_CGROUP`, or no cgroup of its own could be made (the two Codex P2 checks run contained); not run contained, in a cgroup run-contained.sh names in BT_IN_CGROUP (the no-cgroup check, BT8-H1); a bash that reads no bashrc under ssh (BT7-H1's control, BT8-H3); no user attributes file reaching git (BT8-H2's control). A check a skipped block would have run prints NOT PROBED "not run: <the block's reason>" (BT8-H5). Checks without an identifier in their name (the skill's form, the recipes' own runs) are not listed.
 
-100 checks.
+107 checks.
 
 | Check | Found |
 |---|---|
@@ -74,7 +74,7 @@ Each row is one check in `gate-skill.py`, named by the identifier of the finding
 | hide.sh: a tool named -n, after --, hidden and in the control (R53-F1) | R53-F1: GPT round 53, on 5a38e11 |
 | hide.sh: a command starting with - is NOT PROBED, under dash and bash as /bin/sh (R54-F1) | R54-F1: GPT round 54, on 8df3f68 |
 | hide.sh: such a command by its path runs, its status passed through (R54-F1) | R54-F1: GPT round 54, on 8df3f68 |
-| hide.sh: the last lookup reads no bashrc, under ssh with SHLVL unset (BT7-H1) | BT7-H1: break test 7, on 602084b |
+| hide.sh: the last lookup reads no bashrc, under ssh with SHLVL unset (BT7-H1) | BT7-H1: break test 7, on 602084b; its control, BT8-H3: break test 8, on 34f4db5 |
 | hide.sh: bash refusing its environment leaves no hide: line, read as NOT PROBED, as the text says (BT7-H2) | BT7-H2: break test 7, on 602084b |
 | shim: children in PID namespaces of their own log the same pid, as the text says (BT7-H3) | BT7-H3: break test 7, on 602084b |
 | line endings: the check sees a CRLF file (R56-F2) | R56-F2: GPT round 56, on a84a523 |
@@ -99,10 +99,17 @@ Each row is one check in `gate-skill.py`, named by the identifier of the finding
 | gate: an error in its own setup is a FAIL, with the summary, exit 1 (R74-F1) | R74-F1: GPT round 74, on b3b8b70 |
 | gate: a command that times out is stopped with its descendants (Codex P2) | Codex P2: Codex review, on 2a7323f |
 | gate: a timed-out command that left its session stops the gate, run contained (Codex P2) | Codex P2: Codex review, on 2a7323f |
-| gate: its own parents in the cgroup are not leftovers of a timed-out command (Codex P2, uid run) | Codex P2: the uid 1000 run of its fix |
+| gate: its own parents in the cgroup are not leftovers of a timed-out command (Codex P2, uid run) | Codex P2: the uid 1000 run of its fix; two parents, BT8-H6: break test 8, on 34f4db5 |
 | gate: each contained timeout check is recorded, NOT PROBED with its reason when it cannot run (R77-F1, R77-F2) | R77-F1, R77-F2: GPT round 77, on 653a987; its reasons checked, R78-F1: GPT round 78, on 34f4db5 |
 | gate: a btgate cgroup a namespace hides is no cgroup, so a timeout cannot stop the gate on it (the no-cgroup run) | R77-F2's no-cgroup run, on 56baa7e |
 | attributes: a directory it cannot read is a mismatch, not left out (R75-F1, a stand-in) | R75-F1: GPT round 75, on e0038de |
 | attributes: a directory it cannot read, for real (R75-F1) | R75-F1: GPT round 75, on e0038de |
 | history table: one row alone, or no separator, is not a table (R75-F2) | R75-F2: GPT round 75, on e0038de |
 | history table: rows with other lines between them are not one table (R77-F3) | R77-F3: GPT round 77, on 653a987 |
+| gate: run contained, it knows its cgroup, so a timed-out command's leftovers stop it (BT8-H1) | BT8-H1: break test 8, on 34f4db5 |
+| attributes: the main check reads no user's attributes, and reports the clone's info/attributes (BT8-H2) | BT8-H2: break test 8, on 34f4db5 |
+| gate: a cgroup it makes but cannot use is NOT PROBED for each contained check, with the reason (BT8-H4) | BT8-H4: break test 8, on 34f4db5 |
+| gate: the inventory reconciliation finds a row with no record, and one a skipped block covers (BT8-H5) | BT8-H5: break test 8, on 34f4db5 |
+| gate: every inventory row printed a record, PASS, FAIL or NOT PROBED with its reason (BT8-H5) | BT8-H5: break test 8, on 34f4db5 |
+| run-contained.sh: a second run on a cgroup a run holds is refused, and the first's result is its own (BT8-H7) | BT8-H7: break test 8, on 34f4db5 |
+| run-contained.sh: a count left by tasks exited and not reaped is said so, not as a process running (BT8-H8) | BT8-H8: break test 8, on 34f4db5 |
