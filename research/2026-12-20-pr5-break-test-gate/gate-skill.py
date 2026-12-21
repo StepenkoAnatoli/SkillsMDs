@@ -46,7 +46,9 @@ def own_cgroup():  # the pids cgroup this gate runs in, when it is one of run-co
         for line in open("/proc/self/cgroup"):
             _, ctl, path = line.rstrip("\n").split(":", 2)
             if "pids" in ctl.split(",") and os.path.basename(path).startswith("btgate"):
-                return os.path.join("/sys/fs/cgroup/pids", path.lstrip("/"))
+                cg = os.path.join("/sys/fs/cgroup/pids", path.lstrip("/"))
+                with open(os.path.join(cg, "cgroup.procs")):  # one it cannot see (a namespace hid it) is None
+                    return cg
     except OSError:
         pass
     return None
@@ -1510,6 +1512,14 @@ for name, ok, detail in contained_checks("/sys/fs/cgroup/pids"):
 nocg = contained_checks(os.path.join(WORK, "no-cgroup-hierarchy-here"))
 check("gate: each contained timeout check is recorded, NOT PROBED with its reason when it cannot run (R77-F1, R77-F2)",
       [n for n, *_ in nocg] == [n for n, *_ in CONTAINED] and all(ok is None for _, ok, _ in nocg), str(nocg))
+NAME_NOCG = "gate: a btgate cgroup a namespace hides is no cgroup, so a timeout cannot stop the gate on it (the no-cgroup run)"
+if not ROOT or own_cgroup() is None:
+    check(NAME_NOCG, None, "needs root and a btgate cgroup it runs in (run contained)")
+else:  # the gate's own own_cgroup(), in a mount namespace whose /sys/fs/cgroup is an empty tmpfs
+    src_oc = re.search(r"\ndef own_cgroup\(.*?\n\n\n", open(os.path.abspath(sys.argv[0])).read(), re.S).group(0)
+    rc_n, out_n = run(["unshare", "-m", "sh", "-c", 'mount -t tmpfs none /sys/fs/cgroup && exec "$@"', "sh",
+                       "/usr/bin/python3", "-I", "-c", "import os\n" + src_oc + "print(own_cgroup())"])
+    check(NAME_NOCG, (rc_n, out_n) == (0, "None"), f"{rc_n} {out_n!r}")
 check("gate: a recipe not found once stops it, its summary printed, exit 1 (R72-F1)",
       all(rc == 1 and last.startswith("GATE: ") and last.endswith("(stopped: a recipe not found once)") and not tb
           for _, rc, last, tb in got72), str(got72))
