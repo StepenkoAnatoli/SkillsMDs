@@ -1472,9 +1472,13 @@ CONTAINED = [  # Codex P2, run contained: (name, command, under a waiting parent
      lambda rc, log: rc == 0 and "left nothing running" not in log and "(124, 'timed out')" in log)]
 
 
+CONTAINED_CAN_RUN = ROOT and os.path.exists(rcw) and "BT_CGROUP" in open(rcw).read()
+CONTAINED_NEEDS = "needs root and the kept run-contained.sh"
+
+
 def contained_checks(cgroot):  # R77-F1, R77-F2: one (name, ok, detail) for every CONTAINED check, whatever is missing
-    if not ROOT or not os.path.exists(rcw) or "BT_CGROUP" not in open(rcw).read():
-        return [(n, None, "needs root and the kept run-contained.sh") for n, *_ in CONTAINED]
+    if not CONTAINED_CAN_RUN:
+        return [(n, None, CONTAINED_NEEDS) for n, *_ in CONTAINED]
     src = open(os.path.abspath(sys.argv[0])).read()  # the gate's own run() and helpers, in a cgroup of their own
     parts = [re.search(r"\ndef %s\(.*?\n\n\n" % n, src, re.S).group(0) for n in
              ("check", "finish", "own_cgroup", "ancestors", "others_left", "run")]
@@ -1509,9 +1513,12 @@ def contained_checks(cgroot):  # R77-F1, R77-F2: one (name, ok, detail) for ever
 
 for name, ok, detail in contained_checks("/sys/fs/cgroup/pids"):
     check(name, ok, detail)
-nocg = contained_checks(os.path.join(WORK, "no-cgroup-hierarchy-here"))
+nocg_root = os.path.join(WORK, "no-cgroup-hierarchy-here")
+nocg = contained_checks(nocg_root)
 check("gate: each contained timeout check is recorded, NOT PROBED with its reason when it cannot run (R77-F1, R77-F2)",
-      [n for n, *_ in nocg] == [n for n, *_ in CONTAINED] and all(ok is None for _, ok, _ in nocg), str(nocg))
+      [n for n, *_ in nocg] == [n for n, *_ in CONTAINED] and all(ok is None for _, ok, _ in nocg)
+      and all(d.startswith("no cgroup of its own: [Errno 2] ") and f"'{nocg_root}/btgate-selftest-" in d
+              if CONTAINED_CAN_RUN else d == CONTAINED_NEEDS for _, _, d in nocg), str(nocg))  # R78-F1: the reason too
 NAME_NOCG = "gate: a btgate cgroup a namespace hides is no cgroup, so a timeout cannot stop the gate on it (the no-cgroup run)"
 if not ROOT or own_cgroup() is None:
     check(NAME_NOCG, None, "needs root and a btgate cgroup it runs in (run contained)")

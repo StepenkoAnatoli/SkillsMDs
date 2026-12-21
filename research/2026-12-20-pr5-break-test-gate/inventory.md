@@ -100,7 +100,7 @@ Each row is one check in `gate-skill.py`, named by the identifier of the finding
 | gate: a command that times out is stopped with its descendants (Codex P2) | Codex P2: Codex review, on 2a7323f |
 | gate: a timed-out command that left its session stops the gate, run contained (Codex P2) | Codex P2: Codex review, on 2a7323f |
 | gate: its own parents in the cgroup are not leftovers of a timed-out command (Codex P2, uid run) | Codex P2: the uid 1000 run of its fix |
-| gate: each contained timeout check is recorded, NOT PROBED with its reason when it cannot run (R77-F1, R77-F2) | R77-F1, R77-F2: GPT round 77, on 653a987 |
+| gate: each contained timeout check is recorded, NOT PROBED with its reason when it cannot run (R77-F1, R77-F2) | R77-F1, R77-F2: GPT round 77, on 653a987; its reasons checked, R78-F1: GPT round 78, on 34f4db5 |
 | gate: a btgate cgroup a namespace hides is no cgroup, so a timeout cannot stop the gate on it (the no-cgroup run) | R77-F2's no-cgroup run, on 56baa7e |
 | attributes: a directory it cannot read is a mismatch, not left out (R75-F1, a stand-in) | R75-F1: GPT round 75, on e0038de |
 | attributes: a directory it cannot read, for real (R75-F1) | R75-F1: GPT round 75, on e0038de |
