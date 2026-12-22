@@ -1211,7 +1211,7 @@ check("compare_runs: a big report on a nonblocking pipe: 1 with a reader that ke
       out == "[1, 2]" and "a write that would block is exit 2" in " ".join(text["references/probe-recipes.md"].split()), repr(out))
 flatr0 = " ".join(text["references/probe-recipes.md"].split())
 check("text: the stated limits (BT2-H1, H3, H5, H10)", all(s in flatr0 for s in (
-    "a child started without `BT_PRCTL_LOG`", "says so only on its own standard error",
+    "A child started without `BT_PRCTL_LOG`", "says so only on its own standard error",
     "a write that would block is exit 2", "a relative entry (`bin`, `.`, an empty one) is overlaid")))
 rc, out = run(["python3", "-X", "warn_default_encoding", "-Werror", "-I", "compare_runs.py", "a.tsv", "changed.tsv"])
 check("compare_runs under -X warn_default_encoding -Werror", rc == 1 and "1 changed" in out, repr(out))
@@ -1488,9 +1488,13 @@ mount -o remount,ro "$0/ne" && PATH="$0/ne:$PATH" {sh} "$0/hide.sh" unshare sh -
     rc, out = shell(sh, f"{sh} hide.sh unshare true", env=envw(_hide_x="1"))
     check(f"hide.sh [{sh}]: a _hide_ name in the environment is NOT PROBED", rc == 4 and "starts _hide_" in out,
           f"rc {rc}: {out}")
-    for name, var, said_want in (("mknod", "k", "make the whiteout for unshare"),  # R9-F2: each setup failure says so
-                                 ("mkdir", "d", "make the overlay's directories under "), ("mount", "m", "mount its tmpfs")):
-        variant = found["hide.sh"].replace(f"_hide_{var}=$(command -v {name})", f"_hide_{var}=/bin/false")
+    write_text(os.path.join(WORK, "mount-private"), '#!/bin/sh\n[ "$1" = --make-rprivate ] && exec mount "$@"\nexit 1\n')
+    os.chmod(os.path.join(WORK, "mount-private"), 0o755)  # makes the mounts private, and fails at the next one
+    for name, var, said_want, by in (("mknod", "k", "make the whiteout for unshare", "/bin/false"),  # R9-F2: each says so
+                                     ("mkdir", "d", "make the overlay's directories under ", "/bin/false"),
+                                     ("mount", "m", "make its mounts private", "/bin/false"),
+                                     ("mount after the first", "m", "mount its tmpfs", f"{WORK}/mount-private")):
+        variant = found["hide.sh"].replace(f"_hide_{var}=$(command -v {name.split()[0]})", f"_hide_{var}={by}")
         write_text(os.path.join(WORK, "hide-fail.sh"), variant)
         rc, out, said = hide(sh, "hide-fail.sh unshare", "echo ran", env=envw())
         check(f"hide.sh [{sh}]: a failing {name} is a 'could not' verdict", rc == 3 and out == [] and len(said) == 1
@@ -1524,7 +1528,7 @@ rc, out = run(["python3", "-I", "-c", H2C, WORK, os.path.join(WORK, "bt3h2", "b"
 logs = [sum("answered" in l for l in open(os.path.join(WORK, "bt3h2", f, "prctl.log"))) for f in ("a", "b")]
 check("shim: a child in another working directory writes a log of its own, as the text says (BT3-H2)", rc == 0
       and [l for l in out.splitlines() if not l.startswith("prctl_shim: ")] == ["0", "0"] and logs == [1, 1]
-      and "a child started in another working directory (`cwd=`) reads a relative name there and writes a whole log of its own"
+      and "A child started in another working directory (`cwd=`) reads a relative name there and writes a whole log of its own"
       in " ".join(text["references/probe-recipes.md"].split()), f"{out!r} {logs}")
 for case, setup in (("a, a read-only bind stacked on the mount", "mount --bind d d && mount -o remount,bind,ro d"),
                     ("b, a read-only filesystem under a rw mount", "mount -o remount,ro d && mount -o remount,bind,rw d")):
