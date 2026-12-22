@@ -81,17 +81,26 @@ cat "$L"/fail*.txt | sort | uniq -c | sort -rn      # how many of the runs each 
 Run one suite at a time on the machine. If two must overlap, any new failure is reproduced alone before it counts.
 
 Whether a check that runs only sometimes now runs less often (SKILL.md section 2, *Intermittent execution*): how often
-chance alone gives a fall at least this large, from the four counts (a one-sided Fisher exact test):
+chance alone would give a fall at least this large if the change made no difference, from the four counts (a one-sided
+Fisher exact test):
 
 ```sh
 python3 -I -c 'import sys; from math import comb
-a, n, b, m = map(int, sys.argv[1:])  # it ran in A of N runs of the untouched code, and in B of M of the fixed
+a, n, b, m = map(int, sys.argv[1:])  # it ran in A of N runs of the untouched code, and in B of M of the changed
 print(round(sum(comb(m, k) * comb(n, a + b - k) for k in range(b + 1) if k <= a + b) / comb(n + m, a + b), 4))' 20 30 10 30
 ```
 
-It prints `0.0097`, so that fall is not chance: at 0.05 or less, the gate is weakened. `2 3 1 3` gives `0.5`, and `3 3 0
-3` gives `0.05`, the least that three runs of each can give. With 30 runs of each, a true fall from 2 in 3 to 1 in 3 is
-found about three times in four, so a result above 0.05 is unresolved, not a pass.
+It prints `0.0097`: with no real change, a fall this large or larger comes about 1 time in 100. At 0.05 or less, treat
+the gate as weakened. That is evidence that the check runs less often, not proof, and it does not say why. The test
+takes the runs to be independent and alike but for the change, so alternate the two, give each run a fresh state, and
+look for what else differs between them (a warm cache, the machine's load, the time of day) before blaming the change.
+`2 3 1 3` gives `0.5`, `20 30 18 30` gives `0.3946` (a fall, unresolved), and `3 3 0 3` gives `0.05`, the least that
+three runs of each can give.
+
+Extended once, to 60 of each, when the first 30 leave a fall unresolved, the comparison finds a true fall from 9 in 10 to
+1 in 2, or from 2 in 3 to 1 in 3, more than 19 times in 20, and one from 5 in 10 to 4 in 10 about 3 times in 10
+(computed exactly). A check that did not change is called weakened about 1 time in 20 and left unresolved about 1 time in 4.
+No fall in the counts is therefore no proof that there is none: report the counts.
 
 ## Timezone, locale, bare environment, limits
 
