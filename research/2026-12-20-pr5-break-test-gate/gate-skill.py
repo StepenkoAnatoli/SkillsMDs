@@ -3,7 +3,7 @@
 # compared with what the text says it prints. Each check prints "CHECK <name>: PASS|FAIL|NOT PROBED <detail>"; the last
 # line is "GATE: <passed> PASS, <failed> FAIL, <n> NOT PROBED, <run> run". Exit 1 on any FAIL. The recipes' python3 is
 # the first on PATH; the validator runs under /usr/bin/python3 (it needs yaml). BT_VALIDATE names the validator.
-import hashlib, itertools, json, os, re, shlex, subprocess, sys, tempfile, time, zipfile
+import ast, hashlib, itertools, json, os, re, shlex, subprocess, sys, tarfile, tempfile, time, zipfile
 import shutil
 from shutil import which as shutil_which
 
@@ -828,6 +828,31 @@ rc, out = run(["python3", "-I", "-c", "import fcntl, os, sys; sys.path.insert(0,
                "fd = fcntl.fcntl(os.open('/', 0), fcntl.F_DUPFD, 20); errno0(217, 6); print(fd, len(os.listdir(fd)) > 0)",
                WORK])  # R7-F2: the duplicate os.listdir makes lands below the minimum, so the listing is not answered
 check("errno0: a duplicate below the minimum is listed, as the text says", rc == 0 and out == "20 True", repr(out))
+R97F3 = """import ctypes, os, struct, sys, threading
+sys.path.insert(0, sys.argv[1])
+from errno0 import errno0
+def listed(): return len(os.listdir("/proc")) > 0
+def worker():
+    ready.set(); go.wait(); seen.append(listed())
+seen, ready, go = [], threading.Event(), threading.Event()
+t = threading.Thread(target=worker); t.start(); ready.wait()
+if sys.argv[2] == "errno0":
+    errno0(217, 0)
+else:  # SECCOMP_FILTER_FLAG_TSYNC, by the seccomp call itself: getdents64 answers 0
+    class P(ctypes.Structure): _fields_ = [("n", ctypes.c_ushort), ("f", ctypes.c_void_p)]
+    b = ctypes.create_string_buffer(b"".join(struct.pack("HBBI", *i) for i in (
+        (0x20, 0, 0, 0), (0x15, 0, 1, 217), (6, 0, 0, 0x50000), (6, 0, 0, 0x7FFF0000))))
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.prctl(38, 1, 0, 0, 0)
+    if libc.syscall(317, 1, 1, ctypes.byref(P(4, ctypes.addressof(b)))): sys.exit(f"errno {ctypes.get_errno()}")
+go.set(); t.join()
+later = threading.Thread(target=lambda: seen.append(listed())); later.start(); later.join()
+print(seen + [listed()])"""
+got = [run(["python3", "-I", "-c", R97F3, WORK, how]) for how in ("errno0", "tsync")]  # before, started after, installer
+check("errno0: a worker already running is not answered, one started after is; TSYNC answers both, as the text says (R97-F3)",
+      got == [(0, "[True, False, False]"), (0, "[False, False, False]")]
+      and all("install it in the thread that makes the call, before the call" in " ".join(text[n].split())
+              for n in ("SKILL.md", "references/probe-recipes.md")), str(got))
 
 def ns_ok(rc, out, mnt):  # R84-F2: the namespace run's success, its working directory the physical one, by its repr
     return rc == 0 and f"uid 1000 pid 3 cwd {os.path.join(mnt, 'tree')!r}" in out.splitlines() and "rc=0" in out.splitlines()
@@ -919,6 +944,34 @@ else:
     else:
         check("namespace run: the command's status passes through (R70-F2)", rc == 5 and "rc=5" in out, f"rc {rc}: {out!r}")
 check("namespace run: nothing left mounted here", open("/proc/self/mountinfo").read().count(" /mnt ") == mounts_before)
+NAME_OWN = "namespace run: files an earlier probe left mounted or hard-linked under S keep their owner (R97-F1)"
+NAME_SNAP = "namespace run: SNAP is unpacked as uid 1000, its files its own; one it cannot read is NOT PROBED (R97-F1)"
+if not ROOT:
+    for name in (NAME_OWN, NAME_SNAP):
+        check(name, None, "not root")
+else:
+    d97 = tempfile.mkdtemp(prefix="r97.", dir=WORK)
+    for sub in ("s/u/tree/m", "outside", "repo"):
+        os.makedirs(os.path.join(d97, sub))
+    for f97 in ("outside/file", "repo/object"):
+        write_text(os.path.join(d97, f97), "theirs\n")
+    os.link(os.path.join(d97, "repo/object"), os.path.join(d97, "s/u/tree/object"))  # as a local git clone links them
+    rc, out = shell("sh", 'unshare -m sh -c \'mount --bind "$D/outside" "$S/u/tree/m" && sh ns_check.sh\'',
+                    env=envw(S=os.path.join(d97, "s"), D=d97))
+    owners = [os.stat(os.path.join(d97, p)).st_uid for p in ("outside", "outside/file", "repo/object")]
+    ran = rc == 0 or ("rc=126" in out and "Permission denied" in out)  # as above: uid 1000 cannot reach the interpreter
+    check(NAME_OWN, ran and owners == [0, 0, 0], f"rc {rc}, owners {owners}: {out!r}")
+    with tarfile.open(os.path.join(d97, "snap.tar"), "w") as tar97:
+        tar97.add(os.path.join(d97, "repo"), arcname="pkg")
+    write_text(os.path.join(WORK, "ns_snap.sh"), found["ns_check.sh"].replace(pyline[0] if len(pyline) == 1 else "\0",
+               '    "$1" -c "import os; print(open(\\"pkg/object\\").read().strip(), os.stat(\\"pkg/object\\").st_uid, '
+               'open(\\"new\\", \\"w\\").close())"'))
+    got = [shell("sh", "sh ns_snap.sh", env=envw(SNAP=os.path.join(d97, n))) for n in ("snap.tar", "no-such.tar")]
+    if "rc=126" in got[0][1] and "Permission denied" in got[0][1]:
+        check(NAME_SNAP, None, "uid 1000 cannot reach the interpreter under test, as the text says")
+    else:
+        check(NAME_SNAP, got[0][0] == 0 and got[0][1].splitlines() == ["theirs 1000 None", "rc=0"] and got[1][0] == 4
+              and "NOT PROBED: uid 1000 cannot unpack " in got[1][1] and "rc=" not in got[1][1], str(got))
 
 # compare_runs
 rec = {"a": "case\tpassed\tOK\tnone\nother\tfailed\tassertion\tnone\n"}
@@ -965,6 +1018,29 @@ got = [run(["python3", "-I", "compare_runs.py", a, b])[0] for a, b in (
 check("compare_runs: a skipped run with no reason is refused, in either file; a passed one may have none (R83-F2)",
       got == [2, 2, 2, 2, 0, 0] and "a skipped run whose reason is empty or only blanks" in
       " ".join(text["references/probe-recipes.md"].split()), str(got))
+
+
+def unescaped(field):  # R97-F2: a decoder of its own, one character at a time, to hold the recipe's to
+    out, i = "", 0
+    while i < len(field):
+        if field[i] == "\\":
+            out, i = out + {"\\": "\\", "t": "\t", "n": "\n", "r": "\r"}[field[i + 1]], i + 2
+        else:
+            out, i = out + field[i], i + 1
+    return out
+
+
+reasons = {"\\\\\\t": 0, "\\\\t": 0, "\\t\\\\": 0, "\\t \\n\\r": 2}  # a backslash beside a blank escape; blanks alone
+for i, body in enumerate(reasons):
+    write_text(os.path.join(WORK, f"r97-{i}.tsv"), f"x\tskipped\t{body}\tnone\n")
+got = [run(["python3", "-I", "compare_runs.py", f"r97-{i}.tsv", f"r97-{i}.tsv"])[0] for i in range(len(reasons))]
+dec = [n for n in ast.parse(found["compare_runs.py"]).body if isinstance(n, ast.FunctionDef) and n.name == "decoded"]
+env97, fields97 = {"re": re}, ["".join(c) for k in range(7) for c in itertools.product("\\tnr a", repeat=k)]
+fields97 = [f for f in fields97 if re.fullmatch(r"(?:[^\\]|\\[\\tnr])*", f)]
+exec(compile(ast.Module(body=dec, type_ignores=[]), "compare_runs.py", "exec"), env97)
+wrong = [f for f in fields97 if env97["decoded"](f) != unescaped(f)] if dec else ["no decoded()"]
+check("compare_runs: a skip's reason is decoded, each escape once, before it is called blank (R97-F2)",
+      got == list(reasons.values()) and wrong == [], f"{got}; {len(fields97)} fields, {len(wrong)} decoded wrong: {wrong[:3]}")
 got = [run(["python3", "-I", "compare_runs.py", *ab]) for ab in (("no-such.tsv", "ok.tsv"), ("ok.tsv", "no-such.tsv"),
                                                                   ("unzipped", "ok.tsv"))]  # R22-F2: unreadable input
 check("compare_runs: a file that cannot be read is exit 2, with its path", [rc for rc, _ in got] == [2, 2, 2]
@@ -1097,6 +1173,21 @@ def hide(sh, args, cmd, **kw):  # (rc, CMD's lines, hide.sh's own lines)
 PROBE = ('command -v unshare || echo none; python3 -c "import shutil, sys; print(shutil.which(\\"unshare\\"), '
          'sys.prefix == sys.argv[1])" "$V"; cfgtool; /usr/bin/unshare -V > /dev/null 2>&1; echo "abs $?"')
 VENV = dict(env=envw(PATH=f"{venv}/bin:{TD}:{P0}", V=venv))
+NAME_NOPATH = "hide.sh: PATH unset stays unset for CMD, hidden and in the control, under dash and bash (R97-F4)"
+if not ROOT:
+    check(NAME_NOPATH, None, "not root")
+else:
+    got, bare = [], {k: v for k, v in envw().items() if k != "PATH"}
+    os.makedirs(os.path.join(WORK, "shbash"), exist_ok=True)
+    if not os.path.lexists(os.path.join(WORK, "shbash", "sh")):
+        os.symlink(shutil_which("bash"), os.path.join(WORK, "shbash", "sh"))
+    write_text(os.path.join(WORK, "hide_bash.sh"), found["hide.sh"].replace("-m /bin/sh -c", f"-m {WORK}/shbash/sh -c"))
+    for sh97, script in ((shutil_which("dash"), "hide.sh"), (f"{WORK}/shbash/sh", "hide.sh"), (f"{WORK}/shbash/sh", "hide_bash.sh")):
+        for a in ([], ["-n"]):
+            rc, out = run([sh97, f"{WORK}/{script}", *a, "unshare", "/usr/bin/python3", "-I", "-c",
+                           "import os, shutil; print(os.environ.get('PATH'), shutil.which('unshare') is None)"], env=bare)
+            got.append((rc, [l for l in out.splitlines() if not l.startswith("hide: ")]))
+    check(NAME_NOPATH, got == [(0, ["None True"]), (0, ["None False"])] * 3, str(got))
 for sh in ("bash", "sh"):
     rc, out, said = hide(sh, "hide.sh unshare", PROBE, **VENV)
     if not ROOT and rc == 4 and any("NOT PROBED" in l for l in said):
@@ -1879,9 +1970,10 @@ for tool, body in (("chown", 'echo "chown: refused" >&2; exit 1'), ("unshare", "
     with open(os.path.join(d80, "shim", tool), "w") as f:
         f.write(f"#!/bin/sh\n{body}\n")
     os.chmod(os.path.join(d80, "shim", tool), 0o755)
+os.makedirs(os.path.join(d80, "s"), exist_ok=True)  # there, so the failure is chown's
 rc80, out80 = shell("sh", "sh ns_check.sh", env=envw(S=os.path.join(d80, "s"), PATH=os.path.join(d80, "shim") + ":" + os.environ["PATH"]))
 check("namespace run: a setup that fails is NOT PROBED, exit 4, and runs nothing after it (R80-F3)",
-      rc80 == 4 and "NOT PROBED: cannot make" in out80 and "REACHED" not in out80
+      rc80 == 4 and "chown: refused" in out80 and "NOT PROBED: cannot make" in out80 and "REACHED" not in out80
       and "as are an empty path and a setup that failed" in " ".join(text["references/probe-recipes.md"].split()),
       f"rc {rc80}: {out80!r}")
 CONTAINED = [  # Codex P2, run contained: (name, command, under a waiting parent shell, its judge on (rc, log))
