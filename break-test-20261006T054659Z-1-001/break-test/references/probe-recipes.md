@@ -503,21 +503,30 @@ Say which interfaces were wrapped and which starts were listed.
 
 ## Contract probes
 
-Section 3A of SKILL.md. Each recipe here was run as written in a Linux container (Python 3.13, a throwaway project),
-as a smoke test: on 2026-12-03, and those added on 2026-12-07 and 2026-12-20 on those days.
+Section 3A of SKILL.md. Each recipe here was run as written in a Linux container (Python 3.13, a throwaway project), as
+a smoke test: on 2026-12-03, and those added on 2026-12-07 and 2026-12-20 on those days. Several were changed in review
+after that: the hand-off, the `prctl` shim, `errno0`, the unprivileged run, `compare_runs.py` and `hide.sh`. Their
+present text was run as written on 2026-12-22, by the gate kept in the skills repository
+(`research/2026-12-20-pr5-break-test-gate/`).
 
 **The reviewer's hand-off.** Snapshot the commit under test from its files alone: `git archive` writes the tree without
 the history, so later commit messages (which can name the very defects the review should find) do not come along.
 
 ```sh
-mkdir "$S/review" && git -C "$S/clone" archive "$HEAD" | tar -x -C "$S/review"
-git -C "$S/clone" diff "$BASE" "$HEAD" > "$S/review.diff"
+set -- .  # then one ':(exclude)DIR' for each directory that keeps counterexamples or earlier break-test reports, as in
+# set -- . ':(exclude)research/break-tests'
+mkdir "$S/review" && git -C "$S/clone" archive "$HEAD" "$@" | tar -x -C "$S/review"
+git -C "$S/clone" diff "$BASE" "$HEAD" -- "$@" > "$S/review.diff"
 ```
+
+A tree that keeps the earlier runs' counterexamples names every earlier defect in their inventory, and a reviewer who
+reads it is no longer fresh. Tell the reviewer which directories were left out.
 
 `git archive` honours `export-ignore` attributes, so check that the snapshot holds every changed file and its callers
 (`git -C "$S/clone" check-attr export-ignore -- <files>`, or compare `git ls-tree -r --name-only "$HEAD"` with the
-snapshot) before the handoff. Brief the reviewer with the paths of these two, the section 3A text, and the gate's
-commands; nothing from the pull request's conversation or earlier reviews. Ask for one record per hypothesis, in `$S/hypotheses.md`:
+snapshot, the excluded directories apart) before the handoff. Brief the reviewer with the paths of these two, the
+section 3A text, and the gate's commands; nothing from the pull request's conversation or earlier reviews. Ask for one
+record per hypothesis, in `$S/hypotheses.md`:
 
 ```text
 H3  tools/cache.py:88  claim: "an entry is removed only while nobody holds it"
@@ -916,21 +925,26 @@ the code's call site is one it covers, and that the answer was given: count the 
 process's, a forked child starting from its parent's count: read a child's answers from the log, by its pid, the pid as
 the child sees it: children each in a PID namespace of its own, `unshare -p`, can log the same pid, so give each a log
 of its own there), and read the real state back. A refusal raises `TypeError`, which the code under test may catch
-(`except Exception`) and then take another branch, so name a file in `BT_PRCTL_LOG` and read it after the run (one the
-shim cannot write is counted in `shim.LOG_LOST` and said on standard error where it can be, each line it lost with it,
-and the answer or refusal is given all the same; read `LOG_LOST` too, since a log with lines missing reads as fewer
-refusals. Name the log by an absolute path: a relative one named at import is read as it was where the shim was imported
-(one named only later, or another, is read in the working directory of each line), or, with no working directory then,
-in the first working directory a line finds (a line before any is lost), whether or not that line could be written
-there; it stays that path name, not that file: each line opens the name again, so the directory and the file must keep
-their identity for the run (one renamed or replaced sends later lines to whatever has the name then, with nothing lost
-or said, an absolute name too), and each line it cannot take is counted in `LOG_LOST`. That holds in each process: a
-child started in another working directory (`cwd=`) reads a relative name there and writes a whole log of its own, with
-nothing lost or said. `LOG_LOST` counts what this process lost, a forked child starting from its parent's count; a child
-that cannot write the log (another uid: make the file writable by it) says so only on its own standard error, and a
-child started without `BT_PRCTL_LOG` (`env={}`, `env -i`) is answered and not logged at all, so count the answers the
-run must have made): a `refused` line means the run did not model the policy, whatever its outcome, and the `answered`
-lines count answers in every process the shim acted in. The neutral control is the same shim with `MATCH = None`, under
+(`except Exception`) and then take another branch, so name a file in `BT_PRCTL_LOG` and read it after the run. A
+`refused` line means the run did not model the policy, whatever its outcome, and the `answered` lines count answers in
+every process the shim acted in. About that log:
+
+- Name it by an absolute path. A relative one named at import is read as it was where the shim was imported (one named
+  only later, or another, is read in the working directory of each line), or, with no working directory then, in the
+  first working directory a line finds (a line before any is lost), whether or not that line could be written there.
+- However it is named, it stays that path name, not that file: each line opens the name again, so the directory and the
+  file must keep their identity for the run. One renamed or replaced sends later lines to whatever has the name then,
+  with nothing lost or said, an absolute name too.
+- A line the shim cannot write is counted in `shim.LOG_LOST` and said on standard error where it can be, and the answer
+  or refusal is given all the same. Read `LOG_LOST` too: a log with lines missing reads as fewer refusals.
+- `LOG_LOST` counts what this process lost, a forked child starting from its parent's count. A child that cannot write
+  the log (another uid: make the file writable by it) says so only on its own standard error.
+- A child started in another working directory (`cwd=`) reads a relative name there and writes a whole log of its own,
+  with nothing lost or said.
+- A child started without `BT_PRCTL_LOG` (`env={}`, `env -i`) is answered and not logged at all, so count the answers the
+  run must have made.
+
+The neutral control is the same shim with `MATCH = None`, under
 which every call is made and the state changes:
 
 ```sh
@@ -1086,27 +1100,32 @@ unshare -pf --mount-proc --kill-child=SIGKILL bash -c '
   rc=$?; echo "rc=$rc"; exit "$rc"' "$u" "$py"  # the interpreter under test, by its path
 ```
 
-It prints `uid 1000 pid 3 cwd '/mnt/tree'` and `rc=0` (the physical working directory, by its `repr`: where `/mnt` is a
-link, the directory it leads to, `'/var/mnt/tree'` for ostree's, and a newline in it as `\n`), run by the interpreter
-passed by its absolute path, read from `sys.executable` before `cd /mnt/tree` (a relative one from a `.` in PATH would
-name another file there, and a version manager's shim, pyenv's or mise's, would choose another interpreter under `env
--i`; `env -i`'s PATH would choose `/usr/bin`'s otherwise, which need not be the one under test, and uid 1000 must be
-able to reach it: one under `/mnt`, or under where `/mnt` leads when it is a link, by its path or by where its links
-lead, which the run mounts over, is NOT PROBED, exit 4, as are an empty path and a setup that failed (the directory not
-made, or not given to uid 1000, or `SNAP` not unpacked), and one uid 1000 cannot reach fails with `Permission denied`,
-rc 126, which is NOT PROBED too, never a pass), and `unshare` exits with the command's status. It needs root where it
-starts (creating the PID and mount namespaces, and the bind mount, take `CAP_SYS_ADMIN`); as an ordinary user `unshare`
-fails with `Operation not permitted` (`chown`, or `setpriv` for `SNAP`, can fail so first), and the probe is then NOT
-PROBED with that message, never a pass.
+It prints `uid 1000 pid 3 cwd '/mnt/tree'` and `rc=0`, and `unshare` exits with the command's status. The working
+directory is the physical one, by its `repr`: where `/mnt` is a link, the directory it leads to, `'/var/mnt/tree'` for
+ostree's, and a newline in it as `\n`.
+
+The interpreter is passed by its absolute path, read from `sys.executable` before `cd /mnt/tree`: a relative one, from a
+`.` in PATH, would name another file there; a version manager's shim, pyenv's or mise's, would choose another
+interpreter under `env -i`; and `env -i`'s PATH would choose `/usr/bin`'s, which need not be the one under test.
+
+These are NOT PROBED, never a pass:
+
+- exit 4: an interpreter under `/mnt`, or under where `/mnt` leads when it is a link, by its path or by where its links
+  lead, since the run mounts over it; as are an empty path and a setup that failed (the directory not made, or not given
+  to uid 1000, or `SNAP` not unpacked);
+- rc 126, `Permission denied`: an interpreter uid 1000 cannot reach;
+- `Operation not permitted`: the run was started by an ordinary user. It needs root where it starts (creating the PID and
+  mount namespaces, and the bind mount, take `CAP_SYS_ADMIN`). `unshare` says so, or `chown`, or `setpriv` for `SNAP`,
+  before it.
 
 The directory is new on each run, and only it and its two subdirectories change owner. Never hand a tree over with
 `chown -R`: it crosses a mount an earlier probe left inside, and a local `git clone` hard-links its object files to the
 repository it came from, so the owner of the user's own files changes with the clone's.
 
-Against the host's `/proc`, as an ordinary user and as CI runs one, use a mount namespace alone (`unshare -m`, which needs root as well). In a
-user namespace that maps only that uid (`unshare --user --map-current-user`, util-linux 2.38 or later), a check that
-reads ownership can refuse where it should pass. Files the uid writes to must be its own: an events file created by
-root cannot be appended to by uid 1000.
+Against the host's `/proc`, as an ordinary user and as CI runs one, use a mount namespace alone (`unshare -m`, which
+needs root as well). In a user namespace that maps only that uid (`unshare --user --map-current-user`, where `unshare
+--help` lists it), a check that reads ownership can refuse where it should pass. Files the uid writes to must be its
+own: an events file created by root cannot be appended to by uid 1000.
 
 **Kept counterexamples, rerun on every head (step 5).** Record each run as one tab-separated line: its name, its outcome
 (passed, skipped, failed), the reason's whole text, and what it left running, each field with a backslash, a tab, a
@@ -1115,13 +1134,13 @@ for it, not its first words: `required command unavailable: git` and `... unshar
 run's lines with this run's:
 
 ```python
-# $S/compare_runs.py OLD NEW: each file has one tab-separated line per run: its name, its outcome (passed, skipped,
-# failed), the reason's whole text, and what it left running (a backslash, tab, newline and carriage return in a field
-# written as \\, \t, \n and \r). Prints each run whose line changed, and the runs OLD had that NEW lacks; exit 1 if any.
-# A usage error, a report it cannot write, a file that cannot be read, one with no record or a BOM, or one with a line
-# of another shape (an empty line is allowed), a backslash in a field that is not one of those escapes, a skipped run
-# with no reason (empty, or only spaces and escaped tabs, newlines and carriage returns), or a name twice, is refused:
-# exit 2.
+# $S/compare_runs.py OLD NEW [COUNT]: each file has one tab-separated line per run: its name, its outcome (passed,
+# skipped, failed), the reason's whole text, and what it left running (a backslash, tab, newline and carriage return
+# in a field written as \\, \t, \n and \r). Prints each run whose line changed, and the runs OLD had that NEW lacks;
+# exit 1 if any. A usage error, a report it cannot write, a file that cannot be read, one with no record or a BOM, or
+# one with a line of another shape (an empty line is allowed), a backslash in a field that is not one of those
+# escapes, a skipped run with no reason (empty, or only spaces and escaped tabs, newlines and carriage returns), or a
+# name twice, is refused: exit 2. So is an OLD that does not hold COUNT runs, when COUNT is given.
 import os, re, sys
 
 
@@ -1182,10 +1201,13 @@ def load(path):
     return runs
 
 
-if len(sys.argv) != 3 or sys.stdout is None:  # a usage error, or no stdout to report on: no comparison
-    say("usage: compare_runs.py OLD NEW, with a standard output")
+if len(sys.argv) not in (3, 4) or not re.fullmatch("[0-9]+", "".join(sys.argv[3:]) or "0") or sys.stdout is None:
+    say("usage: compare_runs.py OLD NEW [COUNT], with a standard output")  # no comparison
     sys.exit(2)
 old, new = load(sys.argv[1]), load(sys.argv[2])
+if len(sys.argv) == 4 and len(old) != int(sys.argv[3]):  # OLD cut short at a line's end reads as fewer runs
+    say(f"{sys.argv[1]}: {len(old)} runs, not {sys.argv[3]}: refused")
+    sys.exit(2)
 changed = [n for n in sorted(new) if n in old and old[n] != new[n]]
 missing = sorted(old.keys() - new.keys())
 report = [f"{n}: was {old[n]}, now {new[n]}" for n in changed] + [f"{n}: not rerun" for n in missing]
@@ -1208,7 +1230,8 @@ backslash that is not one of the four escapes, a lone one at a field's end inclu
 empty or only blanks, or a name recorded twice) is refused with exit 2, so it cannot read as unchanged; a passed or
 failed run may have an empty reason. A file cut short inside its last line (no newline at its end) is
 refused, as is a byte order mark on any line. A file cut short at a line's end cannot be told from one with fewer runs:
-its lost runs read as new (exit 0) or not rerun, so check the count against the inventory's. On a nonblocking standard
+its lost runs read as new (exit 0) or not rerun, so give COUNT, the number of runs OLD should hold (recorded when it was
+made, or the inventory's then): another number is exit 2. On a nonblocking standard
 output, a write that would block is exit 2, not waited for, so a report larger than the pipe is exit 2 unless its reader
 keeps up, which can let it through: give it a blocking output, or a file. Exit 2 is the script's: where Python cannot
 start at all (an unknown `PYTHONIOENCODING`, say), it exits 1 before the script runs, so run it with `python3 -I`, which
@@ -1280,6 +1303,7 @@ exec "$_hide_u" -m /bin/sh -c '
   _hide_here=$(pwd -P && echo x) || _hide_fail "read the working directory"
   _hide_here=${_hide_here%?x}  # x: a trailing newline in the name is kept
   case $_hide_here in //*) _hide_here=/${_hide_here#"${_hide_here%%[!/]*}"} ;; esac  # bash keeps a leading //
+  "$_hide_m" --make-rprivate / || _hide_fail "make its mounts private"  # shared, they reach the host
   "$_hide_m" -t tmpfs none "$_hide_t" || _hide_fail "mount its tmpfs"
   _hide_rest=$_hide_orig _hide_n=0 _hide_list="
 "
@@ -1438,17 +1462,24 @@ messages print their text with `printf`, so a backslash in a name is shown as it
 so running hide.sh from bash does not keep them: where the command needs one, pass it another way (a file the command
 reads, or a wrapper that defines it); the script's own names all start `_hide_`, and it puts PATH, PWD and OLDPWD back.
 A PATH entry with a leading `~` is read both ways: as bash reads it, as HOME, and as other programs (`execvp`, Python's
-`subprocess`) do, as a directory named `~`. The script's verdict is a line on standard error that starts `hide:`. `NOT
-PROBED` (exit 4: not root, no namespace or overlayfs, S not exported, a mount inside a directory it would overlay, `/`
-as a directory to overlay, a name starting `_hide_` in the environment, a command whose name starts with `-`, a `~user`
-entry, a `~` entry with HOME unset or empty, an entry that cannot be searched, no PATH directory holding the tool, an
-entry of the tool's name that is a directory, a directory to overlay, or an S, whose name has a space, tab, newline,
-backslash, comma, colon or double quote, which `/proc/self/mountinfo` writes escaped, the overlay's options cannot carry
-(a double quote is read as quoting them), or `lowerdir` reads as a separator) and `could not` (exit 3) mean the command
-did not run; `hide: ... running CMD` is printed just before the shell execs the command, so it says the command was
-tried, not that it started: one that cannot start exits from that shell (not found: 127, not executable: 126), with the
-shell's message after the line, so show that the test itself ran (its own output) before reading its result. Otherwise
-the exit status is the command's own (pytest's 4 for a usage error stays pytest's).
+`subprocess`) do, as a directory named `~`.
+
+The script's verdict is a line on standard error that starts `hide:`.
+
+- `NOT PROBED`, exit 4: the command did not run, because of one of these:
+  - not root, no namespace or overlayfs, or S not exported;
+  - a mount inside a directory it would overlay, or `/` as a directory to overlay;
+  - a name starting `_hide_` in the environment, or a command whose name starts with `-`;
+  - in PATH, a `~user` entry, a `~` entry with HOME unset or empty, or an entry that cannot be searched;
+  - no PATH directory holding the tool, or an entry of the tool's name that is a directory;
+  - a directory to overlay, or an S, whose name has a space, tab, newline, backslash, comma, colon or double quote:
+    `/proc/self/mountinfo` writes some of these escaped, the overlay's options cannot carry others (a double quote is
+    read as quoting them), and `lowerdir` reads a colon as a separator.
+- `could not`, exit 3: a setup step failed, and the command did not run.
+- `hide: ... running CMD`: printed just before the shell execs the command, so it says the command was tried, not that
+  it started. One that cannot start exits from that shell (not found: 127, not executable: 126), with the shell's
+  message after the line, so show that the test itself ran (its own output) before reading its result. Otherwise the
+  exit status is the command's own (pytest's 4 for a usage error stays pytest's).
 
 **Probe defects to avoid.** Each of these made a probe report something its condition did not cause:
 - a helper ended before it was in place (a group kill reached it before its interpreter started): wait on a file it
@@ -1529,6 +1560,7 @@ Each rule added to SKILL.md on 2026-12-07 and on 2026-12-20, and the observation
 2026-12-03 to -07: the first found a defect in the production change, and the other ten found 39 in the pull
 request's own tests. The rules of 2026-12-20 come from three more, on 77f09aa, f92b645 and 5b74ae4 (2026-12-16 to
 -19), which found four, three and one in the pull request's own tests.
+Rules added in the review of the skill itself have no row here: SKILL.md's *Provenance* lists them.
 
 | Rule | Observation (Holdshort #179) |
 |------|-------------------------------------|
