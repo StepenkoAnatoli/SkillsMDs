@@ -1201,7 +1201,7 @@ def load(path):
     return runs
 
 
-if len(sys.argv) not in (3, 4) or not re.fullmatch("[0-9]+", "".join(sys.argv[3:]) or "0") or sys.stdout is None:
+if len(sys.argv) not in (3, 4) or not all(re.fullmatch("[0-9]+", c) for c in sys.argv[3:]) or sys.stdout is None:
     say("usage: compare_runs.py OLD NEW [COUNT], with a standard output")  # no comparison
     sys.exit(2)
 old, new = load(sys.argv[1]), load(sys.argv[2])
