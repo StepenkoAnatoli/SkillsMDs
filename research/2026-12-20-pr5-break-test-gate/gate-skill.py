@@ -3,7 +3,7 @@
 # compared with what the text says it prints. Each check prints "CHECK <name>: PASS|FAIL|NOT PROBED <detail>"; the last
 # line is "GATE: <passed> PASS, <failed> FAIL, <n> NOT PROBED, <run> run". Exit 1 on any FAIL. The recipes' python3 is
 # the first on PATH; the validator runs under /usr/bin/python3 (it needs yaml). BT_VALIDATE names the validator.
-import ast, hashlib, itertools, json, os, re, shlex, subprocess, sys, tarfile, tempfile, time, zipfile
+import ast, hashlib, itertools, json, math, os, re, shlex, subprocess, sys, tarfile, tempfile, time, zipfile
 import shutil
 from shutil import which as shutil_which
 
@@ -1021,7 +1021,8 @@ check("compare_runs: a skipped run with no reason is refused, in either file; a 
 
 
 fisher = [b for _, b in blocks if "from math import comb" in b]  # R98-F1: run as written, then with other counts
-want98 = {"20 30 10 30": "0.0097", "2 3 1 3": "0.5", "3 3 0 3": "0.05", "0 30 0 30": "1.0", "10 30 20 30": "0.9979"}
+want98 = {"20 30 10 30": "0.0097", "2 3 1 3": "0.5", "3 3 0 3": "0.05", "0 30 0 30": "1.0", "10 30 20 30": "0.9979",
+          "20 30 18 30": "0.3946"}
 got = {c: shell("sh", fisher[0].replace("20 30 10 30", c)) for c in want98} if len(fisher) == 1 else {}
 
 
@@ -1035,8 +1036,44 @@ off98 = [c for c in small if not fisher or shell("sh", fisher[0].replace("20 30 
 flat98 = " ".join(text["SKILL.md"].split())
 check("intermittent execution: a rerun does not clear a check that runs less often; its counts compared as written (R98-F1)",
       got == {c: (0, v) for c, v in want98.items()} and off98 == [] and "only if all three runs lack it" not in flat98
-      and "Appearing on a rerun does not clear it" in flat98 and "two reruns" not in flat98,
+      and "whether or not the gate's own run executed the check" in flat98 and "two reruns" not in flat98,
       f"{len(fisher)} recipe; {got}; {len(small)} small tables, wrong: {off98[:3]}")
+
+
+
+def fell(a, b, n, seen={}):  # the recipe's test, for N runs of each: 0 no fall, 1 a fall it calls weakened, 2 unresolved
+    if (a, b, n) not in seen:
+        chance = sum(math.comb(n, k) * math.comb(n, a + b - k) for k in range(b + 1) if k <= a + b) / math.comb(2 * n, a + b)
+        seen[a, b, n] = 0 if b >= a else 1 if chance <= 0.05 else 2
+    return seen[a, b, n]
+
+
+def outcomes(u, f):  # the exact chance of each outcome, 30 runs of each and one extension, for true rates U and F
+    pu, pf = ([math.comb(30, k) * r ** k * (1 - r) ** (30 - k) for k in range(31)] for r in (u, f))
+    out, open_u = [0.0, 0.0, 0.0], {}
+    for a, b in itertools.product(range(31), repeat=2):
+        if fell(a, b, 30) == 2:
+            open_u[a, b] = pu[a] * pf[b]
+        else:
+            out[fell(a, b, 30)] += pu[a] * pf[b]
+    for (a, b), chance in open_u.items():
+        if chance > 1e-7:
+            for c, d in itertools.product(range(31), repeat=2):
+                out[fell(a + c, b + d, 60)] += chance * pu[c] * pf[d]
+    return out
+
+
+found99 = [outcomes(u, f)[1] for u, f in ((0.9, 0.5), (2 / 3, 1 / 3), (0.5, 0.4))]  # said: over 0.95 twice, about 0.3
+same99 = [outcomes(u, u)[1:] for u in (1 / 3, 2 / 3, 0.9)]  # said: about 1 in 20 called weakened, 1 in 4 unresolved
+rec99 = " ".join(text["references/probe-recipes.md"].split())
+check("intermittent execution: compared for every fix, unresolved is not retained, and its rates are those the text gives "
+      "(R99-F1..F3)", min(found99[:2]) > 0.95 and 0.25 < found99[2] < 0.35
+      and all(0.03 < w < 0.06 and 0.2 < o < 0.3 for w, o in same99)
+      and "for each fix before it is retained, and for the final state" in flat98
+      and "do not retain the fix, or accept the final state, without the user's decision" in flat98
+      and "one left unresolved is not retained without the user's decision" in flat98 and "is not chance" not in rec99
+      and "missing there too, it is intermittent" in flat98 and "That is evidence that the check runs less often, not proof" in rec99,
+      f"found {[round(x, 3) for x in found99]}; unchanged, (weakened, unresolved) {[[round(x, 3) for x in y] for y in same99]}")
 
 
 def unescaped(field):  # R97-F2: a decoder of its own, one character at a time, to hold the recipe's to
