@@ -1076,6 +1076,51 @@ check("intermittent execution: compared for every fix, unresolved is not retaine
       f"found {[round(x, 3) for x in found99]}; unchanged, (weakened, unresolved) {[[round(x, 3) for x in y] for y in same99]}")
 
 
+check("intermittent execution: listed from the sources too, complete sets, what decides kept, an outcome unattended "
+      "(R100-F1..F3, FB-F3)", round(0.9 ** 3, 2) == 0.73 and all(x in flat98 for x in (
+          "a check that runs 9 times in 10 is in all three of them 73% of the time",
+          "List these from the gate's own sources", "and again from each fix's diff",
+          "Compare only complete sets: finish one that was cut short first",
+          "Use the smallest command that keeps what decides whether the check runs",
+          "or the full gate where that is not known", "leave the fix out and keep it as a patch with the report",
+          "report the gate as UNVERIFIED, with the counts, and revert nothing for that alone")))
+for n, body in {"cnt.tsv": rec["a"], "cut.tsv": rec["missing"]}.items():
+    write_text(os.path.join(WORK, n), body)
+got = [run(["python3", "-I", "compare_runs.py", *a])[0] for a in (
+    ("cnt.tsv", "cnt.tsv", "2"), ("cut.tsv", "cnt.tsv"), ("cut.tsv", "cnt.tsv", "2"), ("cnt.tsv", "cnt.tsv", "x"),
+    ("cnt.tsv", "cnt.tsv", ""), ("cnt.tsv", "cnt.tsv", "2", "2"), ("cnt.tsv", "changed.tsv", "2"))]
+check("compare_runs: an OLD cut short at a line's end is refused when COUNT is given (FB-F11)",
+      got == [0, 0, 2, 2, 2, 2, 1], str(got))
+hand = [b for _, b in blocks if '"$S/review.diff"' in b]
+d100 = tempfile.mkdtemp(prefix="hand.", dir=WORK)  # FB-F4: the hand-off as written, and with a directory left out
+GC = "git -c user.name=x -c user.email=x@x -c commit.gpgsign=false commit -q"
+rc, out = shell("sh", f"git init -q clone && cd clone && mkdir -p research/break-tests src && echo a > src/a && git add . && {GC} -m 1 && "
+                f"echo b >> src/a && echo H1 > research/break-tests/inventory.md && git add . && {GC} -m 2", cwd=d100)
+got = []
+for i, body in enumerate((hand[0], hand[0].replace("\nmkdir ", "\nset -- . ':(exclude)research/break-tests'\nmkdir ")) if len(hand) == 1 else ()):
+    os.makedirs(os.path.join(d100, f"s{i}"))
+    os.symlink("../clone", os.path.join(d100, f"s{i}", "clone"))
+    h_rc, h_out = shell("sh", "BASE=$(git -C $S/clone rev-parse HEAD~1) HEAD=$(git -C $S/clone rev-parse HEAD)\n" + body,
+                        env=envw(S=os.path.join(d100, f"s{i}")))
+    tree = sorted(os.path.relpath(os.path.join(p, f), os.path.join(d100, f"s{i}", "review"))
+                  for p, _, fs in os.walk(os.path.join(d100, f"s{i}", "review")) for f in fs)
+    diff = read_text(os.path.join(d100, f"s{i}", "review.diff"))
+    got.append((h_rc, tree, "src/a" in diff, "inventory" in diff))
+check("hand-off: the kept counterexamples are left out of the snapshot and the diff when named (FB-F4)",
+      got == [(0, ["research/break-tests/inventory.md", "src/a"], True, True), (0, ["src/a"], True, False)]
+      and "leave out the kept counterexamples with their inventory" in flat98 and "on a branch of its own" in flat98, f"{out!r} {got}")
+rc, out = shell("sh", "cd clone && git worktree add -q ../wt && cd ../wt && git config core.hooksPath .hooks && "
+                "git -C ../clone config core.hooksPath && git clone -q ../clone ../own && cd ../own && git config core.hooksPath .own && "
+                "git -C ../clone config core.hooksPath", cwd=d100)
+check("SKILL.md: a worktree shares the checkout's configuration, a clone does not, and setup that writes it runs in a clone (FB-F1)",
+      rc == 0 and out.splitlines() == [".hooks", ".hooks"] and "is done only in a throwaway clone, never in a worktree" in flat98,
+      f"{out!r}")
+check("text: likelihood on the scale, the report's places, no version for --map-current-user, provenance (FB-F6..F10)",
+      all(x in flat98 for x in ("a finding of likelihood Unlikely until that version ships", "Then the kept counterexamples: where they are",
+                                "or that a restart or a time limit interrupted", "pull request (StepenkoAnatoli/SkillsMDs #5"))
+      and "2.38" not in text["references/probe-recipes.md"] and "- `could not`, exit 3:" in text["references/probe-recipes.md"])
+
+
 def unescaped(field):  # R97-F2: a decoder of its own, one character at a time, to hold the recipe's to
     out, i = "", 0
     while i < len(field):
@@ -1229,6 +1274,20 @@ def hide(sh, args, cmd, **kw):  # (rc, CMD's lines, hide.sh's own lines)
 PROBE = ('command -v unshare || echo none; python3 -c "import shutil, sys; print(shutil.which(\\"unshare\\"), '
          'sys.prefix == sys.argv[1])" "$V"; cfgtool; /usr/bin/unshare -V > /dev/null 2>&1; echo "abs $?"')
 VENV = dict(env=envw(PATH=f"{venv}/bin:{TD}:{P0}", V=venv))
+NAME_PRIV = "hide.sh: where unshare leaves the mounts shared, its overlays stay in its own namespace (FB-F2)"
+if not ROOT:
+    check(NAME_PRIV, None, "not root")
+else:  # unshare told to leave propagation as it is, in a namespace whose mounts are shared, as an old one on such a host
+    os.makedirs(os.path.join(WORK, "privbin"), exist_ok=True)
+    write_text(os.path.join(WORK, "privbin", "zz"), "#!/bin/sh\necho here\n")
+    os.chmod(os.path.join(WORK, "privbin", "zz"), 0o755)
+    old100 = found["hide.sh"].replace('exec "$_hide_u" -m /bin/sh', 'exec "$_hide_u" -m --propagation unchanged /bin/sh')
+    write_text(os.path.join(WORK, "hide_shared.sh"), old100)
+    got = [run(["unshare", "-m", "sh", "-c", 'mount --make-rshared / && sh "$S/hide_shared.sh" "$@" zz sh -c "command -v zz || echo gone"; '
+                'echo "rc $?"; "$S/privbin/zz"; grep -c " $S/privbin .* - overlay " /proc/self/mountinfo', "sh", *a],
+               env=envw(PATH=f"{WORK}/privbin:{os.environ.get('PATH') or '/usr/bin:/bin'}"))[1].splitlines() for a in ([], ["-n"])]
+    got = [[l for l in g if not l.startswith("hide: ")] for g in got]
+    check(NAME_PRIV, old100 != found["hide.sh"] and got == [["gone", "rc 0", "here", "0"], [f"{WORK}/privbin/zz", "rc 0", "here", "0"]], str(got))
 NAME_NOPATH = "hide.sh: PATH unset stays unset for CMD, hidden and in the control, under dash and bash (R97-F4)"
 if not ROOT:
     check(NAME_NOPATH, None, "not root")
@@ -1735,8 +1794,11 @@ else:
 # --- round 52
 fs52 = " ".join(text["SKILL.md"].split())
 check("SKILL.md: an unresolved cause comes before the newly exposed finding (R52-F2)",
-      "and the cause is not unresolved (next sentence), it is a finding of its own" in fs52
-      and "the cause is unresolved, whatever the untouched code's run showed" in fs52)
+      0 < fs52.find("cannot be reproduced there, the cause is unresolved: say so in the report, and treat the failure as new. "
+                    "Otherwise, if it fails there too, for the same cause") < fs52.find("it is a finding of its own and does not"))
+check("SKILL.md: a newly exposed check is given the state the earlier one leaves under the fix, by one rule (FB-F5)",
+      "also give the untouched code the state that check leaves under the fix" in fs52
+      and "until it is shown that the earlier check's" not in fs52)
 if not ROOT:
     check("hide.sh: a tool whose name starts with a hyphen is hidden, not read as an option (R52-F1)", None, "not root")
 else:
@@ -2222,7 +2284,7 @@ else:
                                             T85.replace("| a: x | R1 |", "|| a: x | R1 |"), T85.replace("| a: x | R1 |", "| a: x | R1 ||"),
                                             T85.replace("| Check | Found |", "| Name | Found |"))]
     check(NAME_I85, all(bad85) and parse_inventory(T85) == (["a: x"], []), str(bad85))
-ID88 = re.compile(r"\(([^()]*\b(?:R\d+-F\d+[a-z]?|BT\d+-H\d+[a-z]?|BT-\d+|H\d+[a-z]?|Codex P\d+)\b[^()]*)\)\s*$")  # R88-F3,
+ID88 = re.compile(r"\(([^()]*\b(?:R\d+-F\d+[a-z]?|BT\d+-H\d+[a-z]?|BT-\d+|H\d+[a-z]?|Codex P\d+|FB-F\d+)\b[^()]*)\)\s*$")  # R88-F3,
 # R89-F2: a kept one, a letter suffix (BT2-H9b) included
 
 
