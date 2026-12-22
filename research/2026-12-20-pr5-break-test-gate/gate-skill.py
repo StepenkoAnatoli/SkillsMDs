@@ -1020,6 +1020,25 @@ check("compare_runs: a skipped run with no reason is refused, in either file; a 
       " ".join(text["references/probe-recipes.md"].split()), str(got))
 
 
+fisher = [b for _, b in blocks if "from math import comb" in b]  # R98-F1: run as written, then with other counts
+want98 = {"20 30 10 30": "0.0097", "2 3 1 3": "0.5", "3 3 0 3": "0.05", "0 30 0 30": "1.0", "10 30 20 30": "0.9979"}
+got = {c: shell("sh", fisher[0].replace("20 30 10 30", c)) for c in want98} if len(fisher) == 1 else {}
+
+
+def by_draws(a, n, b, m):  # the same chance, counted over every way the runs that had the check can fall
+    ways = [sum(i >= n for i in w) <= b for w in itertools.combinations(range(n + m), a + b)]
+    return round(sum(ways) / len(ways), 4)
+
+
+small = [(a, 4, b, 5) for a in range(5) for b in range(6)]
+off98 = [c for c in small if not fisher or shell("sh", fisher[0].replace("20 30 10 30", " ".join(map(str, c)))) != (0, str(by_draws(*c)))]
+flat98 = " ".join(text["SKILL.md"].split())
+check("intermittent execution: a rerun does not clear a check that runs less often; its counts compared as written (R98-F1)",
+      got == {c: (0, v) for c, v in want98.items()} and off98 == [] and "only if all three runs lack it" not in flat98
+      and "Appearing on a rerun does not clear it" in flat98 and "two reruns" not in flat98,
+      f"{len(fisher)} recipe; {got}; {len(small)} small tables, wrong: {off98[:3]}")
+
+
 def unescaped(field):  # R97-F2: a decoder of its own, one character at a time, to hold the recipe's to
     out, i = "", 0
     while i < len(field):
