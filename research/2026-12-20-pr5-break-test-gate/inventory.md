@@ -1,0 +1,155 @@
+# Kept counterexamples: inventory
+
+Each row is one check in `gate-skill.py`, named by the identifier of the finding it keeps. The identifier says where the finding came from: `R<n>-F<m>`, a GPT review round on the head it reviewed; `Codex P<n>`, a Codex review finding; `BT8-H<n>`, the eighth break test's hypothesis; `BT<k>-H<m>` (and `H<m>`, `BT-1` for the first), a break test's hypothesis or finding on the head it tested. Command, for every row: `python3 -I gate-skill.py TREE WORK` (see README.md). Expected on PR #5's fixed head: `PASS`, or `NOT PROBED` with the reason the check gives: not root; uid 1000 cannot reach the interpreter; no relocatable interpreter given (BT_RELOC_PY); `python3.11` and `python3.12` not both in `/usr/bin` (BT2-H8); no cgroup of its own could be made for the wrapper's self-test (R56-F1); root reads every directory (R75-F1, the real case: the stand-in covers root); not root, or no kept `run-contained.sh` in the tree that takes `BT_CGROUP`, or no cgroup of its own could be made (the two Codex P2 checks run contained); not run contained, in a cgroup run-contained.sh names in BT_IN_CGROUP (the no-cgroup check, BT8-H1); a bash that reads no bashrc under ssh (BT7-H1's control, BT8-H3); no user attributes file reaching git (BT8-H2's control). A check a skipped block would have run prints NOT PROBED "not run: <the block's reason>" (BT8-H5). Checks without an identifier in their name (the skill's form, the recipes' own runs) are not listed; every check whose name ends with one is, which the gate checks (R88-F3). The table is one block: its header, its separator, then one row per check, each line with one pipe at each end and two cells; the gate refuses any other shape, a second table at any depth, and any block after the table with a pipe in its text outside code and HTML (R93-F4, R93-F6); pandoc's gfm reader finds the table, as it does the history heading and code fences (R91-F1 to R91-F3), and the gate checks each of the table's lines as written (R84-F1, R85-F1, R85-F2); without pandoc those checks are NOT PROBED.
+
+147 checks.
+
+| Check | Found |
+|---|---|
+| shim: a log it cannot write changes no answer, and is said on stderr (H8) | H8: break test 1, on a86ff08 |
+| shim: no log and no stderr: answers stand, LOG_LOST counts (R24-F3) | R24-F3: GPT round 24, on d649d35 |
+| shim: a non-UTF-8 log path, stderr writable: answers stand (R25-F1) | R25-F1: GPT round 25, on 0bf550c |
+| shim: a non-UTF-8 log path, stderr 2>/dev/full: answers stand (R25-F1) | R25-F1: GPT round 25, on 0bf550c |
+| shim: a writable log under -X warn_default_encoding -Werror: answers and both records (R26-F1) | R26-F1: GPT round 26, on d30049c |
+| shim: a relative log stays the same file after a chdir (BT2-H2) | BT2-H2: break test 2, on 662a537 |
+| shim: a relative log through link/.. is the file the kernel names, after a chdir (R37-F1) | R37-F1: GPT round 37, on be9aeaa |
+| shim: no working directory: absolute log written, relative one counted lost, answers stand (R38-F1) | R38-F1: GPT round 38, on d1ba12c |
+| shim: a relative log unresolvable at import is fixed by its first line (R39-F1) | R39-F1: GPT round 39, on c81cbb2 |
+| shim: anchored at the first line's directory, written or not, as the text says (R40-F1) | R40-F1: GPT round 40, on d61db47 |
+| shim: fixed by the first line that finds a working directory, as the text says (R41-F1) | R41-F1: GPT round 41, on 8baf0be |
+| errno0: another architecture refused, not installed answering nothing, nnp known (BT2-H9a, BT3-H4) | BT2-H9a: break test 2, on 662a537; BT3-H4: break test 3, on 415d8dc |
+| errno0: a first refusal other than EACCES leaves nnp known (BT2-H9b) | BT2-H9b: break test 2, on 662a537 |
+| namespace run: a relative python3 made absolute before the cd (R24-F2) | R24-F2: GPT round 24, on d649d35 |
+| namespace run: the interpreter is the one under test (H13) | H13: break test 1, on a86ff08 |
+| namespace run: an interpreter under /mnt is NOT PROBED, not a missing file (R31-F2) | R31-F2: GPT round 31, on 40f38c8 |
+| namespace run: an interpreter reached through a link into /mnt is NOT PROBED (R32-F1) | R32-F1: GPT round 32, on a6036f2 |
+| namespace run: a link chain through /mnt is NOT PROBED (R32-F1, a hop in the middle) | R32-F1: GPT round 32, on a6036f2 |
+| namespace run: a directory link into /mnt that leads back out is NOT PROBED (R33-F1) | R33-F1: GPT round 33, on d3dd948 |
+| namespace run: a link target ending in a newline, on the way into /mnt, is NOT PROBED (R34-F1) | R34-F1: GPT round 34, on f3449dc |
+| namespace run: a version manager's shim resolved to the interpreter itself (BT2-H8) | BT2-H8: break test 2, on 662a537 |
+| compare_runs: usage, no stdout, a full disk, no record, a BOM: exit 2 (H6, H7) | H6: break test 1, on a86ff08; H7: break test 1, on a86ff08 |
+| compare_runs: both streams full, stderr full or closed: 2, 2, 2, and 0 (R24-F4) | R24-F4: GPT round 24, on d649d35 |
+| compare_runs: a full nonblocking pipe, -u and buffered, same and changed: exit 2 (R27-F1) | R27-F1: GPT round 27, on 5206b6a |
+| compare_runs: a full disk with /dev/null refused: exit 2 (R28-F1) | R28-F1: GPT round 28, on c751c72 |
+| compare_runs: a stream codec that refuses backslashreplace (idna): 0, 1, 2 with reports (R29-F1) | R29-F1: GPT round 29, on 0c391c2 |
+| compare_runs: a BOM on a later line, and a last line cut short: exit 2 (BT2-H4, BT2-H6) | BT2-H4: break test 2, on 662a537; BT2-H6: break test 2, on 662a537 |
+| compare_runs: a big report on a nonblocking pipe: 1 with a reader that keeps up, 2 without; the text says so (R31-F1) | R31-F1: GPT round 31, on 40f38c8 |
+| text: the stated limits (BT2-H1, H3, H5, H10) | BT2-H1: break test 2, on 662a537; H3: break test 1, on a86ff08; H5: break test 1, on a86ff08; H10: break test 1, on a86ff08 |
+| text: running hide.sh from bash is not offered as a way to keep exported functions (R24-F1) | R24-F1: GPT round 24, on d649d35 |
+| hide.sh from bash: an exported function is dropped, as the text now says (R24-F1) | R24-F1: GPT round 24, on d649d35 |
+| text: the limits stated (H1, H2, H4, H5, H9) | H1: break test 1, on a86ff08; H2: break test 1, on a86ff08; H4: break test 1, on a86ff08; H5: break test 1, on a86ff08; H9: break test 1, on a86ff08 |
+| hide.sh [bash]: a builtin's file hidden (H10) | H10: break test 1, on a86ff08 |
+| hide.sh [sh]: a builtin's file hidden (H10) | H10: break test 1, on a86ff08 |
+| hide.sh [bash]: a noexec or read-only PATH directory stays so (BT2-H7) | BT2-H7: break test 2, on 662a537 |
+| hide.sh [sh]: a noexec or read-only PATH directory stays so (BT2-H7) | BT2-H7: break test 2, on 662a537 |
+| hide.sh [bash]: / as a PATH directory is NOT PROBED (R35-F1) | R35-F1: GPT round 35, on 1b736aa |
+| hide.sh [sh]: / as a PATH directory is NOT PROBED (R35-F1) | R35-F1: GPT round 35, on 1b736aa |
+| hide.sh [bash]: //usr/bin and //, the inner shell /bin/sh as written (R36-F1) | R36-F1: GPT round 36, on 6e98d12; the inner shell by path, R82-F4: GPT round 82, on 25b9059 |
+| hide.sh [bash]: //usr/bin and //, the inner shell /bin/bash (R36-F1) | R36-F1: GPT round 36, on 6e98d12; the inner shell by path, R82-F4: GPT round 82, on 25b9059 |
+| hide.sh [sh]: //usr/bin and //, the inner shell /bin/sh as written (R36-F1) | R36-F1: GPT round 36, on 6e98d12; the inner shell by path, R82-F4: GPT round 82, on 25b9059 |
+| hide.sh [sh]: //usr/bin and //, the inner shell /bin/bash (R36-F1) | R36-F1: GPT round 36, on 6e98d12; the inner shell by path, R82-F4: GPT round 82, on 25b9059 |
+| errno0: a 64-bit interpreter under setarch i686 is not refused (BT3-H3) | BT3-H3: break test 3, on 415d8dc |
+| errno0: and the filter answers there as elsewhere (BT3-H3) | BT3-H3: break test 3, on 415d8dc |
+| shim: a child in another working directory writes a log of its own, as the text says (BT3-H2) | BT3-H2: break test 3, on 415d8dc |
+| hide.sh: ro kept, case a, a read-only bind stacked on the mount, hidden and in the control (BT3-H1) | BT3-H1: break test 3, on 415d8dc |
+| hide.sh: ro kept, case b, a read-only filesystem under a rw mount, hidden and in the control (BT3-H1) | BT3-H1: break test 3, on 415d8dc |
+| namespace run: /mnt a link, the interpreter where it leads, is NOT PROBED (BT3-H5) | BT3-H5: break test 3, on 415d8dc |
+| namespace run: no interpreter path is NOT PROBED (BT3-H5) | BT3-H5: break test 3, on 415d8dc |
+| shim: the log is a path name, not a file, as the text says (R43-F1) | R43-F1: GPT round 43, on 00bdde4 |
+| shim: the comment says a path name, not a file (R44-F1) | R44-F1: GPT round 44, on c7ed202 |
+| hide.sh: owner and mode kept, hidden and in the control, umask 022 and 077 (BT4-H1) | BT4-H1: break test 4, on c7ed202 |
+| hide.sh: a covered mount's options not taken, ro kept, hidden and in the control (BT4-H2) | BT4-H2: break test 4, on c7ed202 |
+| hide.sh: a colon in the directory's name is NOT PROBED, hidden and in the control (BT4-H3) | BT4-H3: break test 4, on c7ed202 |
+| hide.sh: a missing chown or chmod is NOT PROBED (BT4-H1) | BT4-H1: break test 4, on c7ed202 |
+| hide.sh: running CMD is a try, not a start: 127 and 126 from the shell, as the text says (R45-F1) | R45-F1: GPT round 45, on b3655ca |
+| hide.sh: the text lists all five commands it will not hide (R45-F2) | R45-F2: GPT round 45, on b3655ca |
+| namespace run: /mnt a link to a name ending in a newline is NOT PROBED (R46-F1) | R46-F1: GPT round 46, on 8241b94 |
+| hide.sh: an inherited descriptor 9 kept, hidden and in the control (R47-F1) | R47-F1: GPT round 47, on 748f9b1 |
+| namespace run: the physical working directory, by its repr, where /mnt is a link (R47-F2) | R47-F2: GPT round 47, on 748f9b1 |
+| shim: a forked child starts from its parent's LOG_LOST, as the text says (R48-F1) | R48-F1: GPT round 48, on f532f0b |
+| hide.sh: nosymfollow kept, hidden and in the control (BT5-H1) | BT5-H1: break test 5, on f532f0b |
+| hide.sh: a double quote in a name is NOT PROBED, hidden and in the control (BT5-H3) | BT5-H3: break test 5, on f532f0b |
+| hide.sh: an S with a comma is NOT PROBED (BT5-H3) | BT5-H3: break test 5, on f532f0b |
+| shim: a forked child starts from its parent's answered count, as the text says (BT6-H1) | BT6-H1: break test 6, on 277fed1 |
+| shim: a relative name set after import follows each line's working directory, as the text says (R49-F1) | R49-F1: GPT round 49, on 277fed1 |
+| hide.sh: an exported function named like a command it runs never runs, by bash, bash --posix or sh (BT6-H2, R50-F1) | BT6-H2: break test 6, on 277fed1; R50-F1: GPT round 50, on 5fd911b |
+| hide.sh: a function of another name is not dropped by that step (R50-F1 control) | R50-F1: GPT round 50, on 5fd911b |
+| hide.sh: a refusal with a backslash in the text says it whole (R51-F2) | R51-F2: GPT round 51, on bb4bfef |
+| hide.sh: with /bin/sh as bash, an exported type function or BASH_ENV does not answer the last lookup (R51-F1) | R51-F1: GPT round 51, on bb4bfef |
+| SKILL.md: an unresolved cause comes before the newly exposed finding (R52-F2) | R52-F2: GPT round 52, on 0663896 |
+| hide.sh: a tool whose name starts with a hyphen is hidden, not read as an option (R52-F1) | R52-F1: GPT round 52, on 0663896 |
+| hide.sh: a tool named -n, after --, hidden and in the control (R53-F1) | R53-F1: GPT round 53, on 5a38e11 |
+| hide.sh: a command starting with - is NOT PROBED, under dash and bash as /bin/sh (R54-F1) | R54-F1: GPT round 54, on 8df3f68 |
+| hide.sh: such a command by its path runs, its status passed through (R54-F1) | R54-F1: GPT round 54, on 8df3f68 |
+| hide.sh: the last lookup reads no bashrc, under ssh with SHLVL unset (BT7-H1) | BT7-H1: break test 7, on 602084b; its control, BT8-H3: break test 8, on 34f4db5 |
+| hide.sh: bash refusing its environment leaves no hide: line, read as NOT PROBED, as the text says (BT7-H2) | BT7-H2: break test 7, on 602084b |
+| shim: children in PID namespaces of their own log the same pid, as the text says (BT7-H3) | BT7-H3: break test 7, on 602084b |
+| line endings: the check sees a CRLF file (R56-F2) | R56-F2: GPT round 56, on a84a523 |
+| run-contained.sh: the command's status, 9 for a process left, the command having run (R56-F1, R60-F1) | R56-F1: GPT round 56, on a84a523; R60-F1: GPT round 60, on b05dbac |
+| run-contained.sh: a process list it cannot read after the run is 9 (R57-F2) | R57-F2: GPT round 57, on 043c432 |
+| run-contained.sh: a command that cannot join the cgroup is 9, and never runs (R57-F3) | R57-F3: GPT round 57, on 043c432 |
+| run-contained.sh: a cgroup in use is refused, its limit left as it was (R58-F1) | R58-F1: GPT round 58, on 2596573 |
+| run-contained.sh: a cgroup in use only below it is refused, its limit left as it was (R59-F1) | R59-F1: GPT round 59, on 9ee320c |
+| run-contained.sh: a process left only below it is 9 (R59-F1) | R59-F1: GPT round 59, on 9ee320c |
+| run-contained.sh: a refusal before the run is not taken for a process left (R60-F1) | R60-F1: GPT round 60, on b05dbac |
+| run-contained.sh: a count that drops within the grace period gives the command's status (R61-F1, R64-F1) | R61-F1: GPT round 61, on 8635a88; R64-F1: GPT round 64, on a8e35be |
+| run-contained.sh: a process list it cannot read while it waits is 9 (R62-F1, R63-F1) | R62-F1: GPT round 62, on 012c7e5; R63-F1: GPT round 63, on 7c38a71 |
+| .gitattributes keeps the skill and the kept gate LF, as git applies it to each file (R65-F1, R66-F1) | R65-F1: GPT round 65, on c0d10d9; R66-F1: GPT round 66, on a394204; R67-F1: GPT round 67, on 5a19745 |
+| attributes: a non-ASCII name with the right attributes passes (R66-F1 fixture) | R66-F1: GPT round 66, on a394204; R68-F1: GPT round 68, on 01f7205 |
+| attributes: a nested file git makes CRLF is caught (R67-F1 fixture) | R67-F1: GPT round 67, on 5a19745; R68-F1: GPT round 68, on 01f7205 |
+| attributes: a commented-out rule is caught (R65-F1 fixture) | R65-F1: GPT round 65, on c0d10d9; R68-F1: GPT round 68, on 01f7205; R69-F1: GPT round 69, on d38af6a |
+| attributes: git config given in the environment does not reach the fixtures (R70-F1) | R70-F1: GPT round 70, on 10170b1 |
+| namespace run: the command's status passes through (R70-F2) | R70-F2: GPT round 70, on 10170b1 |
+| gate: a recipe not found once stops it, its summary printed, exit 1 (R72-F1) | R72-F1: GPT round 72, on 00f175b |
+| gate: no history heading is a FAIL, not an error, and the summary follows (R73-F1) | R73-F1: GPT round 73, on c857307 |
+| gate: an error it did not expect is a FAIL, with the summary, exit 1 (R73-F1) | R73-F1: GPT round 73, on c857307 |
+| gate: an error in its own setup is a FAIL, with the summary, exit 1 (R74-F1) | R74-F1: GPT round 74, on b3b8b70 |
+| gate: a command that times out is stopped with its descendants (Codex P2) | Codex P2: Codex review, on 2a7323f |
+| gate: a timed-out command that left its session stops the gate, run contained (Codex P2) | Codex P2: Codex review, on 2a7323f |
+| gate: its own parents in the cgroup are not leftovers of a timed-out command (Codex P2, uid run) | Codex P2: the uid 1000 run of its fix; two parents, BT8-H6: break test 8, on 34f4db5 |
+| gate: each contained timeout check is recorded, NOT PROBED with its reason when it cannot run (R77-F1, R77-F2) | R77-F1, R77-F2: GPT round 77, on 653a987; its reasons checked, R78-F1: GPT round 78, on 34f4db5 |
+| gate: a btgate cgroup a namespace hides is no cgroup, so a timeout cannot stop the gate on it (the no-cgroup run) | R77-F2's no-cgroup run, on 56baa7e |
+| attributes: a directory it cannot read is a mismatch, not left out (R75-F1, a stand-in) | R75-F1: GPT round 75, on e0038de |
+| attributes: a directory it cannot read, for real (R75-F1) | R75-F1: GPT round 75, on e0038de |
+| history table: one row alone, or no separator, is not a table (R75-F2) | R75-F2: GPT round 75, on e0038de |
+| history table: rows with other lines between them are not one table (R77-F3) | R77-F3: GPT round 77, on 653a987 |
+| gate: run contained, it knows its cgroup, so a timed-out command's leftovers stop it (BT8-H1) | BT8-H1: break test 8, on 34f4db5 |
+| attributes: the main check reads no user's attributes, and reports the clone's info/attributes (BT8-H2) | BT8-H2: break test 8, on 34f4db5 |
+| gate: a cgroup it makes but cannot use is NOT PROBED for each contained check, with the reason (BT8-H4) | BT8-H4: break test 8, on 34f4db5 |
+| gate: the inventory reconciliation finds a row with no record, and one a skipped block covers (BT8-H5) | BT8-H5: break test 8, on 34f4db5 |
+| gate: every inventory row printed a record, PASS, FAIL or NOT PROBED with its reason (BT8-H5) | BT8-H5: break test 8, on 34f4db5 |
+| run-contained.sh: a second run on a cgroup a run holds is refused, and the first's result is its own (BT8-H7) | BT8-H7: break test 8, on 34f4db5 |
+| run-contained.sh: a count left by tasks exited and not reaped is said so, not as a process running (BT8-H8) | BT8-H8: break test 8, on 34f4db5 |
+| gate: started with env -i in the default btgate cgroup, it still finds it (the env -i run of BT8-H1's fix) | the env -i run of BT8-H1's fix, on 8ae0a2b |
+| gate: a NOT PROBED record with no reason is found, one with a reason is not (R79-F1) | R79-F1: GPT round 79, on bbfa1e2; None, R81-F1: GPT round 81, on 90d3bd9 |
+| gate: every NOT PROBED record says why (R79-F1) | R79-F1: GPT round 79, on bbfa1e2 |
+| gate: a skipped block's empty reason stays empty through its prefix, and is found (R80-F1) | R80-F1: GPT round 80, on 4d624a2; None, R81-F1: GPT round 81, on 90d3bd9 |
+| run-contained.sh: a lock it cannot open is 9, NOT RUN CONTAINED, under dash and bash (R80-F2) | R80-F2: GPT round 80, on 4d624a2 |
+| namespace run: a setup that fails is NOT PROBED, exit 4, and runs nothing after it (R80-F3) | R80-F3: GPT round 80, on 4d624a2 |
+| gate: every inventory row names one check, no placeholder (R82-F1) | R82-F1: GPT round 82, on 25b9059; every row, none twice, R83-F1: GPT round 83, on 3a50716 |
+| prctl check: a shim it cannot import exits 1, the summary line still printed (R82-F3) | R82-F3: GPT round 82, on 25b9059 |
+| compare_runs: a skipped run with no reason is refused, in either file; a passed one may have none (R83-F2) | R83-F2: GPT round 83, on 3a50716 |
+| namespace run: success is judged by where /mnt leads, a link to /var/mnt included (R84-F2) | R84-F2: GPT round 84, on b7ac10c |
+| errno0: the refusals say NO_NEW_PRIVS as inherited, under setpriv --no-new-privs (R84-F3) | R84-F3: GPT round 84, on b7ac10c |
+| gate: the inventory is read whatever a row's spacing, and a row of another shape is refused (R84-F1) | R84-F1: GPT round 84, on b7ac10c |
+| gate: an inventory row with no outer pipe, after the table or in it, no separator, an extra pipe or another header is refused (R85-F1, R85-F2) | R85-F1, R85-F2: GPT round 85, on 437adb5 |
+| history table: a row cut off after the table, a valid one or not, makes it not one table (R85-F3) | R85-F3: GPT round 85, on 437adb5 |
+| history table: a table in code is no table, prose with a pipe before it is free, code after it too (R86-F1, R86-F2) | R86-F1, R86-F2: GPT round 86, on 953c29a; code refused, R87-F1 to F3: GPT round 87, on bfd5ff6 |
+| history table: a closing fence with text after it, or a space and a tab, still code; a fence ends a table (R87-F1..F3) | R87-F1 to R87-F3: GPT round 87, on bfd5ff6 |
+| errno0 check: descriptors 3 to 5 inherited (R16-F1) | R16-F1: GPT round 16, on 365b635 |
+| errno0 check: descriptor 6 inherited (R17-F1) | R17-F1: GPT round 17, on ab9fa1f |
+| errno0 check under setpriv --no-new-privs: inherited, not set here (R7-F3) | R7-F3: GPT round 7, on 0e53d54 |
+| errno0 check as root without CAP_SYS_ADMIN (H12) | H12: break test 1, on a86ff08 |
+| history table: its heading is the line itself, once, not the words inside another line (R88-F1) | R88-F1: GPT round 88, on a6979cd |
+| history table: a table in an HTML block is no table, and HTML before or after one is HTML (R88-F2) | R88-F2: GPT round 88, on a6979cd |
+| gate: every check named by a finding is in the inventory, and its count is the rows' (R88-F3) | R88-F3: GPT round 88, on a6979cd |
+| history table: a heading in a code block is no heading, before it or after it (R89-F1) | R89-F1: GPT round 89, on 71f19fc |
+| gate: the names from its own source include a skipped block's, and a suffixed identifier counts (R89-F2, R89-F3) | R89-F2, R89-F3: GPT round 89, on 71f19fc |
+| code fences: one left open, or closed by a shorter or another fence, is not closed (R90-F4) | R90-F4: GPT round 90, on fd53004 |
+| history table: a heading in an HTML block is no heading, and any level-1 or level-2 heading ends the section (R90-F1, R90-F2) | R90-F1, R90-F2: GPT round 90, on fd53004 |
+| history table: an autolink before the heading, two thematic breaks, a setext heading of two lines, a fence with a backtick in its info, as CommonMark reads them (R91-F1..F3) | R91-F1 to R91-F3: GPT round 91, on 2b15a2b |
+| code fences: in a list or a blockquote, a closer indented four spaces, indented code of tildes; a table then code or a pipe in a blockquote (R92-F1, R92-F2) | R92-F1, R92-F2: GPT round 92, on 1f6edab |
+| code fences: an opener's info as its only line, a closer less indented than its opener, U+2028 and CRLF; a second table in a blockquote; UTF-8 to pandoc (R93-F1..F5) | R93-F1 to R93-F5: GPT round 93, on 92f1bd7 |
+| code fences: a tab after a blockquote marker, CR line ends; a block with ``` in its text extracted whole (R94-F1, R94-F3, R94-F5) | R94-F1, R94-F3, R94-F5: GPT round 94, on 29f71d8 |
+| attributes: under an ASCII locale with UTF-8 mode off, a UTF-8 inventory, a UTF-8 write and résumé.md read right, and the old locale reads and writes fail (R94-F2, R94-F4, R95-F2, R95-F3) | R94-F2, R94-F4: GPT round 94, on 29f71d8; R95-F2, R95-F3: GPT round 95, on f7601cb |
+| code fences: a byte order mark before an unclosed fence (R95-F1) | R95-F1: GPT round 95, on f7601cb |
