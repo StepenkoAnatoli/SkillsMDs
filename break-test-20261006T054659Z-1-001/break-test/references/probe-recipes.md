@@ -938,21 +938,24 @@ call would receive as 4, or a `c_int` subclass whose `value` says another number
 that is not five C ints (`1 << 100`, a string, two arguments, 1025 of them, a keyword argument); every other call,
 keywords included, goes to the real function unchanged; the state is then left as it was.
 
-This models the answer, not the mechanism. Where the mechanism matters, install a real filter. A filter binds the thread
-that installs it and every thread and process that thread starts afterwards (not threads already running), so match it
-on the call's arguments, or install it once those processes have started. Here `getdents64` answers 0 (an empty listing,
-no error) on descriptors from a minimum up only (a 64-bit x86_64 interpreter, read from its own executable, since
-`uname`'s machine follows the personality, `i686` under `setarch i686`: elsewhere, i386 and x32 included, errno0
-refuses, with `errno0.nnp` already read, and a 32-bit or x32 program the process starts is not matched; 6 in the check
-below, where 3 to 5 are free). A descriptor is a C `int`: the filter reads the argument's low 32 bits, lets a negative
-one through, and compares the rest unsigned. Every listing it matches answers empty, not only the one the probe means:
-CPython's `os.listdir(fd)` lists a duplicate of the descriptor, which takes the lowest free number, higher or lower than
-the one given: occupy every descriptor below the minimum (as the check below does), or confirm which descriptor the call
-received. The interpreter's own module search lists directories too. So import every module the run needs before
-installing it, and show that the answer reached the call meant. With `CAP_SYS_ADMIN` (root, unless its capabilities were
-dropped, as in many containers) it is installed alone; without it the kernel requires `NO_NEW_PRIVS` as well, which
-every descendant inherits. `errno0.nnp` says whether it is in effect, set here or inherited from the parent, and
-`errno0.nnp_set` whether the helper set it; the report says both:
+This models the answer, not the mechanism. Where the mechanism matters, install a real filter. A filter binds the
+thread that installs it and every thread and process that thread starts afterwards, not threads already running. So
+install it in the thread that makes the call, before the call: a worker that was running already makes its calls
+unanswered (`SECCOMP_FILTER_FLAG_TSYNC` binds the process's running threads too; `errno0` does not use it, so call
+`errno0` in the worker, or in the thread that starts it, before it does). To keep the filter from threads and processes
+the probe does not mean, match it on the call's arguments, or start them before it is installed. Here `getdents64`
+answers 0 (an empty listing, no error) on descriptors from a minimum up only (a 64-bit x86_64 interpreter, read from
+its own executable, since `uname`'s machine follows the personality, `i686` under `setarch i686`: elsewhere, i386 and
+x32 included, errno0 refuses, with `errno0.nnp` already read, and a 32-bit or x32 program the process starts is not
+matched; 6 in the check below, where 3 to 5 are free). A descriptor is a C `int`: the filter reads the argument's low
+32 bits, lets a negative one through, and compares the rest unsigned. Every listing it matches answers empty, not only
+the one the probe means: CPython's `os.listdir(fd)` lists a duplicate of the descriptor, which takes the lowest free
+number, higher or lower than the one given: occupy every descriptor below the minimum (as the check below does), or
+confirm which descriptor the call received. The interpreter's own module search lists directories too. So import every
+module the run needs before installing it, and show that the answer reached the call meant. With `CAP_SYS_ADMIN` (root,
+unless its capabilities were dropped, as in many containers) it is installed alone; without it the kernel requires
+`NO_NEW_PRIVS` as well, which every descendant inherits. `errno0.nnp` says whether it is in effect, set here or
+inherited from the parent, and `errno0.nnp_set` whether the helper set it; the report says both:
 
 ```python
 # $S/errno0.py: SECCOMP_RET_ERRNO with data 0 for one system call (x86_64) whose first argument, a C int such as a
@@ -1025,11 +1028,15 @@ entry the code knows must be listed.
 **An unprivileged run inside a disposable namespace.** Many claims hold only for an ordinary user: what a child of the
 same uid may trace, signal or read. Run as root in a PID and mount namespace of the run's own, bind the scratch
 directory to `/mnt` (another uid may not be able to reach `$S`), and drop to the uid for the command alone. Keep a
-command after it, so the shell, not the code under test, is the namespace's first process:
+command after it, so the shell, not the code under test, is the namespace's first process. `SNAP`, when set, is a tar
+of the code under test (`git archive --format=tar -o "$S/snap.tar" HEAD`):
 
 ```sh
-mkdir -p "$S/u/tree" "$S/u/tmp" && chown -R 1000:1000 "$S/u" ||
-  { printf '%s\n' "NOT PROBED: cannot make $S/u for uid 1000"; exit 4; }  # a setup that failed runs nothing
+u=$(mktemp -d "$S/u.XXXXXX") && mkdir "$u/tree" "$u/tmp" && chown 1000:1000 "$u/tree" "$u/tmp" "$u" ||  # new, and
+  { printf '%s\n' "NOT PROBED: cannot make a directory for uid 1000 under $S"; exit 4; }  # these three alone: no -R
+[ -z "${SNAP:-}" ] ||  # unpacked by uid 1000 itself, so its files are its own with no chown
+  (cd "$u/tree" && setpriv --reuid=1000 --regid=1000 --clear-groups tar -xf -) < "$SNAP" ||
+  { printf '%s\n' "NOT PROBED: uid 1000 cannot unpack $SNAP"; exit 4; }  # a setup that failed runs nothing
 py=$(python3 -c "import sys; print(sys.executable + 'x')") && py=${py%x}  # x: a trailing newline kept; absolute,
 # the interpreter itself: a venv's link, not a shim
 case $py in /*) ;; *) printf '%s\n' "NOT PROBED: no interpreter path ('$py')"; exit 4 ;; esac
@@ -1054,7 +1061,7 @@ unshare -pf --mount-proc --kill-child=SIGKILL bash -c '
   mount --bind "$0" /mnt && cd /mnt/tree || exit 3
   setpriv --reuid=1000 --regid=1000 --clear-groups env -i PATH=/usr/bin:/bin HOME=/mnt/tmp \
     "$1" -c "import os; print(\"uid\", os.getuid(), \"pid\", os.getpid(), \"cwd\", repr(os.getcwd()))"
-  rc=$?; echo "rc=$rc"; exit "$rc"' "$S/u" "$py"  # the interpreter under test, by its path
+  rc=$?; echo "rc=$rc"; exit "$rc"' "$u" "$py"  # the interpreter under test, by its path
 ```
 
 It prints `uid 1000 pid 3 cwd '/mnt/tree'` and `rc=0` (the physical working directory, by its `repr`: where `/mnt` is a
@@ -1063,12 +1070,16 @@ passed by its absolute path, read from `sys.executable` before `cd /mnt/tree` (a
 name another file there, and a version manager's shim, pyenv's or mise's, would choose another interpreter under `env
 -i`; `env -i`'s PATH would choose `/usr/bin`'s otherwise, which need not be the one under test, and uid 1000 must be
 able to reach it: one under `/mnt`, or under where `/mnt` leads when it is a link, by its path or by where its links
-lead, which the run mounts over, is NOT PROBED, exit 4, as are an empty path and a setup that failed (`$S/u` not
-made, or not given to uid 1000), and one uid 1000 cannot reach fails with `Permission denied`, rc 126, which is NOT
-PROBED too, never a pass), and `unshare` exits with the command's status. It
-needs root where it starts (creating the PID and mount namespaces, and the bind mount, take `CAP_SYS_ADMIN`); as an
-ordinary user `unshare` fails with `Operation not permitted`, and the probe is then NOT PROBED with that message, never
-a pass.
+lead, which the run mounts over, is NOT PROBED, exit 4, as are an empty path and a setup that failed (the directory not
+made, or not given to uid 1000, or `SNAP` not unpacked), and one uid 1000 cannot reach fails with `Permission denied`,
+rc 126, which is NOT PROBED too, never a pass), and `unshare` exits with the command's status. It needs root where it
+starts (creating the PID and mount namespaces, and the bind mount, take `CAP_SYS_ADMIN`); as an ordinary user `unshare`
+fails with `Operation not permitted` (`chown`, or `setpriv` for `SNAP`, can fail so first), and the probe is then NOT
+PROBED with that message, never a pass.
+
+The directory is new on each run, and only it and its two subdirectories change owner. Never hand a tree over with
+`chown -R`: it crosses a mount an earlier probe left inside, and a local `git clone` hard-links its object files to the
+repository it came from, so the owner of the user's own files changes with the clone's.
 
 Against the host's `/proc`, as an ordinary user and as CI runs one, use a mount namespace alone (`unshare -m`, which needs root as well). In a
 user namespace that maps only that uid (`unshare --user --map-current-user`, util-linux 2.38 or later), a check that
@@ -1110,6 +1121,10 @@ ESCAPED = re.compile(r"(?:[^\\]|\\[\\tnr])*")  # a field: no backslash but \\, \
 OUTCOMES = ("passed", "skipped", "failed")
 
 
+def decoded(field):  # each escape read once, from the left: \\\t is a backslash and a tab
+    return re.sub(r"\\([\\tnr])", lambda m: {"t": "\t", "n": "\n", "r": "\r"}.get(m[1], m[1]), field)
+
+
 def load(path):
     try:
         with open(path, encoding="utf-8", errors="surrogateescape", newline="\n") as source:
@@ -1135,7 +1150,7 @@ def load(path):
                 or not all(ESCAPED.fullmatch(f) for f in fields)):
             say(f"{path}:{number}: not a record (name, outcome, reason, left running): {line!r}")
             sys.exit(2)
-        if fields[1] == "skipped" and not re.sub(r"\\[tnr]", "", fields[2]).strip():  # a skip says why it skipped
+        if fields[1] == "skipped" and not decoded(fields[2]).strip():  # a skip says why it skipped
             say(f"{path}:{number}: {fields[0]} skipped with no reason: refused")
             sys.exit(2)
         if fields[0] in runs:
@@ -1193,14 +1208,14 @@ plus a whiteout for the tool, in a mount namespace of the run's own:
 # control: the same namespace and the same overlays, with no whiteout, so TOOL is still there. A write into an
 # overlaid directory goes to the namespace's own tmpfs, and is gone when CMD ends. The script's own commands come from
 # the system's directories, never from PATH or an exported bash function of the same name (dropped first, so CMD does
-# not get it either); CMD gets the environment it was given (PATH and OLDPWD as they were; IFS, SHLVL, _ and PWD as a
-# shell sets them, and under dash no entry whose name is not a shell name), since every name the script sets starts
-# _hide_ (one of those in the environment is NOT PROBED). S, the scratch directory, must be exported. Needs root where
-# it starts (the namespace, the mounts, the whiteout), and directory names, S's too, without a space, tab, newline,
-# backslash, comma, colon or double quote. Its verdict is a line on standard error that starts "hide:": NOT PROBED
-# (exit 4) or "could not" (exit 3) when CMD did not run; "running CMD" just before the shell execs CMD: tried, not
-# started, for a CMD that cannot start (not found, not executable) exits 127 or 126 from that shell, its message after
-# the line; otherwise the exit status is CMD's own.
+# not get it either); CMD gets the environment it was given (PATH and OLDPWD as they were, unset if they were unset;
+# IFS, SHLVL, _ and PWD as a shell sets them, and under dash no entry whose name is not a shell name), since every
+# name the script sets starts _hide_ (one of those in the environment is NOT PROBED). S, the scratch directory, must
+# be exported. Needs root where it starts (the namespace, the mounts, the whiteout), and directory names, S's too,
+# without a space, tab, newline, backslash, comma, colon or double quote. Its verdict is a line on standard error that
+# starts "hide:": NOT PROBED (exit 4) or "could not" (exit 3) when CMD did not run; "running CMD" just before the
+# shell execs CMD: tried, not started, for a CMD that cannot start (not found, not executable) exits 127 or 126 from
+# that shell, its message after the line; otherwise the exit status is CMD's own.
 _hide_pc=${POSIXLY_CORRECT-} _hide_pcset=${POSIXLY_CORRECT+1}  # bash: an assignment, which no function can replace,
 POSIXLY_CORRECT=1  # puts it in POSIX mode, where unset, a special builtin, comes before a function of any name
 unset -f [ cd chmod chown command echo env grep ls mkdir mknod mktemp mount printf pwd read test type unshare \
@@ -1368,7 +1383,8 @@ tool by name or through a path in an overlaid directory, and that the neutral co
 directory is taken again by its path once the overlays are in place, since a process's working directory is the
 directory beneath an overlay mounted on it. Each PATH entry is taken as the kernel resolves it, the test for the tool
 included (`cd -P`, with CDPATH ignored: `link/..` is the directory above the link's target), and each name whole, a
-trailing newline included. Every other command runs from its own path, beside its own files, with PATH as it was. The
+trailing newline included. Every other command runs from its own path, beside its own files, with PATH as it was: with
+PATH unset, the entries are those of the shell's own default, and the command still gets no PATH. The
 script refuses to hide `mount`, `mknod`, `mkdir`, `chown` or `chmod`, which it still runs once an overlay is in place,
 and is NOT PROBED without a command to run. A command whose name starts with `-` is NOT PROBED (bash's `exec`, where
 `/bin/sh` is bash, reads it as its own option: `exec --` runs nothing and returns 0): give it by its path, `./--`. A
