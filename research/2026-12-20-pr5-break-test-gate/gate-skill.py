@@ -1277,7 +1277,7 @@ if len(lay) == 4:
                                + 'mkclone one 2> /dev/null; echo "rc $?"; ls "$S/one/.git/objects/info/alternates" 2> /dev/null', env=envl, cwd=dl)[1].splitlines()
     more += [one("s5", "git clone -q --shared co shared; CHECKOUT=$PWD/shared"),
              one("s6", 'mkdir -p tpl/hooks; ln -s "$PWD/ghooks/reference-transaction" tpl/hooks/pre-commit; git config --global init.templateDir "$PWD/tpl"'),
-             one("s7", "git config --global --unset init.templateDir; mkdir bin; for t in git sh find readlink mkdir mv ls sort cksum; do "
+             one("s7", "git config --global --unset init.templateDir; mkdir bin; for t in git sh find readlink mkdir mv ls sort cksum awk date; do "
                        'ln -s "$(command -v $t)" bin/; done; PATH=$PWD/bin')]
     # FB6: a link to what is not built yet, a loop, another name for origin; a failed clone's status; no branch name to hand over
     rc, out = shell("sh", "git clone -q --no-hardlinks co dang; cd dang; git switch -q -c d; mkdir inc; ln -s ../build/gen/x.h inc/x.h; ln -s l1 l2; ln -s l2 l1; "
@@ -1486,9 +1486,9 @@ if len(lay) == 4 and len(pin) == 2 and "owned() (" in lay[0]:
     shell("sh", "cp -r sw ro && mkdir s8 && mkdir ro/a && echo a > ro/a/f && echo p > 'ro/a/[id]' && git -C ro add a && git -C ro -c core.hooksPath=/dev/null commit -q -m a", env=envp, cwd=d108)
     env8 = dict(envp, S=os.path.join(d108, "s8"), CHECKOUT=os.path.join(d108, "ro"), HEAD_SHA=shell("sh", "git -C ro rev-parse HEAD", cwd=d108)[1].strip())
     shell("sh", help108 + "mkclone clone-probe", env=env8, cwd=d108)
-    fix4 = ("git -c core.hooksPath=/dev/null reset -q --hard && git clean -fdxq && echo fix >> a/f && echo fix >> 'a/[id]' && echo fix >> scripts/x.mjs && mkdir 'new dir' && echo n > 'new dir/n' && echo b > build")
+    fix4 = ("git -c core.hooksPath=/dev/null reset -q --hard && git clean -fdxq && echo fix >> a/f && echo fix >> 'a/[id]' && echo fix >> scripts/x.mjs && ln -s a/f alink && mkdir 'new dir' && echo n > 'new dir/n' && echo b > build")
     for ro in ("a", "scripts", "in the way", "ignored", ""):
-        files = "a/f 'a/[id]' scripts/x.mjs 'new dir/n'" + (" build" if ro == "ignored" else "")
+        files = "a/f alink 'a/[id]' scripts/x.mjs 'new dir/n'" + (" build" if ro == "ignored" else "")
         body = make(fix4, files) + (f"mount --bind '{d108}/ro/{ro}' '{d108}/ro/{ro}' && mount -o remount,bind,ro '{d108}/ro/{ro}' || echo NO-MOUNT\n" if ROOT and ro in ("a", "scripts") else
                                     f"chmod a-w '{d108}/ro/{ro}'\n" if ro in ("a", "scripts") else 'echo theirs > "$CHECKOUT/new dir"\n' if ro == "in the way" else
                                     'mkdir "$CHECKOUT/build"; echo theirs > "$CHECKOUT/build/o"; echo build > "$CHECKOUT/.git/info/exclude"\n' if ro == "ignored" else "")
@@ -1497,7 +1497,7 @@ if len(lay) == 4 and len(pin) == 2 and "owned() (" in lay[0]:
         rc, out = run((["unshare", "-m"] if ROOT else []) + ["sh", "-c", body], env=env8, cwd=d108)
         half.append(None if "NO-MOUNT" in out or "unshare failed" in out else sorted({l for l in out.splitlines() if re.match(r"rc |[ADM ][ADM ] |\?\? |NOT APPLIED|theirs", l)}))
     said4 = "NOT APPLIED: not your checkout, not on main, or one of these files is changed or cannot be written:"
-    check("the pinned branch: where git stops halfway the files are as they were: a read-only directory, a file or a directory in the way, a name like a pattern (BT10-H4, FB12-F3, FB13-F2)", None if None in half else half == [[said4, "rc 1"], [said4, "rc 1"],
+    check("the pinned branch: where git stops halfway the files are as they were: a read-only directory, a file or a directory in the way, a name like a pattern, a link (BT10-H4, FB12-F3, FB13-F2, FB14-F2)", None if None in half else half == [[said4, "rc 1"], [said4, "rc 1"],
           sorted(['?? "new dir"', said4, "rc 1", "theirs"]), sorted([said4, "rc 1", "theirs"]), ["rc 0"]],
           "no read-only mount could be made" if None in half else str(half))
     check("the pinned branch: a fix is a patch with its mode, refused over the user's own change, committed alone, no hook run (BT9-H1, BT9-H7, FB9-F1, FB9-F3, FB10-F1)",
@@ -1508,9 +1508,12 @@ if len(lay) == 4 and len(pin) == 2 and "owned() (" in lay[0]:
           "(R108-P1-F1, FB9-F4, FB10-F3)", same == 0 and undo[1].splitlines()[-4:] == ["rc 0", "undone", "M  other", "?? loose"], f"{same} {one} {undo}")
     said = shell("sh", help108 + (final[0] if final else "false") + 'echo "rc $?"; git -C "$CHECKOUT" log -1 --format=%H; B=none\n' + (final[0] if final else "true") + 'echo "rc $?"',
                  env=envp, cwd=d108)[1].splitlines()
-    check("the pinned branch: the final gate's clone is of its last commit, and says which; no such branch is said (BT9-H4, FB8-F4)",
+    bun = re.search(r"`(git -C \"\$CHECKOUT\" bundle create)`, and `(git pull --ff-only) /path/to/fixes\.bundle BRANCH`", rec99)
+    pulled = shell("sh", f'git clone -q co user && git -C user reset -q --hard {base108} && {bun[1]} -q "$S/../pin.bundle" main && cd user && {bun[2]} -q ../pin.bundle main && git rev-parse HEAD' if bun else "false",
+                   env=envp, cwd=d108)[1].splitlines()[-1:]
+    check("the pinned branch: the final gate's clone is of its last commit, and says which; no such branch is said; a bundle of it is taken by a user who has it out (BT9-H4, FB8-F4, FB14-F3)",
           len(said) == 5 and said[0] == f"the final gate runs on {said[2]}" and said[2] != base108 and said[1] == "rc 0"
-          and said[3:] == ["rc 1", "NO FINAL CLONE of none"], str(said))
+          and said[3:] == ["rc 1", "NO FINAL CLONE of none"] and pulled == [said[2]], str(said))
     shell("sh", "sleep 0.05; echo KEY=test > .env; echo made > made; rm loose", cwd=os.path.join(d108, "co"))
     late = [shell("sh", help108 + f"CHECKOUT={os.path.join(d108, c)}\n" + (found_by_time[0] if found_by_time else "false"), env=envp, cwd=d108)[1].replace("GONE: ", "GONE:").split() for c in ("co", "link")]
     check("session layout: what changed in the checkout is found by time, ignored files too, and what did not is not named (BT9-H9)",
@@ -1538,16 +1541,23 @@ if len(lay) == 4 and len(pin) == 2 and "owned() (" in lay[0]:
     check("session layout: a branch of the same name that is not this run's fix branch is not taken for it at the final gate (BT10-H5)", "rc 1" in out.splitlines() and "clone-final" not in out.splitlines() and "has another break-test/old, not the one of clone-fix" in out, out)
     # BT10-H8: nothing in .git named after a hand-over; then a hook and a setting
     env11 = dict(env3, S=os.path.join(d108, "s11"), CHECKOUT=os.path.join(d108, "co"), B="break-test/hk", HEAD_SHA=shell("sh", "mkdir s11; git -C co rev-parse HEAD", cwd=d108)[1].strip())
-    shell("sh", "echo > .git/hooks/pre-rebase; chmod -x .git/hooks/pre-rebase", cwd=os.path.join(d108, "co"))
+    shell("sh", "echo > .git/hooks/pre-rebase; chmod -x .git/hooks/pre-rebase; ln -s nowhere .git/hooks/broken", cwd=os.path.join(d108, "co"))
     hk, handed = [], shell("sh", help108 + "sleep 0.05\n" + lay[1] + f"echo k > k && git add k && {GITU} commit -q --no-verify -m k &&\n" + lay[2] + 'echo "rc $?"', env=env11, cwd=d108)[1]
-    for body in ("true", "echo > .git/hooks/post-merge; git config core.hooksPath .husky; rm .git/hooks/commit-msg",
+    tz = shell("sh", "export TZ=Pacific/Kiritimati TIME_STYLE=long-iso\n" + help108 + (found_by_time[0] if found_by_time else "false"), env=env11, cwd=d108)[1]
+    for body in ("true", "rm .git/hooks/broken", "ln -s nowhere .git/hooks/broken; echo > .git/hooks/post-merge; git config core.hooksPath .husky; rm .git/hooks/commit-msg",
                  "chmod +x .git/hooks/pre-rebase", "git config --unset core.hooksPath; mv .git/hooks ../hk; ln -s ../../hk .git/hooks; echo x >> ../hk/post-merge"):
         shell("sh", body, cwd=os.path.join(d108, "co"))
         hk.append(sorted({f"{l[0]}{l.split()[-1]}" for l in shell("sh", help108 + (found_by_time[0] if found_by_time else "false"), env=env11, cwd=d108)[1].splitlines() if l[:2] in ("< ", "> ")}))
-    check("session layout: a hook or a setting put into the checkout's .git during the run, gone from it, or of another mode, is named, and none in an honest run (BT10-H8, R111-P1-F2, R111-P2-F2, FB12-F4, FB13-F4, R112-P1-F1, R112-P2-F1)",
-          "rc 0" in handed.splitlines() and hk[0] == [] and hk[1] == ["<config", "<hooks/commit-msg", ">config", ">hooks/post-merge"] and [h for h in hk[2] if h not in hk[1]] == ["<hooks/pre-rebase", ">hooks/pre-rebase"]
-          and [h for h in hk[3] if "config" not in h] == ["<hooks/commit-msg", "<hooks/pre-rebase", ">hooks/post-merge", ">hooks/pre-rebase"],
-          f"{handed} {hk}")
+    shell("sh", "mkdir s12; ln -s loop .git/hooks/loop".replace("mkdir s12", "mkdir ../s12"), cwd=os.path.join(d108, "co"))
+    env12 = dict(env11, S=os.path.join(d108, "s12"))
+    shell("sh", help108 + "sleep 1.1", env=env12, cwd=d108)
+    loop = [l for l in shell("sh", help108 + (found_by_time[0] if found_by_time else "false"), env=env12, cwd=d108)[1].splitlines() if l[:2] in ("< ", "> ")]
+    check("session layout: a hook or a setting put into the checkout's .git during the run, gone from it, of another mode, or a link to nothing, is named, and none in an honest run, nor after a change of time zone; one not read is said (BT10-H8, R111-P1-F2, R111-P2-F2, FB12-F4, FB13-F4, R112-P1-F1, R112-P2-F1, R113-P1-F1, R113-P1-F2, R113-P2-F1, R113-P2-F2, FB14-F1)",
+          "rc 0" in handed.splitlines() and hk[0] == [] and not re.search("(?m)^[<>] ", tz) and hk[1] == ["<nowhere"] and hk[2] == ["<config", "<hooks/commit-msg", ">config", ">hooks/post-merge"]
+          and [h for h in hk[3] if h not in hk[2]] == ["<hooks/pre-rebase", ">hooks/pre-rebase"]
+          and [h for h in hk[4] if "config" not in h] == ["<hooks/commit-msg", "<hooks/pre-rebase", ">hooks/post-merge", ">hooks/pre-rebase"]
+          and len(loop) == 2 and all(re.match("[<>] INCOMPLETE: ", l) for l in loop),
+          f"{handed} {hk} {tz!r} {loop}")
     if ROOT:  # another user's repository: refused, nothing written, and a bundle takes its place
         rc, out = shell("sh", 'cp -r co co2 && chown -R 47:47 co2 && find co2 | sort | xargs -d "\n" stat -c "%n %u %Y" > was2', env=envp, cwd=d108)
         env4 = dict(env3, CHECKOUT=os.path.join(d108, "co2"), SUDO_UID="47")
@@ -1563,13 +1573,13 @@ if len(lay) == 4 and len(pin) == 2 and "owned() (" in lay[0]:
     check("session layout: another user's checkout is not worked on: the recipes change nothing in it, and set no git configuration (BT10-H7, FB12-F2, FB12-F5, R111-P1-F1, R111-P2-F1, FB13-F1, FB13-F3)", dub, out)
     check("session layout: another user's repository is not written, and a bundle hands the branch over (BT9-H2, R108-P2-F1)", ok, str(two))
 else:
-    for n in ("the pinned branch: where git stops halfway the files are as they were: a read-only directory, a file or a directory in the way, a name like a pattern (BT10-H4, FB12-F3, FB13-F2)",
+    for n in ("the pinned branch: where git stops halfway the files are as they were: a read-only directory, a file or a directory in the way, a name like a pattern, a link (BT10-H4, FB12-F3, FB13-F2, FB14-F2)",
               "the pinned branch: with another branch put out just after the commit, or a commit of the user's just before it, nothing is staged that the branch does not have (FB11-F1, FB12-F6)",
               "session layout: a branch of the same name that is not this run's fix branch is not taken for it at the final gate (BT10-H5)",
-              "session layout: a hook or a setting put into the checkout's .git during the run, gone from it, or of another mode, is named, and none in an honest run (BT10-H8, R111-P1-F2, R111-P2-F2, FB12-F4, FB13-F4, R112-P1-F1, R112-P2-F1)",
+              "session layout: a hook or a setting put into the checkout's .git during the run, gone from it, of another mode, or a link to nothing, is named, and none in an honest run, nor after a change of time zone; one not read is said (BT10-H8, R111-P1-F2, R111-P2-F2, FB12-F4, FB13-F4, R112-P1-F1, R112-P2-F1, R113-P1-F1, R113-P1-F2, R113-P2-F1, R113-P2-F2, FB14-F1)",
               "session layout: another user's checkout is not worked on: the recipes change nothing in it, and set no git configuration (BT10-H7, FB12-F2, FB12-F5, R111-P1-F1, R111-P2-F1, FB13-F1, FB13-F3)",
               "the pinned branch: a fix is a patch with its mode, refused over the user's own change, committed alone, no hook run (BT9-H1, BT9-H7, FB9-F1, FB9-F3, FB10-F1)",
-              "the pinned branch: the final gate's clone is of its last commit, and says which; no such branch is said (BT9-H4, FB8-F4)",
+              "the pinned branch: the final gate's clone is of its last commit, and says which; no such branch is said; a bundle of it is taken by a user who has it out (BT9-H4, FB8-F4, FB14-F3)",
               "the pinned branch: what is committed is the patch, whatever the user saves meanwhile, and it is undone over their staged work (R108-P1-F1, FB9-F4, FB10-F3)",
               "the pinned branch: with another branch put out meanwhile, the commit is on its own branch and the files are as they were (R109-P1-F2)",
               "session layout: a file that is gone is named, and a checkout reached through a link is looked at (R108-P1-F2, R108-P2-F2, FB9-F2, R109-P1-F1, R109-P2-F1)",
