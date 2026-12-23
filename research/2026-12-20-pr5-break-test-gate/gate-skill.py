@@ -970,16 +970,28 @@ else:  # outside the scratch directory, where any uid can go: a directory of /tm
         os.chmod(os.path.join(d101, "open"), 0o666)
         os.mkdir(os.path.join(d101, "a b"))  # a mount whose name holds a space, with options of its own to keep
         write_text(os.path.join(WORK, "ns_wall.sh"), found["ns_check.sh"].replace(
-            pyline[0], f'    "$1" {d101}/wall.py {d101}/open {d101}/own "{d101}/a b/new" /tmp/r101-new; grep " {d101}/a.040b " /proc/self/mountinfo'))
+            pyline[0], f'    grep " {d101}/a.040b " /proc/self/mountinfo; PYARGS="{d101}/wall.py {d101}/open {d101}/own"\n'
+            f'  setpriv --reuid="$2" --regid="$2" --clear-groups env -i PATH=/usr/bin:/bin TMPDIR=/mnt/tmp "$1" $PYARGS "{d101}/a b/new" /tmp/r101-new'))
         rc, out = shell("sh", f'unshare -m sh -c \'mount -t tmpfs -o nosuid,noexec,mode=1777 none "{d101}/a b" && '
                         f'chown 47113 {d101}/own && sh ns_wall.sh\'', env=envw())
         if "rc=126" in out and "Permission denied" in out:
             check(NAME_WALL, None, "that uid cannot reach the interpreter under test, as the text says")
         else:
             opts = {o for l in out.splitlines() if ".040b " in l.replace("\\", ".") for o in l.split()[5].split(",")}
-            check(NAME_WALL, out.splitlines()[:1] == [str([False] * 4 + [True] * 5)] and {"ro", "nosuid", "noexec"} <= opts
+            check(NAME_WALL, str([False] * 4 + [True] * 5) in out.splitlines() and {"ro", "nosuid", "noexec"} <= opts
                   and [read_text(os.path.join(d101, f)) for f in ("open", "own")] == ["mine"] * 2
                   and "A PID and mount namespace is not a sandbox" in " ".join(text["references/probe-recipes.md"].split()), f"rc {rc}: {out!r}")
+NAME_LEFT = "namespace run: a mount left writable stops it, one covered by another does not (R101-F1)"
+if not ROOT:
+    check(NAME_LEFT, None, "not root")
+else:  # two mounts of its own: one covered, and the same one uncovered and passed over by the loop
+    lw = tempfile.mkdtemp(prefix="left.", dir=WORK)
+    write_text(os.path.join(lw, "pass.sh"), found["ns_check.sh"].replace('case $point in "$3"', f'case $point in {lw}/m/deep) continue ;; "$3"'))
+    two = 'mkdir -p "$L/m" && mount -t tmpfs none "$L/m" && mkdir "$L/m/deep" && mount -t tmpfs none "$L/m/deep"'
+    got = [shell("sh", f"unshare -m sh -c '{two} {more} && sh {script}'", env=envw(L=lw)) for more, script in (
+        ("", "ns_check.sh"), ('&& mount -t tmpfs none "$L/m"', "ns_check.sh"), ("", f"{lw}/pass.sh"), ('&& mount -t tmpfs none "$L/m"', f"{lw}/pass.sh"))]
+    reach = [0, 0, 4, 0] if not any("rc=126" in o for _, o in got) else [126, 126, 4, 126]
+    check(NAME_LEFT, [c for c, _ in got] == reach and f"{lw}/m/deep' can still be written" in got[2][1], str(got))
 NAME_OWN = "namespace run: files an earlier probe left mounted or hard-linked under S keep their owner (R97-F1)"
 NAME_SNAP = "namespace run: SNAP is unpacked as the run's uid, its files its own; one it cannot read is NOT PROBED (R97-F1)"
 if not ROOT:
