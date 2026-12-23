@@ -2,37 +2,40 @@
 
 <!-- Modified by Fetchproof on 2026-10-20: the kit's old name, Research-Kit, is Fetchproof here, as are the paths and variables that spelled it (ADR-0186). Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
 
-Shell recipes. Those before "Pinning the commit under test" were run, as written here, during the skill's first complete run (MoonAliza, Linux container, 2026-10-03), except three parts changed on 2026-12-02 after a review: the session layout's install line; the gate script, which now runs every step and exits nonzero when any step fails; and the offline probe's control, which now stops the run when the network is reachable; and except the record of shared git files under "Session layout" and the count comparison under "Order and flakiness", added on 2026-12-22 and -23 and run as written then. The three after it are generalized from the second run's scripts (Holdshort, 2026-12-01 and -02); each was run as written in a Linux container on 2026-12-02, as a smoke test, not against every edge case: the pinning recipe against a live pull request and with its API answers made to fail or differ; the shim and its check with tests started directly and through `make`, a worker started with `-S`, two roles one start fits, too few starts for a role's count, a console script, a failing test under `set -e`, the neutral shim, a shim that kept an API and no fresh directory; the recorder with a test that signals a child, a missing pid, signal 0, an object whose integer value changes between conversions and an argument that is not an integer, from a forked child, from a signal handler during its own calls, and with its log unopenable. Adapt names and runners to the project; keep the shape. `$S` is one absolute scratch directory outside the checkout that holds every throwaway clone, cache and log.
+Shell recipes. Those before "Pinning the commit under test" were run, as written here, during the skill's first complete run (MoonAliza, Linux container, 2026-10-03), except three parts changed on 2026-12-02 after a review: the session layout's install line; the gate script, which now runs every step and exits nonzero when any step fails; and the offline probe's control, which now stops the run when the network is reachable; and except the `--no-hardlinks` and the fix branch's commands under "Session layout" and the count comparison under "Order and flakiness", added on 2026-12-22 and -23 and run as written then. The three after it are generalized from the second run's scripts (Holdshort, 2026-12-01 and -02); each was run as written in a Linux container on 2026-12-02, as a smoke test, not against every edge case: the pinning recipe against a live pull request and with its API answers made to fail or differ; the shim and its check with tests started directly and through `make`, a worker started with `-S`, two roles one start fits, too few starts for a role's count, a console script, a failing test under `set -e`, the neutral shim, a shim that kept an API and no fresh directory; the recorder with a test that signals a child, a missing pid, signal 0, an object whose integer value changes between conversions and an argument that is not an integer, from a forked child, from a signal handler during its own calls, and with its log unopenable. Adapt names and runners to the project; keep the shape. `$S` is one absolute scratch directory outside the checkout that holds every throwaway clone, cache and log.
 
 ## Session layout
 
 ```sh
 S=/path/to/scratch; mkdir -p "$S/tmp" "$S/logs"
 export TMPDIR="$S/tmp"                      # tests that use the OS temp dir stay inside the scratch area
-git clone -q /path/to/checkout "$S/clone-probe"     # probes
-git clone -q /path/to/checkout "$S/clone-node22"    # a second toolchain
-git clone -q -c core.autocrlf=true /path/to/checkout "$S/clone-autocrlf"
+git clone -q --no-hardlinks /path/to/checkout "$S/clone-probe"     # probes
+git clone -q --no-hardlinks /path/to/checkout "$S/clone-node22"    # a second toolchain
+git clone -q --no-hardlinks -c core.autocrlf=true /path/to/checkout "$S/clone-autocrlf"
 ```
 
 Each clone gets its own install, with its cache under `$S` (`npm_config_cache="$S/npm-cache" npm ci` in the clone). The first run linked the checkout's `node_modules` into a clone instead; a link lets a probe or an install script write into the user's checkout, and lets a clean-checkout probe pass on the checkout's state, so it is not used.
 
-A worktree shares git's configuration, hooks and `info` files with the checkout, and a build can write them without being
-asked to (an install script that sets `core.hooksPath`). Record them once every worktree is made and before the first
-setup command in any copy, and compare after each setup step, in a worktree or a clone:
+The fixes go on a branch of a clone of their own. A clone shares no hook, configuration or file with the checkout
+(`--no-hardlinks`: not an object file either), where a worktree shares the first two, so an install script that sets
+`core.hooksPath` or writes a hook writes only the clone's:
 
 ```sh
-shared() (cd "$1" && for p in config info hooks; do  # sums, and which are executable: a config can hold a token
-  p=$(git rev-parse --git-path "$p") || exit 1
-  [ ! -e "$p" ] || { find -L "$p" -type f -exec cksum {} + && find -L "$p" -type f -perm -100; } || exit 1
-done)
-(umask 077 && shared "$CHECKOUT" > "$S/shared.before" && cd "$CHECKOUT" &&
-  cp "$(git rev-parse --git-path config)" "$S/config.before") || echo "NOT RECORDED: run no setup yet"
-# after each setup step:
-if shared "$CHECKOUT" > "$S/shared.now" && cmp -s "$S/shared.before" "$S/shared.now"; then echo "shared files as they were"
-else echo "CHANGED: put them back, report it, and do this setup in a clone"; fi
+B=break-test/$(date +%F)
+git clone -q --no-hardlinks "$CHECKOUT" "$S/clone-fix" && cd "$S/clone-fix" && git switch -q -c "$B" &&
+  git remote set-url --push origin no-push &&  # origin is the user's checkout: a push from here must not reach it
+  for k in user.name user.email; do v=$(git -C "$CHECKOUT" config "$k") && git config "$k" "$v"; done  # if set there
 ```
 
-The copy of the configuration is there to put it back, and is removed with the scratch directory: never print it.
+After each fix committed there, hand the branch over. This adds or fast-forwards that one branch, and leaves the
+checkout's files, index, current branch, hooks and configuration as they were:
+
+```sh
+git -C "$CHECKOUT" fetch -q --no-tags --no-recurse-submodules --no-write-fetch-head "$S/clone-fix" "$B:$B"
+```
+
+It fails, and changes nothing, where the user's repository has a branch of that name that is not an ancestor: choose
+another name, never `+` or `--force`.
 
 ## The declared toolchain, installed session-locally
 
@@ -1115,7 +1118,7 @@ while [ -n "$rest" ]; do
     res=$res/$c
   fi
 done
-unshare -pf --mount-proc --kill-child=SIGKILL bash -c '
+unshare -pfi --mount-proc --kill-child=SIGKILL bash -c '
   fail() { printf "NOT PROBED: %s\n" "$1"; exit 4; }
   mount --make-rprivate / && mount --bind "$0" /mnt && cd /mnt/tree || fail "cannot mount $0 on /mnt"
   while read -r _ _ _ _ point opts _; do  # every other mount read-only, its other options kept: a mount namespace
@@ -1152,16 +1155,17 @@ These are NOT PROBED, never a pass:
   to that uid, or `SNAP` not unpacked), no unused uid, or a mount that
   can still be written;
 - rc 126, `Permission denied`: an interpreter that uid cannot reach;
-- `Operation not permitted`: the run was started by an ordinary user. It needs root where it starts (creating the PID and
-  mount namespaces, and the bind mount, take `CAP_SYS_ADMIN`). `unshare` says so, or `chown`, or `setpriv` for `SNAP`,
-  before it.
+- `Operation not permitted`: the run was started by an ordinary user. It needs root where it starts (creating the PID,
+  IPC and mount namespaces, and the bind mount, take `CAP_SYS_ADMIN`). `unshare` says so, or `chown`, or `setpriv` for
+  `SNAP`, before it.
 
 A PID and mount namespace is not a sandbox: on its own it leaves the whole filesystem in reach. So the run has a uid with
 no account, not 1000, which on many machines is the user's own and could write their checkout, read their keys and reach
 their session's sockets; and every mount but `/mnt`, `/proc` and a new `/dev/shm` is read-only in it. The code can still
 read what every user may read and use the network, so this is for the project's own code, not for hostile code. A test
-that writes to `/tmp` by name gets `Read-only file system`: that is the run's doing, not the project's (`TMPDIR` names a
-directory it can write).
+that writes to `/tmp` by name gets `Read-only file system` (`TMPDIR` names a directory it can write), and one that looks
+its own user up finds none (`whoami`, Python's `getpass.getuser()` and `pwd.getpwuid()`): that is the run's doing, not
+the project's. The run has an IPC namespace of its own (`-i`), so shared memory it leaves behind ends with it.
 
 The directory is new on each run, and only it and its two subdirectories change owner. Never hand a tree over with
 `chown -R`: it crosses a mount an earlier probe left inside, and a local `git clone` hard-links its object files to the
