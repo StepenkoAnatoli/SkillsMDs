@@ -16,10 +16,12 @@ HEAD_SHA=FULL_COMMIT_ID B=break-test/YYYY-MM-DD  # the head under test (the pinn
 # (in the pinned-branch setup, the current branch)
 FROM=$CHECKOUT  # what clones are made from: "$S/clone", the host's clone, instead where the checkout lacks that head
 mkdir -p "$S/tmp" "$S/logs"; export TMPDIR="$S/tmp"  # tests that use the OS temp dir stay inside the scratch area
-gitown() (  # the checkout's hooks and configuration: sums, since a configuration can hold a token, and modes
+gitown() (  # the checkout's hooks and configuration: mode, owner, size, a link's target; and sums, since one can hold a token
   cd "$CHECKOUT" && w=$(git rev-parse --absolute-git-dir) && cd "$(git rev-parse --git-common-dir)" || exit 1
-  set --; for p in hooks config "$w/config.worktree"; do [ ! -e "$p" ] || set -- "$@" "$p"; done
-  find -L "$@" -type f -exec cksum {} + -exec ls -lnL {} + | LC_ALL=C sort
+  export LC_ALL=C TIME_STYLE=locale; set --; for p in hooks config "$w/config.worktree"; do [ ! -e "$p" ] || set -- "$@" "$p"; done
+  { find -H "$@" \( -type f -o -type l \) -exec ls -ldn {} + && find -L "$@" -type f -exec cksum {} +; } > "$S/git-now" ||
+    echo "INCOMPLETE: not every hook could be read, $(date)" >> "$S/git-now"  # dated: no two are alike to diff
+  awk '/^[-l]/ { $2 = $6 = $7 = $8 = "" } 1' "$S/git-now" | sort  # without the link count and the date
 )
 [ -e "$S/started" ] || {  # the checkout as it was: the time, and each file and directory, NUL after each name
   : > "$S/started.new" && { find "$CHECKOUT/" -name .git -prune -o -print0 > "$S/names" ||
@@ -110,9 +112,10 @@ owned && git -C "$CHECKOUT" -c core.hooksPath=/dev/null fetch -q --no-tags --no-
 It fails, and changes nothing, where the user's repository has a branch of that name that is not an ancestor: choose
 another name, never `+` or `--force`. Where `owned` stops it, or the checkout is a copy made for you, give the user a
 file instead, kept with the report, not under `$S`: `git -C "$S/clone-fix" bundle create /path/to/fixes.bundle "$B"`,
-and the command that takes it, `git fetch /path/to/fixes.bundle BRANCH:BRANCH`. The final gate's fresh clone is of the
-branch as handed over, or of `clone-fix` where a bundle was (where no fix was kept, there is none: `mkclone clone-final`
-gives the head under test):
+and the command that takes it, `git fetch /path/to/fixes.bundle BRANCH:BRANCH` (in the pinned-branch setup, whose fixes
+are in the copy: `git -C "$CHECKOUT" bundle create`, and `git pull --ff-only /path/to/fixes.bundle BRANCH`). The final
+gate's fresh clone is of the branch as handed over, or of `clone-fix` where a bundle was (where no fix was kept, there
+is none: `mkclone clone-final` gives the head under test):
 
 ```sh
 final() (  # final REPO: a clone of REPO's branch $B; in ( ), so that later clones are still of the head under test
@@ -299,9 +302,9 @@ This commits that patch on the branch `$B`, and applies it to the files of the c
 patch, in an index of its own, so nothing the user has staged, or saves meanwhile, gets into it. It is refused, and
 changes nothing, where the user has changed one of those files, staged or not: give them the patch with the report
 instead. Where git stops halfway (a file that cannot be written), what it wrote is removed, what it deleted is put back,
-and what is still different is shown. Ask the user not to switch branches or commit there while it runs. If that happens
-all the same, the commit is on `$B` or not made, never on another branch, and the patch is taken back from the files,
-unless the branch that is out has it. The status says whether the fix was committed.
+and what is still different is shown (a directory it made can stay). Ask the user not to switch branches or commit there
+while it runs. If that happens all the same, the commit is on `$B` or not made, never on another branch, and the patch
+is taken back from the files, unless the branch that is out has it. The status says whether the fix was committed.
 
 ```sh
 set -- scripts/x.mjs  # the same files again: this may be another shell
@@ -309,7 +312,9 @@ co() { git -C "$CHECKOUT" -c core.hooksPath=/dev/null "$@"; }  # the user's hook
 on_b() { [ "$(co symbolic-ref -q HEAD)" = "refs/heads/$B" ]; }
 put_back() {  # git deletes the old files, then writes the new: what holds the fix is git's own, and goes; the old come back
   for f; do
-    [ "$(co hash-object -- "$f" 2> /dev/null)" != "$(co rev-parse -q --verify "$new:$f")" ] || rm -f -- "$CHECKOUT/$f"
+    h=$(if [ -L "$CHECKOUT/$f" ]; then readlink -n -- "$CHECKOUT/$f" | co hash-object --stdin; else
+      co hash-object -- "$f" 2> /dev/null; fi)
+    [ "$h" != "$(co rev-parse -q --verify "$new:$f")" ] || rm -f -- "$CHECKOUT/$f"
   done; co checkout-index -q -- "$@"; false
 }
 if owned && on_b && old=$(co rev-parse HEAD) && co diff --quiet --no-ext-diff --no-textconv HEAD -- "$@" &&
