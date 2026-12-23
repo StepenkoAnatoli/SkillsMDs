@@ -258,7 +258,7 @@ report instead.
 
 ```sh
 set -- scripts/x.mjs  # every file the fix adds, changes or deletes, from the top of the tree
-git -C "$S/clone-probe" add -A -- "$@" &&
+git -C "$S/clone-probe" update-index --add --remove -- "$@" &&
   git -C "$S/clone-probe" diff-index --cached --binary --no-ext-diff HEAD -- "$@" > "$S/fix.patch" && [ -s "$S/fix.patch" ] &&
   owned && git -C "$CHECKOUT" diff --quiet HEAD -- "$@" &&
   git -C "$CHECKOUT" apply --index --whitespace=nowarn "$S/fix.patch" && git -C "$CHECKOUT" diff --cached HEAD -- "$@" ||
