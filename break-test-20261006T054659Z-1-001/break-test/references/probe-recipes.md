@@ -11,16 +11,18 @@ Shell recipes. Those before "Pinning the commit under test" were run, as written
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR  # these
 # would send the clones' git commands to the checkout. Fill the next four in once, as they are, not as commands: a new
 # shell that worked them out again could get another head, or none.
-S="/path/to/scratch" CHECKOUT="/path/to/checkout"  # absolute paths; S a short one: a socket under TMPDIR has about 100 characters
+S= CHECKOUT=; S="/path/to/scratch" CHECKOUT="/path/to/checkout"  # absolute paths, quoted; S a short one: a socket under
+# TMPDIR has about 100 characters
 HEAD_SHA=FULL_COMMIT_ID B=break-test/YYYY-MM-DD  # the head under test (the pinned one, else the checkout's); the fix branch
 # (in the pinned-branch setup, the current branch)
 case $S,$CHECKOUT in /?*,/?*) [ -d "$CHECKOUT" ] ;; *) false ;; esac ||  # an unquoted space leaves both empty
-  { echo "NO LAYOUT: S and CHECKOUT must be absolute paths, and CHECKOUT there: nothing was done" >&2; return 1; }
+  { echo "NO LAYOUT: S and CHECKOUT must be absolute paths, and CHECKOUT there: nothing was done" >&2; return 1 2> /dev/null || exit 1; }
 FROM=$CHECKOUT  # what clones are made from: "$S/clone", the host's clone, instead where the checkout lacks that head
 mkdir -p "$S/tmp" "$S/logs"; export TMPDIR="$S/tmp"  # tests that use the OS temp dir stay inside the scratch area
 gitown() (  # the checkout's hooks and configuration, a line each: name, a link's target, mode, owner, group, sum, size
-  cd "$CHECKOUT" && w=$(git rev-parse --absolute-git-dir) && cd "$(git rev-parse --git-common-dir)" || exit 1
+  cd "$CHECKOUT" && w=$(git rev-parse --absolute-git-dir) && CDPATH= cd "$(git rev-parse --git-common-dir)" || exit 1
   set --; for p in hooks config "$w/config.worktree"; do { [ ! -e "$p" ] && [ ! -L "$p" ]; } || set -- "$@" "$p"; done
+  [ "$#" -gt 0 ] || exit 0  # none there: find would list all of .git
   { find -L "$@" \( -type f -o -type l \) -exec sh -c 'r=0; for f; do m="" s=""  # -L: only a link to nothing is type l
       [ ! -e "$f" ] || { m=$(ls -ldnL -- "$f" | awk "{ print \$1, \$3, \$4 }"); s=$(cksum < "$f"); } || r=1
       printf "%s\n" "$f $(readlink -- "$f") $m $s"; done; exit "$r"' sh {} + ||
@@ -293,8 +295,8 @@ Then run, in the autocrlf clone, every check that hashes or byte-compares commit
 
 ## Fix application in the pinned-branch setup
 
-Verify the fix in a clone, then make a patch of it and read it. Stage nothing in the clone before; where the fix turns a
-file into a directory, name the file first:
+Verify the fix in a clone, then make a patch of it and read it. Stage nothing in the clone before; where the fix puts a
+directory in a file's place, or a file in a directory's, name what it removes first:
 
 ```sh
 set -- scripts/x.mjs  # every file the fix adds, changes or deletes, from the top of the tree
@@ -338,12 +340,12 @@ else echo "NOT APPLIED: not your checkout, not on $B, or one of these files is c
 ```
 
 Commit the fix in the clone too, so that the next patch holds the next fix alone: `git -C "$S/clone-probe" -c
-core.hooksPath=/dev/null -c user.name=probe -c user.email=probe@localhost commit -q -F "$S/msg.txt" -- "$@"`. To undo a
-fix, make its reverse the patch, `git -C "$CHECKOUT" diff-tree -p -R --binary --no-ext-diff COMMIT^ COMMIT >
-"$S/fix.patch"`, with its files in the `set` line and a message of its own, and run the second block again; undo it in
-the clone too, with `git -C "$S/clone-probe" -c core.hooksPath=/dev/null -c user.name=probe -c
-user.email=probe@localhost revert --no-edit` of its commit there, so that the next fix is verified on what the branch
-has. Say in the report that the user's hooks did not run on these commits, and that they are not signed.
+core.hooksPath=/dev/null -c user.name=probe -c user.email=probe@localhost commit -q -F "$S/msg.txt"`. To undo a fix,
+make its reverse the patch, `git -C "$CHECKOUT" diff-tree -p -R --binary --no-ext-diff COMMIT^ COMMIT > "$S/fix.patch"`,
+with its files in the `set` line and a message of its own, and run the second block again; undo it in the clone too,
+with `git -C "$S/clone-probe" -c core.hooksPath=/dev/null -c user.name=probe -c user.email=probe@localhost revert
+--no-edit` of its commit there, so that the next fix is verified on what the branch has. Say in the report that the
+user's hooks did not run on these commits, and that they are not signed.
 
 Never run `git checkout -- <file>`, `stash`, `reset` or `clean` with the checkout as the working directory during the run. In the first run, one such command aimed at a clone ran in the checkout and reverted an uncommitted fix; it was restored from the clone's verified copy.
 
