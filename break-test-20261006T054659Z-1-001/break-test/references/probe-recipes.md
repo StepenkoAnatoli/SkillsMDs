@@ -31,6 +31,8 @@ mkclone() {  # mkclone NAME [git clone's options]: a clone of $CHECKOUT at $S/NA
   mk_n=$1; shift
   [ ! -e "$S/$mk_n" ] || { echo "NO CLONE: $S/$mk_n is there already" >&2; return 1; }
   git -c core.hooksPath=/dev/null clone -q --no-checkout --no-hardlinks --dissociate "$@" "$CHECKOUT" "$S/$mk_n" &&
+    { git -C "$S/$mk_n" cat-file -e "$HEAD_SHA^{commit}" 2> /dev/null ||  # a head no branch of the checkout leads to
+      git -C "$S/$mk_n" -c core.hooksPath=/dev/null fetch -q --no-tags "$CHECKOUT" "$HEAD_SHA"; } &&
     git -C "$S/$mk_n" -c core.hooksPath=/dev/null switch -q --detach "$HEAD_SHA" && settle "$S/$mk_n" && return
   [ ! -e "$S/$mk_n" ] || mv "$S/$mk_n" "$S/$mk_n.rejected.$$"  # out of the way of every later step
   echo "NO CLONE: $S/$mk_n was not made, or was rejected: run nothing in it" >&2; return 1
