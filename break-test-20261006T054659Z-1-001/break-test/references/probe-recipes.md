@@ -2,36 +2,60 @@
 
 <!-- Modified by Fetchproof on 2026-10-20: the kit's old name, Research-Kit, is Fetchproof here, as are the paths and variables that spelled it (ADR-0186). Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
 
-Shell recipes. Those before "Pinning the commit under test" were run, as written here, during the skill's first complete run (MoonAliza, Linux container, 2026-10-03), except three parts changed on 2026-12-02 after a review: the session layout's install line; the gate script, which now runs every step and exits nonzero when any step fails; and the offline probe's control, which now stops the run when the network is reachable; and except the `--no-hardlinks` and the fix branch's commands under "Session layout" and the count comparison under "Order and flakiness", added on 2026-12-22 and -23 and run as written then. The three after it are generalized from the second run's scripts (Holdshort, 2026-12-01 and -02); each was run as written in a Linux container on 2026-12-02, as a smoke test, not against every edge case: the pinning recipe against a live pull request and with its API answers made to fail or differ; the shim and its check with tests started directly and through `make`, a worker started with `-S`, two roles one start fits, too few starts for a role's count, a console script, a failing test under `set -e`, the neutral shim, a shim that kept an API and no fresh directory; the recorder with a test that signals a child, a missing pid, signal 0, an object whose integer value changes between conversions and an argument that is not an integer, from a forked child, from a signal handler during its own calls, and with its log unopenable. Adapt names and runners to the project; keep the shape. `$S` is one absolute scratch directory outside the checkout that holds every throwaway clone, cache and log.
+Shell recipes. Those before "Pinning the commit under test" were run, as written here, during the skill's first complete run (MoonAliza, Linux container, 2026-10-03), except three parts changed on 2026-12-02 after a review: the session layout's install line; the gate script, which now runs every step and exits nonzero when any step fails; and the offline probe's control, which now stops the run when the network is reachable; and except `mkclone` and the fix branch's commands under "Session layout" and the count comparison under "Order and flakiness", added on 2026-12-22 and -23 and run as written then. The three after it are generalized from the second run's scripts (Holdshort, 2026-12-01 and -02); each was run as written in a Linux container on 2026-12-02, as a smoke test, not against every edge case: the pinning recipe against a live pull request and with its API answers made to fail or differ; the shim and its check with tests started directly and through `make`, a worker started with `-S`, two roles one start fits, too few starts for a role's count, a console script, a failing test under `set -e`, the neutral shim, a shim that kept an API and no fresh directory; the recorder with a test that signals a child, a missing pid, signal 0, an object whose integer value changes between conversions and an argument that is not an integer, from a forked child, from a signal handler during its own calls, and with its log unopenable. Adapt names and runners to the project; keep the shape. `$S` is one absolute scratch directory outside the checkout that holds every throwaway clone, cache and log.
 
 ## Session layout
 
 ```sh
-S=/path/to/scratch; mkdir -p "$S/tmp" "$S/logs"
+S=/path/to/scratch CHECKOUT=/path/to/checkout; mkdir -p "$S/tmp" "$S/logs"
 export TMPDIR="$S/tmp"                      # tests that use the OS temp dir stay inside the scratch area
-git clone -q --no-hardlinks /path/to/checkout "$S/clone-probe"     # probes
-git clone -q --no-hardlinks /path/to/checkout "$S/clone-node22"    # a second toolchain
-git clone -q --no-hardlinks -c core.autocrlf=true /path/to/checkout "$S/clone-autocrlf"
+mkclone() (  # mkclone NAME [git clone's options]: a clone of $CHECKOUT at $S/NAME that shares no git state with it
+  n=$1; shift
+  git -c core.hooksPath=/dev/null clone -q --no-hardlinks "$@" "$CHECKOUT" "$S/$n" && cd "$S/$n" &&
+  { ! git config core.hooksPath > /dev/null ||  # a global hooks directory is the checkout's too: the clone gets its own
+      git config core.hooksPath "$(git rev-parse --absolute-git-dir)/hooks"; } &&
+  git remote set-url --push origin no-push &&  # origin is the checkout: a push from here must not reach it
+  python3 -I -c 'import os, sys  # a tracked link can lead out of the clone, back into the checkout too
+top, bad = os.path.realpath("."), 0
+for d, names, files in os.walk(top):
+    if d == top: names.remove(".git")
+    for p in (os.path.join(d, n) for n in names + files):
+        to = os.path.realpath(p)
+        if os.path.islink(p) and to != top and not to.startswith(top + os.sep):
+            bad = print(f"LEADS OUT: {os.path.relpath(p, top)} -> {to}", file=sys.stderr) or 1
+sys.exit(bad)'
+)
+mkclone clone-probe                                # probes
+mkclone clone-node22                               # a second toolchain
+mkclone clone-autocrlf -c core.autocrlf=true
 ```
 
 Each clone gets its own install, with its cache under `$S` (`npm_config_cache="$S/npm-cache" npm ci` in the clone). The first run linked the checkout's `node_modules` into a clone instead; a link lets a probe or an install script write into the user's checkout, and lets a clean-checkout probe pass on the checkout's state, so it is not used.
 
-The fixes go on a branch of a clone of their own. A clone shares no hook, configuration or file with the checkout
-(`--no-hardlinks`: not an object file either), where a worktree shares the first two, so an install script that sets
-`core.hooksPath` or writes a hook writes only the clone's:
+A clone shares no object file (`--no-hardlinks`), configuration or hook with the checkout, where a worktree shares all
+three, so an install script that sets `core.hooksPath` or writes a hook writes only the clone's. (Give the clone that
+"Pinning the commit under test" makes from the host the same `core.hooksPath` line before any setup in it.)
+
+A clone is not a sandbox. What runs in it has your permissions, and can write wherever you can. A link that `mkclone`
+names with `LEADS OUT`, with status 1, is one way that happens unasked: a script that writes through it writes the file
+it leads to. Run nothing in that clone; run the project where the checkout cannot be written (a container without it, or
+the unprivileged run below), or ask the user.
+
+The fixes go on a branch of a clone of their own, from the head under test, which need not be what the checkout has out:
 
 ```sh
+HEAD_SHA=${HEAD_SHA:-$(git -C "$CHECKOUT" rev-parse HEAD)}  # the pinned head, where there is one
 B=break-test/$(date +%F)
-git clone -q --no-hardlinks "$CHECKOUT" "$S/clone-fix" && cd "$S/clone-fix" && git switch -q -c "$B" &&
-  git remote set-url --push origin no-push &&  # origin is the user's checkout: a push from here must not reach it
-  for k in user.name user.email; do v=$(git -C "$CHECKOUT" config "$k") && git config "$k" "$v"; done  # if set there
+mkclone clone-fix && cd "$S/clone-fix" && git switch -q -c "$B" "$HEAD_SHA" && git log -1 --format='fixes start at %H' &&
+  for k in user.name user.email; do if v=$(git -C "$CHECKOUT" config "$k"); then git config "$k" "$v"; fi; done
 ```
 
-After each fix committed there, hand the branch over. This adds or fast-forwards that one branch, and leaves the
-checkout's files, index, current branch, hooks and configuration as they were:
+After each commit on that branch, a revert included, hand it over. This adds or fast-forwards that one branch, runs no
+hook, and leaves the checkout's files, index, current branch, hooks and configuration as they were:
 
 ```sh
-git -C "$CHECKOUT" fetch -q --no-tags --no-recurse-submodules --no-write-fetch-head "$S/clone-fix" "$B:$B"
+git -C "$CHECKOUT" -c core.hooksPath=/dev/null fetch -q --no-tags --no-recurse-submodules --no-write-fetch-head \
+  --no-auto-maintenance "$S/clone-fix" "$B:$B"
 ```
 
 It fails, and changes nothing, where the user's repository has a branch of that name that is not an ancestor: choose
@@ -960,8 +984,9 @@ every process the shim acted in. About that log:
   or refusal is given all the same. Read `LOG_LOST` too: a log with lines missing reads as fewer refusals.
 - `LOG_LOST` counts what this process lost, a forked child starting from its parent's count. A child that cannot write
   the log (another uid: make the file writable by it) says so only on its own standard error.
-- A child started in another working directory (`cwd=`) reads a relative name there and writes a whole log of its own,
-  with nothing lost or said.
+- A new program started in another working directory (`subprocess` with `cwd=`) imports the shim itself, so it reads a
+  relative name there and writes a whole log of its own, with nothing lost or said. A forked child does not: it keeps
+  the name its parent resolved.
 - A child started without `BT_PRCTL_LOG` (`env={}`, `env -i`) is answered and not logged at all, so count the answers the
   run must have made.
 
@@ -1119,6 +1144,8 @@ while [ -n "$rest" ]; do
   fi
 done
 unshare -pfi --mount-proc --kill-child=SIGKILL bash -c '
+  for f in /proc/"$BASHPID"/fd/*; do f=${f##*/}; [ "$f" -le 2 ] || eval "exec $f>&-"; done  # a descriptor open for
+  # writing outlives a read-only mount: none is inherited, and the code gets /dev/null and a file of its own below
   fail() { printf "NOT PROBED: %s\n" "$1"; exit 4; }
   mount --make-rprivate / && mount --bind "$0" /mnt && cd /mnt/tree || fail "cannot mount $0 on /mnt"
   while read -r _ _ _ _ point opts _; do  # every other mount read-only, its other options kept: a mount namespace
@@ -1135,9 +1162,11 @@ unshare -pfi --mount-proc --kill-child=SIGKILL bash -c '
         except (FileNotFoundError, NotADirectoryError): continue  # covered by another mount
         if not flags & os.ST_RDONLY: sys.exit(f\"{point} can still be written\")" "$3" || fail "not every other mount is read-only"
   [ ! -d /dev/shm ] || mount -t tmpfs -o nosuid,nodev,mode=1777 none /dev/shm || fail "cannot mount /dev/shm"
-  setpriv --reuid="$2" --regid="$2" --clear-groups env -i PATH=/usr/bin:/bin HOME=/mnt/tmp TMPDIR=/mnt/tmp \
+  : > /mnt/out && exec 7< /mnt/out || fail "cannot make its output file"
+  < /dev/null > /mnt/out 2>&1 7<&- setsid -w setpriv --reuid="$2" --regid="$2" --clear-groups --no-new-privs \
+    env -i PATH=/usr/bin:/bin HOME=/mnt/tmp TMPDIR=/mnt/tmp \
     "$1" -c "import os; print(\"uid\", os.getuid(), \"pid\", os.getpid(), \"cwd\", repr(os.getcwd()))"
-  rc=$?; echo "rc=$rc"; exit "$rc"' "$u" "$py" "$id" "$m"  # the interpreter under test, by its path
+  rc=$?; cat <&7; echo "rc=$rc"; exit "$rc"' "$u" "$py" "$id" "$m"  # the interpreter under test, by its path
 ```
 
 It prints `uid 47113 pid 28 cwd '/mnt/tree'` (the first unused uid from 47113, and a pid that varies with the number of
@@ -1161,8 +1190,12 @@ These are NOT PROBED, never a pass:
 
 A PID and mount namespace is not a sandbox: on its own it leaves the whole filesystem in reach. So the run has a uid with
 no account, not 1000, which on many machines is the user's own and could write their checkout, read their keys and reach
-their session's sockets; and every mount but `/mnt`, `/proc` and a new `/dev/shm` is read-only in it. The code can still
-read what every user may read and use the network, so this is for the project's own code, not for hostile code. A test
+their session's sockets; and every mount but `/mnt`, `/proc` and a new `/dev/shm` is read-only in it. A read-only mount
+stops neither a descriptor already open for writing nor root, so the code inherits none (its output goes to a file in
+the scratch directory, printed when it ends), has no terminal, and runs under `NO_NEW_PRIVS`: a setuid program such as
+`sudo` runs without its privileges. A probe about a setuid program needs `--no-new-privs` taken out, and then a disposable
+machine or container with nothing of the user's in it. The code can still read what every user may read, use the network
+and talk to services open to every user, so this is for the project's own code, not for hostile code. A test
 that writes to `/tmp` by name gets `Read-only file system` (`TMPDIR` names a directory it can write), and one that looks
 its own user up finds none (`whoami`, Python's `getpass.getuser()` and `pwd.getpwuid()`): that is the run's doing, not
 the project's. The run has an IPC namespace of its own (`-i`), so shared memory it leaves behind ends with it.
@@ -1466,55 +1499,56 @@ $_hide_here
   "$_hide_co" "$_hide_cm" "$@"
 ```
 
-`export S; sh "$S/hide.sh" unshare python3 tools/test_x.py -v Case.test` then runs with no `unshare` anywhere on PATH: a
-lookup finds nothing (`command -v` in bash and in dash, `shutil.which`), and a run by name, by its path in an overlaid
-directory (`/usr/bin/unshare` when `/usr/bin` holds it and is on PATH), or as `./unshare` from an overlaid working
-directory answers ENOENT, as for a missing command. An entry of the tool's name that is a link is hidden as well, a
-dangling one or a loop (which would answer ELOOP, not ENOENT), and a PATH entry where the tool is absent for another
-reason than ENOENT is NOT PROBED: a loop in the directory's own path (ELOOP stops a run by name there), or a file used
-as a directory (ENOTDIR, which a run by name answers when that entry comes last). Only the PATH directories hide.sh is
-given that hold the tool are overlaid, so a lookup by name through another PATH (one the command sets, `env -i`, sudo's
-`secure_path`) finds a copy in any other directory, and a relative entry (`bin`, `.`, an empty one) is overlaid as it
-resolves where hide.sh starts, so a command that changes directory looks it up somewhere not overlaid: a copy elsewhere,
-or the target of a link to it in one of them, still runs by its own path. Check that the code under test reaches the
-tool by name or through a path in an overlaid directory, and that the neutral control's run found it. The working
-directory is taken again by its path once the overlays are in place, since a process's working directory is the
-directory beneath an overlay mounted on it. Each PATH entry is taken as the kernel resolves it, the test for the tool
-included (`cd -P`, with CDPATH ignored: `link/..` is the directory above the link's target), and each name whole, a
-trailing newline included. Every other command runs from its own path, beside its own files, with PATH as it was: with
-PATH unset, the entries are those of the shell's own default, and the command still gets no PATH. The
-script refuses to hide `mount`, `mknod`, `mkdir`, `chown` or `chmod`, which it still runs once an overlay is in place,
-and is NOT PROBED without a command to run. A command whose name starts with `-` is NOT PROBED (bash's `exec`, where
-`/bin/sh` is bash, reads it as its own option: `exec --` runs nothing and returns 0): give it by its path, `./--`. A
-tool named `-n`, or `--`, goes after `--`: `sh "$S/hide.sh" -- -n CMD`, and in the control `sh "$S/hide.sh" -n -- -n
-CMD`. A tool that is also a shell builtin (`kill`, `printf`) is hidden as a file: a lookup that reports the builtin is
-not counted as still found, and the command's shell still runs the builtin. Each run leaves an empty directory under
-`$S` (its mount point, inside the namespace only). Read the skip's reason before the result: the real case must skip for
-the missing tool, and the stand-in's row must have run. The neutral control is `sh "$S/hide.sh" -n unshare ...`: the
-same namespace and the same overlays, with no whiteout, so the real case runs and catches the regression, and what the
-overlays alone change (a directory's device number, a rename across directories answering EXDEV) shows in both runs.
-Each overlay keeps the `ro`, `nosuid`, `nodev`, `noexec` and `nosymfollow` of the mount the kernel resolves its
-directory to (found by the mount id of the directory, opened: the one on top where mounts are stacked, or the one
-covering an older mount below it), and `ro` too where the filesystem itself is read-only under a `rw` mount, so a
-read-only or noexec directory stays so. It keeps the directory's owner and mode (setgid included), copied with GNU
-`chown` and `chmod --reference`; its ACLs, extended attributes and times, and the mount's other attributes (`noatime`,
-an idmapping), are the overlay's own, in both runs. The directories are listed before any is overlaid, so a whiteout
-cannot change which entries qualify (a link, later on PATH, to the tool it hides), and the control overlays the same
-ones. A write into an overlaid directory goes to the namespace's tmpfs and is gone when the run ends. The command gets
-the environment it was given, in both runs, apart from what a shell changes on the way, as for any command a shell
-starts: `IFS` reset to its default, `SHLVL`, `_`, `PWD` set to the working directory when it was unset or named another,
-and, where `/bin/sh` is dash, entries whose names are not shell names dropped (exported bash functions, `BASH_FUNC_f%%`,
-among them). Run by bash, it first drops every exported function named like a command it runs, or like a special builtin
-(it sets `POSIXLY_CORRECT` for that step, an assignment no function can intercept, so that `unset` comes before any
-function, then puts it back as it was): neither the script nor the command runs one, and its last lookup, by bash, reads
-no `BASH_ENV` and no bashrc (`--norc`: bash reads one under ssh, with SHLVL unset). A run that ends with no `hide:` line
-never reached the script: bash refused its environment first (it does, exit 2, for an exported function named like a
-special builtin, `exec`, when POSIXLY_CORRECT is set in it): read it as NOT PROBED, never as the command's status. Its
-messages print their text with `printf`, so a backslash in a name is shown as it is. Its own inner shell is `/bin/sh`,
-so running hide.sh from bash does not keep them: where the command needs one, pass it another way (a file the command
-reads, or a wrapper that defines it); the script's own names all start `_hide_`, and it puts PATH, PWD and OLDPWD back.
-A PATH entry with a leading `~` is read both ways: as bash reads it, as HOME, and as other programs (`execvp`, Python's
-`subprocess`) do, as a directory named `~`.
+`export S; sh "$S/hide.sh" unshare python3 tools/test_x.py -v Case.test` then runs with no `unshare` anywhere on PATH:
+a lookup finds nothing (`command -v` in bash and in dash, `shutil.which`), and a run by name, by its path in an
+overlaid directory (`/usr/bin/unshare` when `/usr/bin` holds it and is on PATH), or as `./unshare` from an overlaid
+working directory answers ENOENT, as for a missing command. An entry of the tool's name that is a link is hidden as
+well, a dangling one or a loop (which would answer ELOOP, not ENOENT), and a PATH entry where the tool is absent for
+another reason than ENOENT is NOT PROBED: a loop in the directory's own path (ELOOP stops a run by name there), or a
+file used as a directory (ENOTDIR, which a run by name answers when that entry comes last). Only the PATH directories
+hide.sh is given that hold the tool are overlaid, so a lookup by name through another PATH (one the command sets, `env
+-i`, sudo's `secure_path`) finds a copy in any other directory, and a relative entry (`bin`, `.`, an empty one) is
+overlaid as it resolves where hide.sh starts, so a command that changes directory looks it up somewhere not overlaid: a
+copy elsewhere, or the target of a link to it in one of them, still runs by its own path. Check that the code under
+test reaches the tool by name or through a path in an overlaid directory, and that the neutral control's run found it.
+The working directory is taken again by its path once the overlays are in place, since a process's working directory is
+the directory beneath an overlay mounted on it. Each PATH entry is taken as the kernel resolves it, the test for the
+tool included (`cd -P`, with CDPATH ignored: `link/..` is the directory above the link's target), and each name whole,
+a trailing newline included. Every other command runs from its own path, beside its own files, with PATH as it was:
+with PATH unset, the entries are those of the default the shell gives itself, which it does not export, so the command
+still gets no PATH (`env -u PATH sh "$S/hide.sh" -n unshare /usr/bin/env` prints none). The script refuses to hide
+`mount`, `mknod`, `mkdir`, `chown` or `chmod`, which it still runs once an overlay is in place, and is NOT PROBED
+without a command to run. A command whose name starts with `-` is NOT PROBED (bash's `exec`, where `/bin/sh` is bash,
+reads it as its own option: `exec --` runs nothing and returns 0): give it by its path, `./--`. A tool named `-n`, or
+`--`, goes after `--`: `sh "$S/hide.sh" -- -n CMD`, and in the control `sh "$S/hide.sh" -n -- -n CMD`. A tool that is
+also a shell builtin (`kill`, `printf`) is hidden as a file: a lookup that reports the builtin is not counted as still
+found, and the command's shell still runs the builtin. Each run leaves an empty directory under `$S` (its mount point,
+inside the namespace only). Read the skip's reason before the result: the real case must skip for the missing tool, and
+the stand-in's row must have run. The neutral control is `sh "$S/hide.sh" -n unshare ...`: the same namespace and the
+same overlays, with no whiteout, so the real case runs and catches the regression, and what the overlays alone change
+(a directory's device number, a rename across directories answering EXDEV) shows in both runs. Each overlay keeps the
+`ro`, `nosuid`, `nodev`, `noexec` and `nosymfollow` of the mount the kernel resolves its directory to (found by the
+mount id of the directory, opened: the one on top where mounts are stacked, or the one covering an older mount below
+it), and `ro` too where the filesystem itself is read-only under a `rw` mount, so a read-only or noexec directory stays
+so. It keeps the directory's owner and mode (setgid included), copied with GNU `chown` and `chmod --reference`; its
+ACLs, extended attributes and times, and the mount's other attributes (`noatime`, an idmapping), are the overlay's own,
+in both runs. The directories are listed before any is overlaid, so a whiteout cannot change which entries qualify (a
+link, later on PATH, to the tool it hides), and the control overlays the same ones. A write into an overlaid directory
+goes to the namespace's tmpfs and is gone when the run ends. The command gets the environment it was given, in both
+runs, apart from what a shell changes on the way, as for any command a shell starts: `IFS` reset to its default,
+`SHLVL`, `_`, `PWD` set to the working directory when it was unset or named another, and, where `/bin/sh` is dash,
+entries whose names are not shell names dropped (exported bash functions, `BASH_FUNC_f%%`, among them). Run by bash, it
+first drops every exported function named like a command it runs, or like a special builtin (it sets `POSIXLY_CORRECT`
+for that step, an assignment no function can intercept, so that `unset` comes before any function, then puts it back as
+it was): neither the script nor the command runs one, and its last lookup, by bash, reads no `BASH_ENV` and no bashrc
+(`--norc`: bash reads one under ssh, with SHLVL unset). A run that ends with no `hide:` line never reached the script:
+bash refused its environment first (it does, exit 2, for an exported function named like a special builtin, `exec`,
+when POSIXLY_CORRECT is set in it): read it as NOT PROBED, never as the command's status. Its messages print their text
+with `printf`, so a backslash in a name is shown as it is. Its own inner shell is `/bin/sh`, so running hide.sh from
+bash does not keep them: where the command needs one, pass it another way (a file the command reads, or a wrapper that
+defines it); the script's own names all start `_hide_`, and it puts PATH, PWD and OLDPWD back. A PATH entry with a
+leading `~` is read both ways: as bash reads it, as HOME, and as other programs (`execvp`, Python's `subprocess`) do,
+as a directory named `~`.
 
 The script's verdict is a line on standard error that starts `hide:`.
 
