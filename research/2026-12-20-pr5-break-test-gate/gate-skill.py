@@ -952,41 +952,48 @@ check("namespace run: nothing left mounted here", open("/proc/self/mountinfo").r
 NAME_WALL = ("namespace run: the user's files, world-writable or its uid's own, cannot be written, nor /tmp; its tree, TMPDIR, "
              "/dev/shm and /proc can (R101-F1)")
 NAME_IPC = "namespace run: an IPC namespace of its own, and a user lookup's failure is the run's, as the text says (FB3-F4, FB3-F5)"
-WALL = """import multiprocessing, os, sys, tempfile
+NAME_FD = ("namespace run: no inherited descriptor, its output a file of its own, NO_NEW_PRIVS, so a setuid program gains nothing "
+           "(R103-P2-F1, R103-P2-F2)")
+WALL = """import multiprocessing, os, subprocess, sys, tempfile
+here = os.path.dirname(os.path.abspath(__file__))
 def can(f):
     try: f(); return True
     except OSError: return False
 def put(p): return lambda: open(p, "a").write("x")
-print([can(put(p)) for p in sys.argv[1:]] + [can(lambda: open("new", "w")), can(tempfile.TemporaryFile), can(multiprocessing.Lock),
-      can(lambda: open("/proc/self/oom_score_adj", "w").write("500")), can(lambda: open("/dev/null", "w").write("x"))])
+print("wall", [can(put(p)) for p in (here + "/open", here + "/own", here + "/a b/new", "/tmp/r101-new")]
+      + [can(lambda: open("new", "w")), can(tempfile.TemporaryFile), can(multiprocessing.Lock),
+         can(lambda: open("/proc/self/oom_score_adj", "w").write("500")), can(lambda: open("/dev/null", "w").write("x"))])
+print("opts", *[l.split()[5] for l in open("/proc/self/mountinfo") if l.split()[4] == here.replace(" ", chr(92) + "040") + "/a" + chr(92) + "040b"])
+print("ipc", os.readlink("/proc/self/ns/ipc"))
+print("fds", [can(lambda: os.write(n, b"destroyed")) for n in (9, 12)], [os.readlink(f"/proc/self/fd/{i}") for i in range(3)])
+print("suid", subprocess.run([here + "/id", "-u"], capture_output=True, text=True).stdout.strip() == str(os.getuid()) != "0")
 """
 if not ROOT or len(pyline) != 1:
-    for name in (NAME_WALL, NAME_IPC):
+    for name in (NAME_WALL, NAME_IPC, NAME_FD):
         check(name, None if not ROOT else False, "not root" if not ROOT else "its python3 line not found")
 else:  # outside the scratch directory, where any uid can go: a directory of /tmp, removed after
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="r101.") as d101:
         os.chmod(d101, 0o755)
         write_text(os.path.join(d101, "wall.py"), WALL)
-        for f101 in ("open", "own"):
+        for f101 in ("open", "own", "fd"):
             write_text(os.path.join(d101, f101), "mine")
         os.chmod(os.path.join(d101, "open"), 0o666)
+        shutil.copyfile(shutil_which("id", path="/usr/bin:/bin"), os.path.join(d101, "id"))
+        os.chmod(os.path.join(d101, "id"), 0o4755)
         os.mkdir(os.path.join(d101, "a b"))  # a mount whose name holds a space, with options of its own to keep
-        write_text(os.path.join(WORK, "ns_wall.sh"), found["ns_check.sh"].replace(
-            pyline[0], f'    printf "ipc %s\\n" "$(readlink /proc/self/ns/ipc)"; grep " {d101}/a.040b " /proc/self/mountinfo; PYARGS="{d101}/wall.py {d101}/open {d101}/own"\n'
-            f'  setpriv --reuid="$2" --regid="$2" --clear-groups env -i PATH=/usr/bin:/bin TMPDIR=/mnt/tmp "$1" $PYARGS "{d101}/a b/new" /tmp/r101-new'))
-        rc, out = shell("sh", f'unshare -m sh -c \'mount -t tmpfs -o nosuid,noexec,mode=1777 none "{d101}/a b" && '
-                        f'chown 47113 {d101}/own && sh ns_wall.sh\'', env=envw())
-        ipc = re.search(r"^ipc (ipc:\[\d+\])$", out, re.M)
-        check(NAME_IPC, ipc is not None and ipc[1] != os.readlink("/proc/self/ns/ipc")
-              and "`getpass.getuser()` and `pwd.getpwuid()`): that is the run's doing" in " ".join(text["references/probe-recipes.md"].split()),
-              f"{ipc and ipc[1]}, here {os.readlink('/proc/self/ns/ipc')}")
-        if "rc=126" in out and "Permission denied" in out:
-            check(NAME_WALL, None, "that uid cannot reach the interpreter under test, as the text says")
-        else:
-            opts = {o for l in out.splitlines() if ".040b " in l.replace("\\", ".") for o in l.split()[5].split(",")}
-            check(NAME_WALL, str([False] * 4 + [True] * 5) in out.splitlines() and {"ro", "nosuid", "noexec"} <= opts
-                  and [read_text(os.path.join(d101, f)) for f in ("open", "own")] == ["mine"] * 2
-                  and "A PID and mount namespace is not a sandbox" in " ".join(text["references/probe-recipes.md"].split()), f"rc {rc}: {out!r}")
+        write_text(os.path.join(WORK, "ns_wall.sh"), found["ns_check.sh"].replace(pyline[0], f'    "$1" {d101}/wall.py'))
+        rc, out = shell("bash", f'unshare -m bash -c \'mount -t tmpfs -o nosuid,noexec,mode=1777 none "{d101}/a b" && '
+                        f'chown 47113 {d101}/own && exec 12>>{d101}/fd && bash ns_wall.sh 9>>{d101}/fd\'', env=envw())
+        said = dict(l.split(" ", 1) for l in out.splitlines() if " " in l)
+        rec101, mine = " ".join(text["references/probe-recipes.md"].split()), [read_text(os.path.join(d101, f)) for f in ("open", "own", "fd")]
+        unreached = "that uid cannot reach the interpreter under test, as the text says" if "rc=126" in out and "Permission denied" in out else ""
+        for name, ok in ((NAME_WALL, said.get("wall") == str([False] * 4 + [True] * 5) and {"ro", "nosuid", "noexec"} <= set(said.get("opts", "").split(","))
+                          and mine[:2] == ["mine"] * 2 and "A PID and mount namespace is not a sandbox" in rec101),
+                         (NAME_IPC, said.get("ipc", "").startswith("ipc:[") and said["ipc"] != os.readlink("/proc/self/ns/ipc")
+                          and "`getpass.getuser()` and `pwd.getpwuid()`): that is the run's doing" in rec101),
+                         (NAME_FD, said.get("fds") == f"[False, False] {['/dev/null', '/mnt/out', '/mnt/out']}" and said.get("suid") == "True"
+                          and mine[2] == "mine" and "needs `--no-new-privs` taken out" in rec101)):
+            check(name, None if unreached else ok, unreached or f"rc {rc}: {out!r}")
 NAME_LEFT = "namespace run: a mount left writable stops it, one covered by another does not (R101-F1)"
 if not ROOT:
     check(NAME_LEFT, None, "not root")
@@ -1164,7 +1171,8 @@ for i, body in enumerate((hand[0], hand[0].replace("\nmkdir ", "\nset -- . ':(ex
 check("hand-off: the kept counterexamples are left out of the snapshot and the diff when named (FB-F4)",
       got == [(0, ["research/break-tests/inventory.md", "src/a"], True, True), (0, ["src/a"], True, False)]
       and "leave out the kept counterexamples with their inventory" in flat98 and "Commit them on a branch of their own" in flat98, f"{out!r} {got}")
-lay = [b for _, b in blocks if '"$S/clone-fix" && cd' in b] + [b for _, b in blocks if "--no-write-fetch-head" in b]
+lay = [b for _, b in blocks if "mkclone() (" in b] + [b for _, b in blocks if "mkclone clone-fix &&" in b] \
+    + [b for _, b in blocks if "--no-write-fetch-head" in b]
 got, dl = [], os.path.join(d100, "layout")
 os.makedirs(dl)
 
@@ -1180,25 +1188,49 @@ def checkout_state():  # each file of the user's repository, its mode and sum: n
     return said
 
 
-if len(lay) == 2:
-    envl = envw(S=dl, CHECKOUT=os.path.join(dl, "co"))
-    shell("sh", "git init -q co && cd co && git config user.name U && git config user.email u@u && git config http.x.extraheader secret && "
-                "echo a > f && git add f && git commit -qm 1 && echo dirty >> f && echo 'exit 0' > .git/hooks/pre-push && chmod 0700 .git/hooks/pre-push", cwd=dl)
-    before = checkout_state()
-    fix = lambda n: (f'cd "$S/clone-fix" && git config core.hooksPath .husky && echo x > .git/hooks/pre-push && chmod 777 .git/hooks && '
-                     f'echo {n} > g && git add g && git commit -qm {n} && B=$(git branch --show-current)\n' + lay[1])
-    for step in (lay[0], fix("one"), fix("two"), 'cd "$S/clone-fix" && ! git push -q origin HEAD 2> /dev/null',
-                 'cd "$S/clone-fix" && B=$(git branch --show-current) && git commit -q --amend -m other && ' + lay[1]):
-        rc, out = shell("sh", step, env=envl, cwd=dl)
-        got.append((rc != 0, checkout_state() == before))
+if len(lay) == 3:
+    lay[0] = lay[0].replace("S=/path/to/scratch CHECKOUT=/path/to/checkout; ", "")
+    helper = lay[0][:lay[0].index("\nmkclone clone-probe") + 1]
+    envl = envw(S=dl, CHECKOUT=os.path.join(dl, "co"), HOME=os.path.join(dl, "home"), GIT_CONFIG_NOSYSTEM="1", NC="commit -q --no-verify")
+    envl.pop("TMPDIR", None)
+    # a global hooks directory, the checkout's too, with a hook that says when it ran; a pull request's branch, not the one out
+    shell("sh", 'mkdir home ghooks && git config --global core.hooksPath "$S/ghooks" && git init -q co && cd co && git config user.name U && '
+                'git config user.email u@u && git config http.x.extraheader secret && echo a > f && ln -s f in && git add . && git $NC -m 1 && '
+                'git switch -q -c pr && git $NC --allow-empty -m pr && git switch -q - && echo dirty >> f && '
+                'printf "#!/bin/sh\\necho ran >> %s/ran\\n" "$S" > "$S/ghooks/reference-transaction" && chmod +x "$S/ghooks/reference-transaction"', env=envl, cwd=dl)
+    before, ran = checkout_state(), os.path.join(dl, "ran")
+
+    def step(body):
+        rc, out = shell("sh", body, env=envl, cwd=dl)
+        with open(os.path.join(dl, "ghooks", "reference-transaction"), encoding="utf-8") as o:
+            return (rc != 0, checkout_state() == before and "echo ran" in o.read() and not os.path.exists(ran))
+    fix = lambda n: (f'cd "$S/clone-fix" && echo "exit 0" > "$(git rev-parse --git-path hooks)/reference-transaction" && git config x.y z && '
+                     f'echo {n} > g && git add g && git $NC -m {n} && B=$(git branch --show-current)\n' + lay[2])
+    got = [step(lay[0]), step(helper + "HEAD_SHA=$(git -C co rev-parse pr)\n" + lay[1]), step(fix("one")), step(fix("two")),
+           step('cd "$S/clone-fix" && ! git push -q origin HEAD 2> /dev/null'),
+           step('cd "$S/clone-fix" && B=$(git branch --show-current) && git $NC --amend -m other && ' + lay[2])]
     subjects = shell("sh", "git -C co log --format=%s,%an $(git -C co branch --list 'break-test/*' --format='%(refname:short)')", cwd=dl)[1].split()
-    linked = shell("sh", "find co clone-fix -type f -links +1", cwd=dl)[1]
-    got += [subjects, linked]
+    got += [subjects, shell("sh", "find co clone-* -type f -links +1", cwd=dl)[1]]
+    # its own hooks path only where one was set; no user.name to copy is not a failure
+    got.append(shell("sh", 'git config --global --unset core.hooksPath; git -C co config --unset user.name; mkdir s2; S=$S/s2\n' + helper
+                     + 'mkclone plain && git -C "$S/plain" config core.hooksPath; ' + lay[1] + 'echo "rc $?"', env=envl, cwd=dl)[1].splitlines()[-1:])
+    links = shell("sh", 'cd co && ln -s "$PWD/f" abs && ln -s ../ran up && ln -s abs twice && git add . && git $NC -m links && cd .. && mkdir s3 && S=$S/s3\n'
+                  + helper + 'mkclone bad; echo "rc $?"', env=envl, cwd=dl)[1].splitlines()
+    got.append(([l for l in links if l.startswith("rc ")], sorted(l.split()[2] for l in links if l.startswith("LEADS OUT: "))))
 check("session layout: fixes are made in a clone and handed over; the checkout's files, hooks and configuration stay as they were "
       "(FB-F1, FB2-F1, FB3-F1..F3, FB3-F6, R102-F1, R102-F2)",
-      got == [(False, True)] * 4 + [(True, True), ["two,U", "one,U", "1,U"], ""]
-      and "No setup, install or build step runs there" in flat98 and "Not a git worktree" in flat98 and "--local --list" not in flat98
-      and "in a fresh clone of the fix branch" in flat98, str(got))
+      got[:6] == [(False, True)] * 5 + [(True, True)] and got[7:8] == [""] and "No setup, install or build step runs there" in flat98
+      and "Not a git worktree" in flat98 and "--local --list" not in flat98 and "in a fresh clone of the fix branch" in flat98, str(got))
+check("session layout: from the head under test, no hook run, a global hooks directory not shared, no user.name, a link that leads out "
+      "(R103-P1-F1, R103-P1-F2, FB4-F2, FB4-F5..F7)", got[6:7] == [["two,U", "one,U", "pr,U", "1,U"]]
+      and got[8:] == [["rc 0"], (["rc 1"], ["abs", "twice", "up"])] and "--no-auto-maintenance" in "".join(lay)
+      and "with the recipe's `mkclone`, not a plain `git clone`" in flat98 and "A clone is not a sandbox" in flat98, str(got))
+check("text: the hand-over after every commit and before the clones go, the pinned branch's gate, the corpus and report commits, PATH "
+      "(FB4-F1, FB4-F3, FB4-F4, FB4-F8, R103-P2-F3, R103-P3-F1)", all(x in flat98 for x in (
+          "After every commit on it, a revert included, hand that branch", "Only then remove the temporary clones",
+          "the gate's steps that install and build nothing, where the user has already set the checkout up",
+          "`add`, `commit` and `revert` instead of the `fetch`", "Both commits go on the branch the fixes go on")) and all(x in rec99 for x in (
+          "A forked child does not: it keeps the name its parent resolved", "which it does not export, so the command still gets no PATH")))
 check("text: a check that cannot run here, the counterexamples' branch, the gate's own word, places in the report, the chroot, the rate "
       "per check (FB2-F2..F4, FB2-F6..F8)", round(1 - 0.72 ** 3, 1) == 0.6 and all(x in flat98 for x in (
           "record the check as not executed, with what it needs, and compare no counts",
@@ -1625,7 +1657,7 @@ rc, out = run(["python3", "-I", "-c", H2C, WORK, os.path.join(WORK, "bt3h2", "b"
 logs = [sum("answered" in l for l in open(os.path.join(WORK, "bt3h2", f, "prctl.log"))) for f in ("a", "b")]
 check("shim: a child in another working directory writes a log of its own, as the text says (BT3-H2)", rc == 0
       and [l for l in out.splitlines() if not l.startswith("prctl_shim: ")] == ["0", "0"] and logs == [1, 1]
-      and "A child started in another working directory (`cwd=`) reads a relative name there and writes a whole log of its own"
+      and "imports the shim itself, so it reads a relative name there and writes a whole log of its own"
       in " ".join(text["references/probe-recipes.md"].split()), f"{out!r} {logs}")
 for case, setup in (("a, a read-only bind stacked on the mount", "mount --bind d d && mount -o remount,bind,ro d"),
                     ("b, a read-only filesystem under a rw mount", "mount -o remount,ro d && mount -o remount,bind,rw d")):
@@ -2385,7 +2417,7 @@ else:
                                             T85.replace("| a: x | R1 |", "|| a: x | R1 |"), T85.replace("| a: x | R1 |", "| a: x | R1 ||"),
                                             T85.replace("| Check | Found |", "| Name | Found |"))]
     check(NAME_I85, all(bad85) and parse_inventory(T85) == (["a: x"], []), str(bad85))
-ID88 = re.compile(r"\(([^()]*\b(?:R\d+-F\d+[a-z]?|BT\d+-H\d+[a-z]?|BT-\d+|H\d+[a-z]?|Codex P\d+|FB\d*-F\d+)\b[^()]*)\)\s*$")  # R88-F3,
+ID88 = re.compile(r"\(([^()]*\b(?:R\d+(?:-P\d+)?-F\d+[a-z]?|BT\d+-H\d+[a-z]?|BT-\d+|H\d+[a-z]?|Codex P\d+|FB\d*-F\d+)\b[^()]*)\)\s*$")  # R88-F3,
 # R89-F2: a kept one, a letter suffix (BT2-H9b) included
 
 
