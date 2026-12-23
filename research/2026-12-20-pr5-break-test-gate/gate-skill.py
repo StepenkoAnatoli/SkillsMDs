@@ -3,7 +3,7 @@
 # compared with what the text says it prints. Each check prints "CHECK <name>: PASS|FAIL|NOT PROBED <detail>"; the last
 # line is "GATE: <passed> PASS, <failed> FAIL, <n> NOT PROBED, <run> run". Exit 1 on any FAIL. The recipes' python3 is
 # the first on PATH; the validator runs under /usr/bin/python3 (it needs yaml). BT_VALIDATE names the validator.
-import ast, hashlib, itertools, json, math, os, re, shlex, subprocess, sys, tarfile, tempfile, time, zipfile
+import ast, hashlib, itertools, json, math, os, pwd, re, shlex, subprocess, sys, tarfile, tempfile, time, zipfile
 import shutil
 from shutil import which as shutil_which
 
@@ -599,7 +599,7 @@ if blocks is None:  # without pandoc, the fences' own pattern, which a ``` insid
     blocks, BLOCKS_BY = re.findall(r"```(python|sh)\n(.*?)```", text["references/probe-recipes.md"], re.S), "a pattern (no pandoc)"
 marks = {"prctl_shim.py": "# $S/prctl_shim.py", "prctl_check.sh": "import prctl_shim as shim",
          "errno0.py": "# $S/errno0.py", "errno0_check.sh": "from errno0 import errno0\nheld",
-         "ns_check.sh": "setpriv --reuid=1000", "compare_runs.py": "# $S/compare_runs.py", "hide.sh": "# $S/hide.sh [-n] "}
+         "ns_check.sh": "id=$(python3 -I -c 'import grp, pwd", "compare_runs.py": "# $S/compare_runs.py", "hide.sh": "# $S/hide.sh [-n] "}
 found = {}
 for name, mark in marks.items():
     hits = [b for _, b in blocks if mark in b]
@@ -854,23 +854,28 @@ check("errno0: a worker already running is not answered, one started after is; T
       and all("install it in the thread that makes the call, before the call" in " ".join(text[n].split())
               for n in ("SKILL.md", "references/probe-recipes.md")), str(got))
 
+accounts = {p.pw_uid for p in pwd.getpwall()}
+
+
 def ns_ok(rc, out, mnt):  # R84-F2: the namespace run's success, its working directory the physical one, by its repr
-    return rc == 0 and f"uid 1000 pid 3 cwd {os.path.join(mnt, 'tree')!r}" in out.splitlines() and "rc=0" in out.splitlines()
+    said = [re.fullmatch(r"uid (\d+) pid \d+ cwd (.*)", l) for l in out.splitlines()]  # R101-F1: a uid with no account
+    return rc == 0 and any(m and m[2] == repr(os.path.join(mnt, "tree")) and int(m[1]) not in accounts for m in said) \
+        and "rc=0" in out.splitlines()
 
 
-ok84 = [ns_ok(0, f"uid 1000 pid 3 cwd {c!r}\nrc=0", m) for c, m in (("/mnt/tree", "/mnt"), ("/var/mnt/tree", "/var/mnt"),
+ok84 = [ns_ok(0, f"uid 47113 pid 28 cwd {c!r}\nrc=0", m) for c, m in (("/mnt/tree", "/mnt"), ("/var/mnt/tree", "/var/mnt"),
                                                                     ("/var/mnt/tree", "/mnt"), ("/mnt/tree", "/var/mnt"))]
 check("namespace run: success is judged by where /mnt leads, a link to /var/mnt included (R84-F2)",
-      ok84 == [True, True, False, False] and not ns_ok(1, "uid 1000 pid 3 cwd '/mnt/tree'\nrc=1", "/mnt"), str(ok84))
+      ok84 == [True, True, False, False] and not ns_ok(1, "uid 47113 pid 28 cwd '/mnt/tree'\nrc=1", "/mnt"), str(ok84))
 # the unprivileged namespace run
 mounts_before = open("/proc/self/mountinfo").read().count(" /mnt ")
 rc, out = shell("sh", "sh ns_check.sh", env=envw())
 if not ROOT and "Operation not permitted" in out:
     check("namespace run", None, "not root: unshare refused, as the text says")
     skip("namespace run: ", "not root: unshare refused (the namespace run)")  # BT8-H5: each of its rows gets a record
-elif "rc=126" in out and "Permission denied" in out:  # the interpreter under test is where uid 1000 cannot reach it
-    check("namespace run", None, "uid 1000 cannot reach the interpreter under test, as the text says: " + out.splitlines()[-1])
-    skip("namespace run: ", "uid 1000 cannot reach the interpreter under test (the namespace run)")
+elif "rc=126" in out and "Permission denied" in out:  # the interpreter under test is where that uid cannot reach it
+    check("namespace run", None, "that uid cannot reach the interpreter under test, as the text says: " + out.splitlines()[-1])
+    skip("namespace run: ", "that uid cannot reach the interpreter under test (the namespace run)")
 else:
     check("namespace run", ns_ok(rc, out, os.path.realpath("/mnt")), out.replace("\n", " / "))  # R84-F2: where it leads
     write_text(os.path.join(WORK, "ns_exe.sh"), found["ns_check.sh"].replace(
@@ -880,7 +885,7 @@ else:
     if not os.path.lexists(os.path.join(WORK, "relpy", "python3")):
         os.symlink(shutil_which("python3"), os.path.join(WORK, "relpy", "python3"))
     rrc, rout = shell("sh", "cd relpy && PATH=.:$PATH sh ../ns_exe.sh", env=envw())  # R24-F2: python3 found through .
-    denied = [l for l in rout.splitlines() if "denied" in l]  # uid 1000 refused the path it was given, or it ran
+    denied = [l for l in rout.splitlines() if "denied" in l]  # that uid refused the path it was given, or it ran
     used = re.search(r"‘([^’]*)’", denied[0]).group(1) if denied and "‘" in denied[0] else (rout.splitlines() or [""])[0]
     check("namespace run: a relative python3 made absolute before the cd (R24-F2)", "'./python3'" not in rout
           and os.path.isabs(used) and os.path.realpath(used) == os.path.realpath(os.path.join(WORK, "relpy", "python3")),
@@ -938,14 +943,45 @@ else:
     write_text(os.path.join(WORK, "ns_fail.sh"), found["ns_check.sh"].replace(
         pyline[0], '    "$1" -c "raise SystemExit(5)"'))
     rc, out = shell("sh", "sh ns_fail.sh", env=envw())
-    if "rc=126" in out and "Permission denied" in out:  # as the namespace run above: uid 1000 cannot reach it
+    if "rc=126" in out and "Permission denied" in out:  # as the namespace run above: that uid cannot reach it
         check("namespace run: the command's status passes through (R70-F2)", None,
-              "uid 1000 cannot reach the interpreter under test, as the text says")
+              "that uid cannot reach the interpreter under test, as the text says")
     else:
         check("namespace run: the command's status passes through (R70-F2)", rc == 5 and "rc=5" in out, f"rc {rc}: {out!r}")
 check("namespace run: nothing left mounted here", open("/proc/self/mountinfo").read().count(" /mnt ") == mounts_before)
+NAME_WALL = ("namespace run: the user's files, world-writable or its uid's own, cannot be written, nor /tmp; its tree, TMPDIR, "
+             "/dev/shm and /proc can (R101-F1)")
+WALL = """import multiprocessing, os, sys, tempfile
+def can(f):
+    try: f(); return True
+    except OSError: return False
+def put(p): return lambda: open(p, "a").write("x")
+print([can(put(p)) for p in sys.argv[1:]] + [can(lambda: open("new", "w")), can(tempfile.TemporaryFile), can(multiprocessing.Lock),
+      can(lambda: open("/proc/self/oom_score_adj", "w").write("500")), can(lambda: open("/dev/null", "w").write("x"))])
+"""
+if not ROOT or len(pyline) != 1:
+    check(NAME_WALL, None if not ROOT else False, "not root" if not ROOT else "its python3 line not found")
+else:  # outside the scratch directory, where any uid can go: a directory of /tmp, removed after
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="r101.") as d101:
+        os.chmod(d101, 0o755)
+        write_text(os.path.join(d101, "wall.py"), WALL)
+        for f101 in ("open", "own"):
+            write_text(os.path.join(d101, f101), "mine")
+        os.chmod(os.path.join(d101, "open"), 0o666)
+        os.mkdir(os.path.join(d101, "a b"))  # a mount whose name holds a space, with options of its own to keep
+        write_text(os.path.join(WORK, "ns_wall.sh"), found["ns_check.sh"].replace(
+            pyline[0], f'    "$1" {d101}/wall.py {d101}/open {d101}/own "{d101}/a b/new" /tmp/r101-new; grep " {d101}/a.040b " /proc/self/mountinfo'))
+        rc, out = shell("sh", f'unshare -m sh -c \'mount -t tmpfs -o nosuid,noexec,mode=1777 none "{d101}/a b" && '
+                        f'chown 47113 {d101}/own && sh ns_wall.sh\'', env=envw())
+        if "rc=126" in out and "Permission denied" in out:
+            check(NAME_WALL, None, "that uid cannot reach the interpreter under test, as the text says")
+        else:
+            opts = {o for l in out.splitlines() if ".040b " in l.replace("\\", ".") for o in l.split()[5].split(",")}
+            check(NAME_WALL, out.splitlines()[:1] == [str([False] * 4 + [True] * 5)] and {"ro", "nosuid", "noexec"} <= opts
+                  and [read_text(os.path.join(d101, f)) for f in ("open", "own")] == ["mine"] * 2
+                  and "A PID and mount namespace is not a sandbox" in " ".join(text["references/probe-recipes.md"].split()), f"rc {rc}: {out!r}")
 NAME_OWN = "namespace run: files an earlier probe left mounted or hard-linked under S keep their owner (R97-F1)"
-NAME_SNAP = "namespace run: SNAP is unpacked as uid 1000, its files its own; one it cannot read is NOT PROBED (R97-F1)"
+NAME_SNAP = "namespace run: SNAP is unpacked as the run's uid, its files its own; one it cannot read is NOT PROBED (R97-F1)"
 if not ROOT:
     for name in (NAME_OWN, NAME_SNAP):
         check(name, None, "not root")
@@ -959,7 +995,7 @@ else:
     rc, out = shell("sh", 'unshare -m sh -c \'mount --bind "$D/outside" "$S/u/tree/m" && sh ns_check.sh\'',
                     env=envw(S=os.path.join(d97, "s"), D=d97))
     owners = [os.stat(os.path.join(d97, p)).st_uid for p in ("outside", "outside/file", "repo/object")]
-    ran = rc == 0 or ("rc=126" in out and "Permission denied" in out)  # as above: uid 1000 cannot reach the interpreter
+    ran = rc == 0 or ("rc=126" in out and "Permission denied" in out)  # as above: that uid cannot reach the interpreter
     check(NAME_OWN, ran and owners == [0, 0, 0], f"rc {rc}, owners {owners}: {out!r}")
     with tarfile.open(os.path.join(d97, "snap.tar"), "w") as tar97:
         tar97.add(os.path.join(d97, "repo"), arcname="pkg")
@@ -968,10 +1004,11 @@ else:
                'open(\\"new\\", \\"w\\").close())"'))
     got = [shell("sh", "sh ns_snap.sh", env=envw(SNAP=os.path.join(d97, n))) for n in ("snap.tar", "no-such.tar")]
     if "rc=126" in got[0][1] and "Permission denied" in got[0][1]:
-        check(NAME_SNAP, None, "uid 1000 cannot reach the interpreter under test, as the text says")
+        check(NAME_SNAP, None, "that uid cannot reach the interpreter under test, as the text says")
     else:
-        check(NAME_SNAP, got[0][0] == 0 and got[0][1].splitlines() == ["theirs 1000 None", "rc=0"] and got[1][0] == 4
-              and "NOT PROBED: uid 1000 cannot unpack " in got[1][1] and "rc=" not in got[1][1], str(got))
+        check(NAME_SNAP, got[0][0] == 0 and None is not re.fullmatch(r"theirs (\d+) None\nrc=0", got[0][1])
+              and int(got[0][1].split()[1]) not in accounts and got[1][0] == 4
+              and re.search(r"NOT PROBED: uid \d+ cannot unpack ", got[1][1]) is not None and "rc=" not in got[1][1], str(got))
 
 # compare_runs
 rec = {"a": "case\tpassed\tOK\tnone\nother\tfailed\tassertion\tnone\n"}
@@ -1083,14 +1120,14 @@ check("intermittent execution: listed from the sources too, complete sets, what 
           "Compare only complete sets: finish one that was cut short first",
           "Use the smallest command that keeps what decides whether the check runs",
           "or the full gate where that is not known", "leave the fix out and keep it as a patch with the report",
-          "report the gate as UNVERIFIED, with the counts, and revert nothing for that alone")))
+          "report the gate as INCONCLUSIVE, with the counts, and revert nothing for that alone")))
 for n, body in {"cnt.tsv": rec["a"], "cut.tsv": rec["missing"]}.items():
     write_text(os.path.join(WORK, n), body)
 got = [run(["python3", "-I", "compare_runs.py", *a])[0] for a in (
     ("cnt.tsv", "cnt.tsv", "2"), ("cut.tsv", "cnt.tsv"), ("cut.tsv", "cnt.tsv", "2"), ("cnt.tsv", "cnt.tsv", "x"),
-    ("cnt.tsv", "cnt.tsv", ""), ("cnt.tsv", "cnt.tsv", "2", "2"), ("cnt.tsv", "changed.tsv", "2"))]
-check("compare_runs: an OLD cut short at a line's end is refused when COUNT is given (FB-F11)",
-      got == [0, 0, 2, 2, 2, 2, 1], str(got))
+    ("cnt.tsv", "cnt.tsv", ""), ("cnt.tsv", "cnt.tsv", "2", "2"), ("cnt.tsv", "changed.tsv", "2"), ("cnt.tsv", "cnt.tsv", "1" * 5000))]
+check("compare_runs: an OLD cut short at a line's end is refused when COUNT is given, and a COUNT too long for a number (FB-F11, R101-F3, FB2-F5)",
+      got == [0, 0, 2, 2, 2, 2, 1, 2], str(got))
 hand = [b for _, b in blocks if '"$S/review.diff"' in b]
 d100 = tempfile.mkdtemp(prefix="hand.", dir=WORK)  # FB-F4: the hand-off as written, and with a directory left out
 GC = "git -c user.name=x -c user.email=x@x -c commit.gpgsign=false commit -q"
@@ -1108,13 +1145,35 @@ for i, body in enumerate((hand[0], hand[0].replace("\nmkdir ", "\nset -- . ':(ex
     got.append((h_rc, tree, "src/a" in diff, "inventory" in diff))
 check("hand-off: the kept counterexamples are left out of the snapshot and the diff when named (FB-F4)",
       got == [(0, ["research/break-tests/inventory.md", "src/a"], True, True), (0, ["src/a"], True, False)]
-      and "leave out the kept counterexamples with their inventory" in flat98 and "on a branch of its own" in flat98, f"{out!r} {got}")
+      and "leave out the kept counterexamples with their inventory" in flat98 and "Commit them on a branch of their own" in flat98, f"{out!r} {got}")
 rc, out = shell("sh", "cd clone && git worktree add -q ../wt && cd ../wt && git config core.hooksPath .hooks && "
                 "git -C ../clone config core.hooksPath && git clone -q ../clone ../own && cd ../own && git config core.hooksPath .own && "
                 "git -C ../clone config core.hooksPath", cwd=d100)
 check("SKILL.md: a worktree shares the checkout's configuration, a clone does not, and setup that writes it runs in a clone (FB-F1)",
       rc == 0 and out.splitlines() == [".hooks", ".hooks"] and "is done only in a throwaway clone, never in a worktree" in flat98,
       f"{out!r}")
+shar = [b for _, b in blocks if "shared() (cd" in b and "\n# after each setup step:\n" in b]  # FB2-F1: as written, then its
+got = []                                                                         # second part after each change
+if len(shar) == 1:
+    ds = os.path.join(d100, "shared")
+    os.makedirs(ds)
+    after = shar[0][:shar[0].index("(umask 077")] + shar[0][shar[0].index("# after each setup step:"):]
+    shell("sh", "git -C clone config --unset core.hooksPath", cwd=d100)  # the worktree check above set it: .git/hooks again
+    hk = "$CHECKOUT/.git/hooks"
+    for step in (shar[0], after, "git -C ../wt config core.hooksPath .husky/_\n" + after, 'cp config.before "$CHECKOUT/.git/config"\n' + after,
+                 f'mkdir -p "{hk}" && echo hi > "{hk}/pre-push"\n' + after, f'chmod +x "{hk}/pre-push"\n' + shar[0], f'chmod -x "{hk}/pre-push"\n' + after,
+                 f'chmod +x "{hk}/pre-push"\n' + after, "git -C ../own config user.name y\n" + after):
+        got.append([l.split()[0] for l in shell("sh", step, env=envw(S=ds, CHECKOUT=os.path.join(d100, "clone")), cwd=ds)[1].splitlines()])
+check("SKILL.md: a setup step in a worktree that writes the checkout's configuration or a hook is caught, one in a clone is not (FB2-F1)",
+      got == [["shared"], ["shared"], ["CHANGED:"], ["shared"], ["CHANGED:"], ["shared"], ["CHANGED:"], ["shared"], ["shared"]]
+      and "before the first setup command in any copy, and compare after each setup step" in flat98
+      and "and the read-only `config --local --list` and `rev-parse`" in flat98, str(got))
+check("text: a check that cannot run here, the counterexamples' branch, the gate's own word, places in the report, the chroot, the rate "
+      "per check (FB2-F2..F4, FB2-F6..F8)", round(1 - 0.72 ** 3, 1) == 0.6 and all(x in flat98 for x in (
+          "record the check as not executed, with what it needs, and compare no counts", "git worktree add ../<repo>-counterexamples",
+          "hand them over as an archive with the report instead", "(GREEN, FAILED, or INCONCLUSIVE with the counts)",
+          "Then each fix left out because a check's count stayed unresolved")) and all(x in rec99 for x in (
+          "with three of them, about 6 in 10 fixes", "In a chroot whose root is a plain directory", "SkillsMDs pull request #8")))
 check("text: likelihood on the scale, the report's places, no version for --map-current-user, provenance (FB-F6..F10)",
       all(x in flat98 for x in ("a finding of likelihood Unlikely until that version ships", "Then the kept counterexamples: where they are",
                                 "or that a restart or a time limit interrupted", "pull request (StepenkoAnatoli/SkillsMDs #5"))
@@ -1288,6 +1347,10 @@ else:  # unshare told to leave propagation as it is, in a namespace whose mounts
                env=envw(PATH=f"{WORK}/privbin:{os.environ.get('PATH') or '/usr/bin:/bin'}"))[1].splitlines() for a in ([], ["-n"])]
     got = [[l for l in g if not l.startswith("hide: ")] for g in got]
     check(NAME_PRIV, old100 != found["hide.sh"] and got == [["gone", "rc 0", "here", "0"], [f"{WORK}/privbin/zz", "rc 0", "here", "0"]], str(got))
+write_text(os.path.join(WORK, "hide_nopath.sh"), "unset PATH\n" + found["hide.sh"])  # a shell with no default for PATH
+rc, out = run([shutil_which("sh"), f"{WORK}/hide_nopath.sh", "unshare", "/bin/echo", "ran"], env=envw())
+check("hide.sh: PATH unset with no default from the shell is NOT PROBED, not taken for the working directory (R101-F2)",
+      (rc, out) == (4, "hide: NOT PROBED: PATH is unset, and this shell has no default for it"), f"rc {rc}: {out!r}")
 NAME_NOPATH = "hide.sh: PATH unset stays unset for CMD, hidden and in the control, under dash and bash (R97-F4)"
 if not ROOT:
     check(NAME_NOPATH, None, "not root")
@@ -2288,7 +2351,7 @@ else:
                                             T85.replace("| a: x | R1 |", "|| a: x | R1 |"), T85.replace("| a: x | R1 |", "| a: x | R1 ||"),
                                             T85.replace("| Check | Found |", "| Name | Found |"))]
     check(NAME_I85, all(bad85) and parse_inventory(T85) == (["a: x"], []), str(bad85))
-ID88 = re.compile(r"\(([^()]*\b(?:R\d+-F\d+[a-z]?|BT\d+-H\d+[a-z]?|BT-\d+|H\d+[a-z]?|Codex P\d+|FB-F\d+)\b[^()]*)\)\s*$")  # R88-F3,
+ID88 = re.compile(r"\(([^()]*\b(?:R\d+-F\d+[a-z]?|BT\d+-H\d+[a-z]?|BT-\d+|H\d+[a-z]?|Codex P\d+|FB\d*-F\d+)\b[^()]*)\)\s*$")  # R88-F3,
 # R89-F2: a kept one, a letter suffix (BT2-H9b) included
 
 
