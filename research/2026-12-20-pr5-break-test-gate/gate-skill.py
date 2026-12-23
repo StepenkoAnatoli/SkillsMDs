@@ -1525,7 +1525,8 @@ if len(lay) == 4 and len(pin) == 2 and "owned() (" in lay[0]:
           "(R108-P1-F1, FB9-F4, FB10-F3)", same == 0 and undo[1].splitlines()[-4:] == ["rc 0", "undone", "M  other", "?? loose"], f"{same} {one} {undo}")
     said = shell("sh", help108 + (final[0] if final else "false") + 'echo "rc $?"; git -C "$CHECKOUT" log -1 --format=%H; B=none\n' + (final[0] if final else "true") + 'echo "rc $?"',
                  env=envp, cwd=d108)[1].splitlines()
-    bun = re.search(r"`(git -C \"\$CHECKOUT\" bundle create)`, and with that branch out, `(git pull --ff-only) /path/to/fixes\.bundle BRANCH`", rec99)
+    bun = [re.search(r"`(git -C \"\$CHECKOUT\" bundle create)`", rec99), re.search(r"or with that branch out, `(git pull --ff-only) /path/to/fixes\.bundle BRANCH`", rec99)]
+    bun = [None, bun[0][1], bun[1][1]] if all(bun) else None
     pulled = shell("sh", f'git clone -q co user && git -C user reset -q --hard {base108} && {bun[1]} -q "$S/../pin.bundle" main && cd user && {bun[2]} -q ../pin.bundle main && git rev-parse HEAD' if bun else "false",
                    env=envp, cwd=d108)[1].splitlines()[-1:]
     check("the pinned branch: the final gate's clone is of its last commit, and says which; no such branch is said; a bundle of it is taken by a user who has it out (BT9-H4, FB8-F4, FB14-F3)",
@@ -1622,7 +1623,7 @@ comm = [b for _, b in blocks if "comm -13 baseline-fail.txt" in b]
 check("text: which head without a pull request, the order comm reads, errors that are no test's, a short scratch path, the host's main in a clone "
       "(BT10-H1, BT10-H3, BT10-H6, BT10-H9, BT10-H10, FB12-F1, FB15-F5, FB15-F6)", len(comm) == 1 and comm[0].count("LC_ALL=C comm ") == 2 and "export" not in comm[0] and all(x in flat98 for x in (
           "the checkout's own branch, so that their unpushed work is what is tested",)) and all(x in rec99 for x in (
-          "with that branch out, `git pull --ff-only", "name what it removes first", "ask the user which head is meant, and without an answer test the checkout's", "compare the errors in the logs as well",
+          "or with that branch out, `git pull --ff-only", "name what it removes first", "ask the user which head is meant, and without an answer test the checkout's", "compare the errors in the logs as well",
           "S a short one: a socket under", "+refs/heads/main:refs/remotes/origin/main`")))
 two = [b for _, b in blocks if "a version outside package.json#engines" in b]
 for v in ("22", "24"):
@@ -1648,19 +1649,28 @@ def h8():
     shell("sh", "mkdir s14 && git init -q -b main co14 && cd co14 && git config user.name U && git config user.email u@u && echo a > a.txt && echo b > b.txt && git add . && git commit -q -m 1", env=e, cwd=d108)
     e["HEAD_SHA"] = shell("sh", "git -C co14 rev-parse HEAD", cwd=d108)[1].strip()
     shell("sh", help108 + "mkclone clone-probe; echo mine >> co14/a.txt", env=e, cwd=d108)
-    said = [shell("sh", make(f"echo fix > {f} && echo new > {f}.new", f"{f} {f}.new") + pin[1].replace("set -- scripts/x.mjs ", f"set -- {f} {f}.new ") + 'echo "rc $?"\n' + then, env=e, cwd=d108)[1]
+    said = [shell("sh", make(f"echo fix > {f} && echo new > {f}.new && echo left > {f}.left", f"{f} {f}.new") + pin[1].replace("set -- scripts/x.mjs ", f"set -- {f} {f}.new ") + 'echo "rc $?"\n' + then, env=e, cwd=d108)[1]
             for f, then in (("a.txt", reset[1]), ("b.txt", said109["clone"][1]))]
     trees = [shell("sh", f"git -C {d} rev-parse 'HEAD^{{tree}}'", cwd=d108)[1] for d in ("co14", "s14/clone-probe")]
-    return "rc 1" in said[0].splitlines() and "rc 0" in said[1].splitlines() and trees[0] == trees[1] and not os.path.exists(os.path.join(d108, "s14/clone-probe/a.txt.new")) or f"{said} {trees}"
+    return "rc 1" in said[0].splitlines() and "rc 0" in said[1].splitlines() and trees[0] == trees[1] and not any(os.path.exists(os.path.join(d108, "s14/clone-probe/a.txt." + x)) for x in ("new", "left")) or f"{said} {trees}"
 said8 = h8()
 check("the pinned branch: a refused fix is taken out of the clone, and the next one is recorded alone (BT11-H8)", said8 is True, str(said8))
 zones = [b for _, b in blocks if "date +%z" in b]
-z = shell("sh", zones[0].split("TZ=Pacific/Kiritimati LANG=C")[0])[1].splitlines() if zones else []
+z = shell("sh", zones[0].split("TZ=Pacific/Kiritimati LANG=C")[0], env={k: v for k, v in os.environ.items() if k != "S"})[1].splitlines() if zones else []
 check("text: what did not run is no pass: caches, retries, a zone or a locale the machine lacks; a full restore; the run's own fixes; the user's own checkout; the kit in a clone; a time limit (BT11-H2..H5, BT11-H7, BT11-H10..H12)", z[:1] == ["+1400"] and z[1:2] in (["-0330"], ["-0230"]) and len(z) == 3 and all(x in flat98 for x in (
     "A result replayed from a cache did not run: switch result caches off for every run, probes included", "`git reset --hard && git clean -ffdx`",
     "the run's own recorded fix commits are no such move", "in the clone the fixes go on, or in one made for it, not in the user's checkout",
     "with the retries that the project configures for its tests switched off", "a missing one is replaced without a word, and its run is NOT PROBED")) and all(x in rec99 for x in (
-    "--retry=0 --reporter=json", "look at the user's own checkout too, `find /their/checkout/", 'timeout 600 "$S/venv-recorder/bin/python"', "So it does where the user has that branch out")), str(z))
+    "--retry=0 --reporter=json", "look at the user's own checkout too, `find /their/checkout/", 'timeout -k 10 600 "$S/venv-recorder/bin/python"', "So it does where the user has that branch out")), str(z))
+bare18 = [l for l in (zones[0] if zones else "").splitlines() if l.startswith("env -i ")]
+os.makedirs(os.path.join(d108, "npxbin"))
+write_text(os.path.join(d108, "npxbin", "npx"), '#!/bin/sh\necho "HOME=$HOME"; mkdir -p "$HOME/.made" 2> /dev/null && echo MADE || echo REFUSED\n')
+os.chmod(os.path.join(d108, "npxbin", "npx"), 0o755)
+s18 = os.path.join(d108, "s18")
+os.makedirs(s18)
+write_text(os.path.join(s18, "layout.sh"), "")
+out = shell("sh", bare18[0], env=dict(os.environ, S=s18, PATH=os.path.join(d108, "npxbin") + ":" + os.environ.get("PATH", os.defpath)))[1] if len(bare18) == 1 and "/nonexistent" not in bare18[0] else "not run: it would write in /"
+check("bare environment: HOME is a directory that not even root can make, and nothing is left (FB18-F1)", out.splitlines() == [f"HOME={s18}/layout.sh/none", "REFUSED"] and os.listdir(s18) == ["layout.sh"], out)
 summ = [b for _, b in blocks if b.startswith("# summarize.py")]
 write_text(os.path.join(d108, "summarize.py"), summ[0] if summ else "")
 write_text(os.path.join(d108, "r.json"), json.dumps({"numTotalTests": 3, "numPassedTests": 2, "numFailedTests": 1, "testResults": [
