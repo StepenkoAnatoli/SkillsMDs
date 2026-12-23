@@ -1243,7 +1243,7 @@ def checkout_state():  # each file of the user's repository, its mode and sum: n
 
 
 if len(lay) == 4:
-    helper = lay[0].replace("S=/path/to/scratch CHECKOUT=/path/to/checkout ", ": ").replace(
+    helper = lay[0].replace('S="/path/to/scratch" CHECKOUT="/path/to/checkout" ', ": ").replace("S=/path/to/scratch CHECKOUT=/path/to/checkout ", ": ").replace(
         "HEAD_SHA=FULL_COMMIT_ID B=break-test/YYYY-MM-DD ", 'HEAD_SHA=${HEAD_SHA:-$(git -C "$CHECKOUT" rev-parse HEAD)} B=break-test/gate ')
     envl = envw(S=dl, CHECKOUT=os.path.join(dl, "co"), HOME=os.path.join(dl, "home"), GIT_CONFIG_NOSYSTEM="1", NC="commit -q --no-verify")
     envl.pop("TMPDIR", None)
@@ -1390,13 +1390,19 @@ diff = read_text(os.path.join(d108, "review.diff")) if os.path.exists(os.path.jo
 check("hand-off: with no clone nothing is written, the clone's own archive stays as it was, SNAP holds every file, and the diff is from "
       "where the branch left the base, without colours or conversion, bare repositories only by name (FB8-F1..F3, BT9-H11, FB9-F5, FB9-F6)", none108 and rc == 0 and out.split()[-3:] == [".gitattributes", "f", "q"]
       and "+b" in diff.splitlines() and "new-on-base" not in diff, f"none {none108} rc {rc}: {out!r} {diff!r}")
+os.makedirs(os.path.join(d108, "un quoted"))
+bare = {k: v for k, v in os.environ.items() if k not in ("S", "CHECKOUT")}
+lay15 = ("mkdir() { echo WROTE; }; " + lay[0].replace('S="/path/to/scratch" CHECKOUT="/path/to/checkout"', f"S={d108} CHECKOUT={d108}/un quoted")) if len(lay) == 4 and "NO LAYOUT: " in lay[0] else ""
+write_text(os.path.join(d108, "un quoted", "l.sh"), lay15 or "false")  # not run where the text has no such stop: it would write in /
+rc, out = shell("sh", '. ./l.sh; echo "rc $?"', env=bare, cwd=os.path.join(d108, "un quoted"))
+check("session layout: a path with a space left unquoted stops it before anything is written (FB15-F4)", lay15 != "" and "rc 1" in out.splitlines() and "NO LAYOUT: " in out and "WROTE" not in out and os.listdir(os.path.join(d108, "un quoted")) == ["l.sh"], out)
 pin = [b for _, b in blocks if 'cat "$S/fix.patch"' in b] + [b for _, b in blocks if "co commit-tree" in b]
 said109 = {n: re.search(x, rec99) for n, x in (("clone", r"`(git -C \"\$S/clone-probe\" -c core\.hooksPath=/dev/null [^`]* commit [^`]*)`"),
                                                ("unclone", r"`(git -C \"\$S/clone-probe\" [^`]* revert --no-edit)`"), ("undo", r"`(git -C \"\$CHECKOUT\" diff-tree -p -R [^`]*)`"))}
 found_by_time = [b for _, b in blocks if '-cnewer "$S/started"' in b]
 GITU = "git -c user.name=U -c user.email=u@u -c commit.gpgsign=false"
 if len(lay) == 4 and len(pin) == 2 and "owned() (" in lay[0]:
-    help108 = lay[0].replace("S=/path/to/scratch CHECKOUT=/path/to/checkout ", ": ").replace("HEAD_SHA=FULL_COMMIT_ID B=break-test/YYYY-MM-DD ", ": ")
+    help108 = lay[0].replace('S="/path/to/scratch" CHECKOUT="/path/to/checkout" ', ": ").replace("S=/path/to/scratch CHECKOUT=/path/to/checkout ", ": ").replace("HEAD_SHA=FULL_COMMIT_ID B=break-test/YYYY-MM-DD ", ": ")
     envp = envw(S=os.path.join(d108, "s"), CHECKOUT=os.path.join(d108, "co"), HOME=os.path.join(d108, "home"), GIT_CONFIG_NOSYSTEM="1", B="main")
     envp.pop("TMPDIR", None)
     # the pinned branch: hooks that write, staged and unstaged work of the user's, whitespace and prefix settings that would change a patch
@@ -1508,7 +1514,7 @@ if len(lay) == 4 and len(pin) == 2 and "owned() (" in lay[0]:
           "(R108-P1-F1, FB9-F4, FB10-F3)", same == 0 and undo[1].splitlines()[-4:] == ["rc 0", "undone", "M  other", "?? loose"], f"{same} {one} {undo}")
     said = shell("sh", help108 + (final[0] if final else "false") + 'echo "rc $?"; git -C "$CHECKOUT" log -1 --format=%H; B=none\n' + (final[0] if final else "true") + 'echo "rc $?"',
                  env=envp, cwd=d108)[1].splitlines()
-    bun = re.search(r"`(git -C \"\$CHECKOUT\" bundle create)`, and `(git pull --ff-only) /path/to/fixes\.bundle BRANCH`", rec99)
+    bun = re.search(r"`(git -C \"\$CHECKOUT\" bundle create)`, and with that branch out, `(git pull --ff-only) /path/to/fixes\.bundle BRANCH`", rec99)
     pulled = shell("sh", f'git clone -q co user && git -C user reset -q --hard {base108} && {bun[1]} -q "$S/../pin.bundle" main && cd user && {bun[2]} -q ../pin.bundle main && git rev-parse HEAD' if bun else "false",
                    env=envp, cwd=d108)[1].splitlines()[-1:]
     check("the pinned branch: the final gate's clone is of its last commit, and says which; no such branch is said; a bundle of it is taken by a user who has it out (BT9-H4, FB8-F4, FB14-F3)",
@@ -1547,17 +1553,26 @@ if len(lay) == 4 and len(pin) == 2 and "owned() (" in lay[0]:
     for body in ("true", "rm .git/hooks/broken", "ln -s nowhere .git/hooks/broken; echo > .git/hooks/post-merge; git config core.hooksPath .husky; rm .git/hooks/commit-msg",
                  "chmod +x .git/hooks/pre-rebase", "git config --unset core.hooksPath; mv .git/hooks ../hk; ln -s ../../hk .git/hooks; echo x >> ../hk/post-merge"):
         shell("sh", body, cwd=os.path.join(d108, "co"))
-        hk.append(sorted({f"{l[0]}{l.split()[-1]}" for l in shell("sh", help108 + (found_by_time[0] if found_by_time else "false"), env=env11, cwd=d108)[1].splitlines() if l[:2] in ("< ", "> ")}))
-    shell("sh", "mkdir s12; ln -s loop .git/hooks/loop".replace("mkdir s12", "mkdir ../s12"), cwd=os.path.join(d108, "co"))
-    env12 = dict(env11, S=os.path.join(d108, "s12"))
-    shell("sh", help108 + "sleep 1.1", env=env12, cwd=d108)
-    loop = [l for l in shell("sh", help108 + (found_by_time[0] if found_by_time else "false"), env=env12, cwd=d108)[1].splitlines() if l[:2] in ("< ", "> ")]
-    check("session layout: a hook or a setting put into the checkout's .git during the run, gone from it, of another mode, or a link to nothing, is named, and none in an honest run, nor after a change of time zone; one not read is said (BT10-H8, R111-P1-F2, R111-P2-F2, FB12-F4, FB13-F4, R112-P1-F1, R112-P2-F1, R113-P1-F1, R113-P1-F2, R113-P2-F1, R113-P2-F2, FB14-F1)",
-          "rc 0" in handed.splitlines() and hk[0] == [] and not re.search("(?m)^[<>] ", tz) and hk[1] == ["<nowhere"] and hk[2] == ["<config", "<hooks/commit-msg", ">config", ">hooks/post-merge"]
+        hk.append(sorted({f"{l[0]}{l.split()[1]}" for l in shell("sh", help108 + (found_by_time[0] if found_by_time else "false"), env=env11, cwd=d108)[1].splitlines() if l[:2] in ("< ", "> ")}))
+    # a hook that is a link to a tool outside, whose mode changes; hooks itself a link to nothing, gone; a loop, with a setting changed beside it
+    more15 = []
+    for n, (before, after) in enumerate((("echo t > ../tool; chmod +x ../tool; ln -s \"$PWD/../tool\" .git/hooks/linked", "chmod -x ../tool"),
+                                         ("mv .git/hooks ../hooks15; ln -s nowhere .git/hooks", "rm .git/hooks"),
+                                         ("mv ../hooks15 .git/hooks; ln -s loop .git/hooks/loop", "git config x.y changed"))):
+        env12 = dict(env11, S=os.path.join(d108, f"s12-{n}"))
+        os.makedirs(env12["S"])
+        shell("sh", before, cwd=os.path.join(d108, "co"))
+        shell("sh", help108 + ":", env=env12, cwd=d108)
+        shell("sh", after, cwd=os.path.join(d108, "co"))
+        out = shell("sh", help108 + (found_by_time[0] if found_by_time else "false"), env=env12, cwd=d108)[1].splitlines()
+        more15.append(sorted(f"{l[0]}{l.split()[1]}" for l in out if l[:2] in ("< ", "> ")) + [l.rsplit("/", 1)[-1] for l in out if ":INCOMPLETE: " in l])
+    check("session layout: a hook or a setting put into the checkout's .git during the run, gone from it, of another mode, or a link to nothing, is named, and none in an honest run, nor after a change of time zone; one not read is said, the rest compared (BT10-H8, R111-P1-F2, R111-P2-F2, FB12-F4, FB13-F4, R112-P1-F1, R112-P2-F1, R113-P1-F1, R113-P1-F2, R113-P2-F1, R113-P2-F2, FB14-F1, R114-P1-F1, R114-P2-F1, FB15-F1..F3)",
+          "rc 0" in handed.splitlines() and hk[0] == [] and not re.search("(?m)^[<>] ", tz) and hk[1] == ["<hooks/broken"] and hk[2] == ["<config", "<hooks/commit-msg", ">config", ">hooks/post-merge"]
           and [h for h in hk[3] if h not in hk[2]] == ["<hooks/pre-rebase", ">hooks/pre-rebase"]
           and [h for h in hk[4] if "config" not in h] == ["<hooks/commit-msg", "<hooks/pre-rebase", ">hooks/post-merge", ">hooks/pre-rebase"]
-          and len(loop) == 2 and all(re.match("[<>] INCOMPLETE: ", l) for l in loop),
-          f"{handed} {hk} {tz!r} {loop}")
+          and more15 == [["<hooks/linked", ">hooks/linked"], ["<hooks"], ["<config", ">config", "git-was:INCOMPLETE: not every hook or setting could be read",
+                                                                                "git-end:INCOMPLETE: not every hook or setting could be read"]],
+          f"{handed} {hk} {tz!r} {more15}")
     if ROOT:  # another user's repository: refused, nothing written, and a bundle takes its place
         rc, out = shell("sh", 'cp -r co co2 && chown -R 47:47 co2 && find co2 | sort | xargs -d "\n" stat -c "%n %u %Y" > was2', env=envp, cwd=d108)
         env4 = dict(env3, CHECKOUT=os.path.join(d108, "co2"), SUDO_UID="47")
@@ -1576,7 +1591,7 @@ else:
     for n in ("the pinned branch: where git stops halfway the files are as they were: a read-only directory, a file or a directory in the way, a name like a pattern, a link (BT10-H4, FB12-F3, FB13-F2, FB14-F2)",
               "the pinned branch: with another branch put out just after the commit, or a commit of the user's just before it, nothing is staged that the branch does not have (FB11-F1, FB12-F6)",
               "session layout: a branch of the same name that is not this run's fix branch is not taken for it at the final gate (BT10-H5)",
-              "session layout: a hook or a setting put into the checkout's .git during the run, gone from it, of another mode, or a link to nothing, is named, and none in an honest run, nor after a change of time zone; one not read is said (BT10-H8, R111-P1-F2, R111-P2-F2, FB12-F4, FB13-F4, R112-P1-F1, R112-P2-F1, R113-P1-F1, R113-P1-F2, R113-P2-F1, R113-P2-F2, FB14-F1)",
+              "session layout: a hook or a setting put into the checkout's .git during the run, gone from it, of another mode, or a link to nothing, is named, and none in an honest run, nor after a change of time zone; one not read is said, the rest compared (BT10-H8, R111-P1-F2, R111-P2-F2, FB12-F4, FB13-F4, R112-P1-F1, R112-P2-F1, R113-P1-F1, R113-P1-F2, R113-P2-F1, R113-P2-F2, FB14-F1, R114-P1-F1, R114-P2-F1, FB15-F1..F3)",
               "session layout: another user's checkout is not worked on: the recipes change nothing in it, and set no git configuration (BT10-H7, FB12-F2, FB12-F5, R111-P1-F1, R111-P2-F1, FB13-F1, FB13-F3)",
               "the pinned branch: a fix is a patch with its mode, refused over the user's own change, committed alone, no hook run (BT9-H1, BT9-H7, FB9-F1, FB9-F3, FB10-F1)",
               "the pinned branch: the final gate's clone is of its last commit, and says which; no such branch is said; a bundle of it is taken by a user who has it out (BT9-H4, FB8-F4, FB14-F3)",
@@ -1589,9 +1604,9 @@ else:
         check(n, False, "not in the text")
 comm = [b for _, b in blocks if "comm -13 baseline-fail.txt" in b]
 check("text: which head without a pull request, the order comm reads, errors that are no test's, a short scratch path, the host's main in a clone "
-      "(BT10-H1, BT10-H3, BT10-H6, BT10-H9, BT10-H10, FB12-F1)", len(comm) == 1 and comm[0].count("LC_ALL=C comm ") == 2 and "export" not in comm[0] and all(x in flat98 for x in (
+      "(BT10-H1, BT10-H3, BT10-H6, BT10-H9, BT10-H10, FB12-F1, FB15-F5, FB15-F6)", len(comm) == 1 and comm[0].count("LC_ALL=C comm ") == 2 and "export" not in comm[0] and all(x in flat98 for x in (
           "the checkout's own branch, so that their unpushed work is what is tested",)) and all(x in rec99 for x in (
-          "ask the user which head is meant, and without an answer test the checkout's", "compare the errors in the logs as well",
+          "with that branch out, `git pull --ff-only", "where the fix turns a file into a directory, name the file first", "ask the user which head is meant, and without an answer test the checkout's", "compare the errors in the logs as well",
           "S a short one: a socket under TMPDIR", "+refs/heads/main:refs/remotes/origin/main`")))
 summ = [b for _, b in blocks if b.startswith("# summarize.py")]
 write_text(os.path.join(d108, "summarize.py"), summ[0] if summ else "")
