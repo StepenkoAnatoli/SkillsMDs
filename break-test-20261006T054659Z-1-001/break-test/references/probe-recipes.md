@@ -32,7 +32,7 @@ settle() (  # settle DIR: a clone, at the commit it is for, made safe to set up:
 )
 mkclone() {  # mkclone NAME [git clone's options]: a clone of $CHECKOUT at $S/NAME, at $HEAD_SHA, sharing no git state
   mk_n=$1; shift
-  [ ! -e "$S/$mk_n" ] || { echo "NO CLONE: $S/$mk_n is there already, checked or not: remove it first" >&2; return 1; }
+  [ ! -e "$S/$mk_n" ] || { echo "NO CLONE: $S/$mk_n is there already, checked or not: remove it first, unless it holds commits not handed over" >&2; return 1; }
   git -c core.hooksPath=/dev/null clone -q --origin origin --no-checkout --no-hardlinks --dissociate "$@" "$CHECKOUT" "$S/$mk_n" &&
     { git -C "$S/$mk_n" cat-file -e "$HEAD_SHA^{commit}" 2> /dev/null ||  # a head no branch of the checkout leads to
       git -C "$S/$mk_n" -c core.hooksPath=/dev/null fetch -q --no-tags "$CHECKOUT" "$HEAD_SHA"; } &&
@@ -58,10 +58,11 @@ the commit under test" makes from the host has not been through `mkclone`: run `
 
 A clone is not a sandbox. What runs in it has your permissions, and can write wherever you can. A link that is named
 `LEADS OUT` is one way that happens unasked: a script that writes through it writes the file it leads to. `mkclone`
-then renames the clone and returns 1. A setup step that checks out more tracked files (submodules) can bring more
-links: run `leadsout .` in the clone after it. A filter that the user's global git configuration names (git-lfs's, for
-one) runs at the checkout of a clone, as in any clone they make. Run the project where the checkout cannot be written
-(a container without it, or the unprivileged run below), or ask the user.
+then renames the clone and returns 1. It looks at the links as they are then: a setup step can bring more (submodules),
+or turn a directory that a link leads to into a link of its own. Run `leadsout .` in the clone after such a step. A
+filter that the user's global git configuration names (git-lfs's, for one) runs at the checkout of a clone, as in any
+clone they make. Run the project where the checkout cannot be written (a container without it, or the unprivileged run
+below), or ask the user.
 
 The fixes go on a branch of a clone of their own, which starts at the head under test:
 
@@ -70,9 +71,10 @@ mkclone clone-fix && cd "$S/clone-fix" && git switch -q -c "$B" && git log -1 --
   for k in user.name user.email; do if v=$(git -C "$CHECKOUT" config "$k"); then git config "$k" "$v"; fi; done
 ```
 
-After each commit on that branch, a revert included, hand it over. This adds or fast-forwards that one branch, runs no
-hook from a hooks directory, and leaves the checkout's files, index, current branch, hooks and configuration as they
-were (a hook that the user's git configuration defines as a command, where their git has such hooks, may still run):
+A later shell goes back to that clone with `cd`, not with `mkclone`. After each commit on that branch, a revert
+included, hand it over. This adds or fast-forwards that one branch, runs no hook from a hooks directory, and leaves the
+checkout's files, index, current branch, hooks and configuration as they were (a hook that the user's git configuration
+defines as a command, where their git has such hooks, may still run):
 
 ```sh
 git -C "$CHECKOUT" -c core.hooksPath=/dev/null fetch -q --no-tags --no-recurse-submodules --no-write-fetch-head \
@@ -80,8 +82,9 @@ git -C "$CHECKOUT" -c core.hooksPath=/dev/null fetch -q --no-tags --no-recurse-s
 ```
 
 It fails, and changes nothing, where the user's repository has a branch of that name that is not an ancestor: choose
-another name, never `+` or `--force`. The final gate's fresh clone is of that branch as handed over:
-`HEAD_SHA=$(git -C "$CHECKOUT" rev-parse "$B"); mkclone clone-final`.
+another name, never `+` or `--force`. The final gate's fresh clone is of that branch as handed over: `(HEAD_SHA=$(git
+-C "$CHECKOUT" rev-parse --verify -q "refs/heads/$B^{commit}") && mkclone clone-final)`, in a subshell, so that later
+clones are still of the head under test.
 
 ## The declared toolchain, installed session-locally
 
@@ -584,7 +587,9 @@ the history, so later commit messages (which can name the very defects the revie
 ```sh
 set -- .  # then one ':(exclude)DIR' for each directory that keeps counterexamples or earlier break-test reports, as in
 # set -- . ':(exclude)research/break-tests'
-mkdir "$S/review" && git -C "$S/clone" archive --format=tar -o "$S/review.tar" "$HEAD" "$@" &&
+attr=$(git -C "$S/clone" rev-parse --absolute-git-dir)/info/attributes  # every file, and as committed: export-subst
+mkdir -p "${attr%/*}" && echo '* -export-ignore -export-subst' >> "$attr" &&  # would write commit titles into some
+  mkdir "$S/review" && git -C "$S/clone" archive --format=tar -o "$S/review.tar" "$HEAD" "$@" &&
   env -u TAR_OPTIONS tar -xf "$S/review.tar" -C "$S/review" && git -C "$S/clone" diff "$BASE" "$HEAD" -- "$@" > "$S/review.diff" ||
   { echo "NO HAND-OFF: the snapshot or the diff is incomplete" >&2; false; }
 ```
@@ -592,11 +597,12 @@ mkdir "$S/review" && git -C "$S/clone" archive --format=tar -o "$S/review.tar" "
 A tree that keeps the earlier runs' counterexamples names every earlier defect in their inventory, and a reviewer who
 reads it is no longer fresh. Tell the reviewer which directories were left out.
 
-`git archive` honours `export-ignore` attributes, so check that the snapshot holds every changed file and its callers
-(`git -C "$S/clone" check-attr export-ignore -- <files>`, or compare `git ls-tree -r --name-only "$HEAD"` with the
-snapshot, the excluded directories apart) before the handoff. Brief the reviewer with the paths of these two, the
-section 3A text, and the gate's commands; nothing from the pull request's conversation or earlier reviews. Ask for one
-record per hypothesis, in `$S/hypotheses.md`:
+`git archive` honours the `export-ignore` and `export-subst` attributes, which the clone's own `info/attributes` turns
+off here; still check that the snapshot holds every changed file and its callers (`git -C "$S/clone" check-attr
+export-ignore -- <files>`, or compare `git ls-tree -r --name-only "$HEAD"` with the snapshot, the excluded directories
+apart) before the handoff. Brief the reviewer with the paths of these two, the section 3A text, and the gate's
+commands; nothing from the pull request's conversation or earlier reviews. Ask for one record per hypothesis, in
+`$S/hypotheses.md`:
 
 ```text
 H3  tools/cache.py:88  claim: "an entry is removed only while nobody holds it"
@@ -1145,7 +1151,7 @@ of the code under test (`git archive --format=tar -o "$S/snap.tar" HEAD`):
 id=$(python3 -I -S -c 'import grp, os, pwd  # a uid and gid with no account and no process here: not the user, nor a service
 used = {n for a in pwd.getpwall() for n in (a.pw_uid, a.pw_gid)} | {g.gr_gid for g in grp.getgrall()}
 for p in filter(str.isdigit, os.listdir("/proc")):  # each of its ids: real, effective, saved, filesystem, and its groups
-    try: used |= {int(n) for l in open(f"/proc/{p}/status") if l.startswith(("Uid:", "Gid:", "Groups:")) for n in l.split()[1:]}
+    try: used |= {int(n) for l in open(f"/proc/{p}/status", "rb") if l.startswith((b"Uid:", b"Gid:", b"Groups:")) for n in l.split()[1:]}
     except OSError: pass  # it has ended
 print(next(n for n in range(47113, 60000) if n not in used))') ||
   { printf '%s\n' "NOT PROBED: no free uid found"; exit 4; }
@@ -1231,10 +1237,13 @@ descriptor already open for writing nor root, so the code inherits none (its out
 directory, printed when it ends), has no terminal, and runs under `NO_NEW_PRIVS`: a setuid program such as `sudo` runs
 without its privileges. A probe about a setuid program needs `--no-new-privs` taken out, and then a disposable machine
 or container with nothing of the user's in it. The code can still read what every user may read, use the network and
-talk to services open to every user, so this is for the project's own code, not for hostile code. A test that writes to
-`/tmp` by name gets `Read-only file system` (`TMPDIR` names a directory it can write), and one that looks its own user
-up finds none (`whoami`, Python's `getpass.getuser()` and `pwd.getpwuid()`): that is the run's doing, not the
-project's. The run has an IPC namespace of its own (`-i`), so shared memory it leaves behind ends with it.
+talk to services open to every user, so this is for the project's own code, not for hostile code. Before any of that,
+root runs two things: the `python3` that PATH finds, to pick the uid and to name the interpreter, and that interpreter,
+to check the mounts, both with no startup code (`-I -S`). So start the recipe with a PATH whose `python3` you would run
+as root: not a wrapper from the project under test. A test that writes to `/tmp` by name gets `Read-only file system`
+(`TMPDIR` names a directory it can write), and one that looks its own user up finds none (`whoami`, Python's
+`getpass.getuser()` and `pwd.getpwuid()`): that is the run's doing, not the project's. The run has an IPC namespace of
+its own (`-i`), so shared memory it leaves behind ends with it.
 
 The directory is new on each run, and only it and its two subdirectories change owner. Never hand a tree over with
 `chown -R`: it crosses a mount an earlier probe left inside, and a local `git clone` hard-links its object files to the
