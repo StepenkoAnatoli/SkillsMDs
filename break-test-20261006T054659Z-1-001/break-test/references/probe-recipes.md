@@ -2,7 +2,7 @@
 
 <!-- Modified by Fetchproof on 2026-10-20: the kit's old name, Research-Kit, is Fetchproof here, as are the paths and variables that spelled it (ADR-0186). Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
 
-Shell recipes. Those before "Pinning the commit under test" were run, as written here, during the skill's first complete run (MoonAliza, Linux container, 2026-10-03), except three parts changed on 2026-12-02 after a review: the session layout's install line; the gate script, which now runs every step and exits nonzero when any step fails; and the offline probe's control, which now stops the run when the network is reachable; and except the count comparison under "Order and flakiness", added on 2026-12-22 and run as written that day. The three after it are generalized from the second run's scripts (Holdshort, 2026-12-01 and -02); each was run as written in a Linux container on 2026-12-02, as a smoke test, not against every edge case: the pinning recipe against a live pull request and with its API answers made to fail or differ; the shim and its check with tests started directly and through `make`, a worker started with `-S`, two roles one start fits, too few starts for a role's count, a console script, a failing test under `set -e`, the neutral shim, a shim that kept an API and no fresh directory; the recorder with a test that signals a child, a missing pid, signal 0, an object whose integer value changes between conversions and an argument that is not an integer, from a forked child, from a signal handler during its own calls, and with its log unopenable. Adapt names and runners to the project; keep the shape. `$S` is one absolute scratch directory outside the checkout that holds every throwaway clone, cache and log.
+Shell recipes. Those before "Pinning the commit under test" were run, as written here, during the skill's first complete run (MoonAliza, Linux container, 2026-10-03), except three parts changed on 2026-12-02 after a review: the session layout's install line; the gate script, which now runs every step and exits nonzero when any step fails; and the offline probe's control, which now stops the run when the network is reachable; and except the record of shared git files under "Session layout" and the count comparison under "Order and flakiness", added on 2026-12-22 and -23 and run as written then. The three after it are generalized from the second run's scripts (Holdshort, 2026-12-01 and -02); each was run as written in a Linux container on 2026-12-02, as a smoke test, not against every edge case: the pinning recipe against a live pull request and with its API answers made to fail or differ; the shim and its check with tests started directly and through `make`, a worker started with `-S`, two roles one start fits, too few starts for a role's count, a console script, a failing test under `set -e`, the neutral shim, a shim that kept an API and no fresh directory; the recorder with a test that signals a child, a missing pid, signal 0, an object whose integer value changes between conversions and an argument that is not an integer, from a forked child, from a signal handler during its own calls, and with its log unopenable. Adapt names and runners to the project; keep the shape. `$S` is one absolute scratch directory outside the checkout that holds every throwaway clone, cache and log.
 
 ## Session layout
 
@@ -15,6 +15,24 @@ git clone -q -c core.autocrlf=true /path/to/checkout "$S/clone-autocrlf"
 ```
 
 Each clone gets its own install, with its cache under `$S` (`npm_config_cache="$S/npm-cache" npm ci` in the clone). The first run linked the checkout's `node_modules` into a clone instead; a link lets a probe or an install script write into the user's checkout, and lets a clean-checkout probe pass on the checkout's state, so it is not used.
+
+A worktree shares git's configuration, hooks and `info` files with the checkout, and a build can write them without being
+asked to (an install script that sets `core.hooksPath`). Record them once every worktree is made and before the first
+setup command in any copy, and compare after each setup step, in a worktree or a clone:
+
+```sh
+shared() (cd "$1" && for p in config info hooks; do  # sums, and which are executable: a config can hold a token
+  p=$(git rev-parse --git-path "$p") || exit 1
+  [ ! -e "$p" ] || { find -L "$p" -type f -exec cksum {} + && find -L "$p" -type f -perm -100; } || exit 1
+done)
+(umask 077 && shared "$CHECKOUT" > "$S/shared.before" && cd "$CHECKOUT" &&
+  cp "$(git rev-parse --git-path config)" "$S/config.before") || echo "NOT RECORDED: run no setup yet"
+# after each setup step:
+if shared "$CHECKOUT" > "$S/shared.now" && cmp -s "$S/shared.before" "$S/shared.now"; then echo "shared files as they were"
+else echo "CHANGED: put them back, report it, and do this setup in a clone"; fi
+```
+
+The copy of the configuration is there to put it back, and is removed with the scratch directory: never print it.
 
 ## The declared toolchain, installed session-locally
 
@@ -97,10 +115,11 @@ look for what else differs between them (a warm cache, the machine's load, the t
 `2 3 1 3` gives `0.5`, `20 30 18 30` gives `0.3946` (a fall, unresolved), and `3 3 0 3` gives `0.05`, the least that
 three runs of each can give.
 
-Extended once, to 60 of each, when the first 30 leave a fall unresolved, the comparison finds a true fall from 9 in 10 to
-1 in 2, or from 2 in 3 to 1 in 3, more than 19 times in 20, and one from 5 in 10 to 4 in 10 about 3 times in 10
-(computed exactly). A check that did not change is called weakened about 1 time in 20 and left unresolved about 1 time in 4.
-No fall in the counts is therefore no proof that there is none: report the counts.
+Extended once, to 60 of each, when the first 30 leave a fall unresolved, the comparison finds a true fall from 9 in 10
+to 1 in 2, or from 2 in 3 to 1 in 3, more than 19 times in 20, and one from 5 in 10 to 4 in 10 about 3 times in 10
+(computed exactly). A check that did not change is called weakened about 1 time in 20 and left unresolved about 1 time
+in 4. That is for each such check: with three of them, about 6 in 10 fixes that change nothing leave at least one
+unresolved. No fall in the counts is therefore no proof that there is none: report the counts.
 
 ## Timezone, locale, bare environment, limits
 
@@ -506,8 +525,7 @@ Say which interfaces were wrapped and which starts were listed.
 Section 3A of SKILL.md. Each recipe here was run as written in a Linux container (Python 3.13, a throwaway project), as
 a smoke test: on 2026-12-03, and those added on 2026-12-07 and 2026-12-20 on those days. Several were changed in review
 after that: the hand-off, the `prctl` shim, `errno0`, the unprivileged run, `compare_runs.py` and `hide.sh`. Their
-present text was run as written on 2026-12-22, by the gate kept in the skills repository
-(`research/2026-12-20-pr5-break-test-gate/`).
+present text was run as written on 2026-12-23, by the gate script of StepenkoAnatoli/SkillsMDs pull request #8.
 
 **The reviewer's hand-off.** Snapshot the commit under test from its files alone: `git archive` writes the tree without
 the history, so later commit messages (which can name the very defects the review should find) do not come along.
@@ -1068,11 +1086,15 @@ command after it, so the shell, not the code under test, is the namespace's firs
 of the code under test (`git archive --format=tar -o "$S/snap.tar" HEAD`):
 
 ```sh
-u=$(mktemp -d "$S/u.XXXXXX") && mkdir "$u/tree" "$u/tmp" && chown 1000:1000 "$u/tree" "$u/tmp" "$u" ||  # new, and
-  { printf '%s\n' "NOT PROBED: cannot make a directory for uid 1000 under $S"; exit 4; }  # these three alone: no -R
-[ -z "${SNAP:-}" ] ||  # unpacked by uid 1000 itself, so its files are its own with no chown
-  (cd "$u/tree" && setpriv --reuid=1000 --regid=1000 --clear-groups tar -xf -) < "$SNAP" ||
-  { printf '%s\n' "NOT PROBED: uid 1000 cannot unpack $SNAP"; exit 4; }  # a setup that failed runs nothing
+id=$(python3 -I -c 'import grp, pwd  # a uid and gid with no account: nobody else'"'"'s files, processes or services
+used = {n for a in pwd.getpwall() for n in (a.pw_uid, a.pw_gid)} | {g.gr_gid for g in grp.getgrall()}
+print(next(n for n in range(47113, 60000) if n not in used))') ||
+  { printf '%s\n' "NOT PROBED: no unused uid found"; exit 4; }
+u=$(mktemp -d "$S/u.XXXXXX") && mkdir "$u/tree" "$u/tmp" && chown "$id:$id" "$u/tree" "$u/tmp" "$u" ||  # new, and
+  { printf '%s\n' "NOT PROBED: cannot make a directory for uid $id under $S"; exit 4; }  # these three alone: no -R
+[ -z "${SNAP:-}" ] ||  # unpacked by that uid itself, so its files are its own with no chown
+  (cd "$u/tree" && setpriv --reuid="$id" --regid="$id" --clear-groups tar -xf -) < "$SNAP" ||
+  { printf '%s\n' "NOT PROBED: uid $id cannot unpack $SNAP"; exit 4; }  # a setup that failed runs nothing
 py=$(python3 -c "import sys; print(sys.executable + 'x')") && py=${py%x}  # x: a trailing newline kept; absolute,
 # the interpreter itself: a venv's link, not a shim
 case $py in /*) ;; *) printf '%s\n' "NOT PROBED: no interpreter path ('$py')"; exit 4 ;; esac
@@ -1094,15 +1116,22 @@ while [ -n "$rest" ]; do
   fi
 done
 unshare -pf --mount-proc --kill-child=SIGKILL bash -c '
-  mount --bind "$0" /mnt && cd /mnt/tree || exit 3
-  setpriv --reuid=1000 --regid=1000 --clear-groups env -i PATH=/usr/bin:/bin HOME=/mnt/tmp \
+  fail() { printf "NOT PROBED: %s\n" "$1"; exit 4; }
+  mount --make-rprivate / && mount --bind "$0" /mnt && cd /mnt/tree || fail "cannot mount $0 on /mnt"
+  while read -r _ _ _ _ point opts _; do  # every other mount read-only, its other options kept: a mount namespace
+    printf -v point %b "$point"           # alone leaves the whole filesystem writable (mountinfo writes a space \040)
+    case $point in "$3" | "$3"/* | /proc | /proc/*) continue ;; esac  # the run'"'"'s own two, and what they cover
+    mount -o "remount,bind,ro${opts#r[ow]}" none "$point" || fail "cannot make $point read-only"
+  done < <(cat /proc/self/mountinfo)
+  [ ! -d /dev/shm ] || mount -t tmpfs -o nosuid,nodev,mode=1777 none /dev/shm || fail "cannot mount /dev/shm"
+  setpriv --reuid="$2" --regid="$2" --clear-groups env -i PATH=/usr/bin:/bin HOME=/mnt/tmp TMPDIR=/mnt/tmp \
     "$1" -c "import os; print(\"uid\", os.getuid(), \"pid\", os.getpid(), \"cwd\", repr(os.getcwd()))"
-  rc=$?; echo "rc=$rc"; exit "$rc"' "$u" "$py"  # the interpreter under test, by its path
+  rc=$?; echo "rc=$rc"; exit "$rc"' "$u" "$py" "$id" "$m"  # the interpreter under test, by its path
 ```
 
-It prints `uid 1000 pid 3 cwd '/mnt/tree'` and `rc=0`, and `unshare` exits with the command's status. The working
-directory is the physical one, by its `repr`: where `/mnt` is a link, the directory it leads to, `'/var/mnt/tree'` for
-ostree's, and a newline in it as `\n`.
+It prints `uid 47113 pid 28 cwd '/mnt/tree'` (the first unused uid from 47113, and a pid that varies with the number of
+mounts) and `rc=0`, and `unshare` exits with the command's status. The working directory is the physical one, by its
+`repr`: where `/mnt` is a link, the directory it leads to, `'/var/mnt/tree'` for ostree's, and a newline in it as `\n`.
 
 The interpreter is passed by its absolute path, read from `sys.executable` before `cd /mnt/tree`: a relative one, from a
 `.` in PATH, would name another file there; a version manager's shim, pyenv's or mise's, would choose another
@@ -1112,11 +1141,18 @@ These are NOT PROBED, never a pass:
 
 - exit 4: an interpreter under `/mnt`, or under where `/mnt` leads when it is a link, by its path or by where its links
   lead, since the run mounts over it; as are an empty path and a setup that failed (the directory not made, or not given
-  to uid 1000, or `SNAP` not unpacked);
-- rc 126, `Permission denied`: an interpreter uid 1000 cannot reach;
+  to that uid, or `SNAP` not unpacked), no unused uid, or a mount that could not be made read-only;
+- rc 126, `Permission denied`: an interpreter that uid cannot reach;
 - `Operation not permitted`: the run was started by an ordinary user. It needs root where it starts (creating the PID and
   mount namespaces, and the bind mount, take `CAP_SYS_ADMIN`). `unshare` says so, or `chown`, or `setpriv` for `SNAP`,
   before it.
+
+A PID and mount namespace is not a sandbox: on its own it leaves the whole filesystem in reach. So the run has a uid with
+no account, not 1000, which on many machines is the user's own and could write their checkout, read their keys and reach
+their session's sockets; and every mount but `/mnt`, `/proc` and a new `/dev/shm` is read-only in it. The code can still
+read what every user may read and use the network, so this is for the project's own code, not for hostile code. A test
+that writes to `/tmp` by name gets `Read-only file system`: that is the run's doing, not the project's (`TMPDIR` names a
+directory it can write).
 
 The directory is new on each run, and only it and its two subdirectories change owner. Never hand a tree over with
 `chown -R`: it crosses a mount an earlier probe left inside, and a local `git clone` hard-links its object files to the
@@ -1125,7 +1161,8 @@ repository it came from, so the owner of the user's own files changes with the c
 Against the host's `/proc`, as an ordinary user and as CI runs one, use a mount namespace alone (`unshare -m`, which
 needs root as well). In a user namespace that maps only that uid (`unshare --user --map-current-user`, where `unshare
 --help` lists it), a check that reads ownership can refuse where it should pass. Files the uid writes to must be its
-own: an events file created by root cannot be appended to by uid 1000.
+own: an events file created by root cannot be appended to by another uid. There too, use an unused uid and make the
+other mounts read-only, as above.
 
 **Kept counterexamples, rerun on every head (step 5).** Record each run as one tab-separated line: its name, its outcome
 (passed, skipped, failed), the reason's whole text, and what it left running, each field with a backslash, a tab, a
@@ -1201,7 +1238,7 @@ def load(path):
     return runs
 
 
-if len(sys.argv) not in (3, 4) or not all(re.fullmatch("[0-9]+", c) for c in sys.argv[3:]) or sys.stdout is None:
+if len(sys.argv) not in (3, 4) or not all(re.fullmatch("[0-9]{1,9}", c) for c in sys.argv[3:]) or sys.stdout is None:
     say("usage: compare_runs.py OLD NEW [COUNT], with a standard output")  # no comparison
     sys.exit(2)
 old, new = load(sys.argv[1]), load(sys.argv[2])
@@ -1273,6 +1310,8 @@ _hide_tool=$1; shift
 case $1 in -*)  # exec reads it as its own option where /bin/sh is bash ("exec --" runs nothing, status 0)
   printf '%s\n' "hide: NOT PROBED: the command '$1' starts with -: give it by its path (./$1)" >&2; exit 4 ;;
 esac
+[ -n "${PATH+x}" ] ||  # a shell started without PATH gives itself a default; one that does not cannot say what to hide
+  { echo "hide: NOT PROBED: PATH is unset, and this shell has no default for it" >&2; exit 4; }
 _hide_orig=$PATH; PATH=/usr/sbin:/usr/bin:/sbin:/bin
 { env -0 > /dev/null && printf '_hide_\0' | grep -zq '^_hide_'; } 2> /dev/null ||
   { echo "hide: NOT PROBED: no env -0 or grep -z here" >&2; exit 4; }
@@ -1471,11 +1510,13 @@ The script's verdict is a line on standard error that starts `hide:`.
   - a mount inside a directory it would overlay, or `/` as a directory to overlay;
   - a name starting `_hide_` in the environment, or a command whose name starts with `-`;
   - in PATH, a `~user` entry, a `~` entry with HOME unset or empty, or an entry that cannot be searched;
-  - no PATH directory holding the tool, or an entry of the tool's name that is a directory;
+  - PATH unset in a shell that has no default for it, or no PATH directory holding the tool;
+  - an entry of the tool's name that is a directory;
   - a directory to overlay, or an S, whose name has a space, tab, newline, backslash, comma, colon or double quote:
     `/proc/self/mountinfo` writes some of these escaped, the overlay's options cannot carry others (a double quote is
     read as quoting them), and `lowerdir` reads a colon as a separator.
-- `could not`, exit 3: a setup step failed, and the command did not run.
+- `could not`, exit 3: a setup step failed, and the command did not run. In a chroot whose root is a plain directory, not
+  a mount, that is every run: its mounts cannot be made private.
 - `hide: ... running CMD`: printed just before the shell execs the command, so it says the command was tried, not that
   it started. One that cannot start exits from that shell (not found: 127, not executable: 126), with the shell's
   message after the line, so show that the test itself ran (its own output) before reading its result. Otherwise the
