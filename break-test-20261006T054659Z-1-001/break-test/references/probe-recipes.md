@@ -16,9 +16,10 @@ HEAD_SHA=FULL_COMMIT_ID B=break-test/YYYY-MM-DD  # the head under test (the pinn
 # (in the pinned-branch setup, the current branch)
 FROM=$CHECKOUT  # what clones are made from: "$S/clone", the host's clone, instead where the checkout lacks that head
 mkdir -p "$S/tmp" "$S/logs"; export TMPDIR="$S/tmp"  # tests that use the OS temp dir stay inside the scratch area
-gitown() (  # the sums of the checkout's hooks and configuration: sums, since a configuration can hold a token
-  cd "$CHECKOUT" && cd "$(git rev-parse --git-common-dir 2> /dev/null || echo .git)" &&
-    find -L hooks config config.worktree -type f -exec cksum {} + 2> /dev/null | LC_ALL=C sort
+gitown() (  # the checkout's hooks and configuration: sums, since a configuration can hold a token, and modes
+  cd "$CHECKOUT" && w=$(git rev-parse --absolute-git-dir) && cd "$(git rev-parse --git-common-dir)" || exit 1
+  set --; for p in hooks config "$w/config.worktree"; do [ ! -e "$p" ] || set -- "$@" "$p"; done
+  find -L "$@" -type f -exec cksum {} + -exec ls -lnL {} + | LC_ALL=C sort
 )
 [ -e "$S/started" ] || {  # the checkout as it was: the time, and each file and directory, NUL after each name
   : > "$S/started.new" && { find "$CHECKOUT/" -name .git -prune -o -print0 > "$S/names" ||
@@ -80,16 +81,10 @@ link to anything else outside `$S` is: run nothing more in that clone. A filter 
 names (git-lfs's, for one) runs at the checkout of a clone, as in any clone they make. Run the project where the
 checkout cannot be written (a container without it, or the unprivileged run below), or ask the user.
 
-Where the checkout is another user's (yours is root, say), git refuses to read it, "dubious ownership". If it is the one
-the user asked you to test, make one bare clone of it with a git configuration for that command alone, and make the others
-from that one: write `FROM="$S/copy.git"` in `layout.sh`.
-
-```sh
-for d in "$CHECKOUT" "$CHECKOUT/.git"; do git config --file "$S/gitconfig" --add safe.directory "$d"; done
-GIT_CONFIG_GLOBAL="$S/gitconfig" git clone -q --bare --no-hardlinks --dissociate "$CHECKOUT" "$S/copy.git"
-```
-
-Put the same `GIT_CONFIG_GLOBAL=` before a `git status` of that checkout. Do not export it: the project's tests would see it.
+Do not work on a checkout that another user owns (you are root, say): git refuses to read it, "dubious ownership", and
+where it does not, even a `git status` can leave a file there that its owner cannot use. Work from a copy that you own:
+the host's clone, or one that the user makes for you. `CHECKOUT` is that copy then, and the fixes go to the user as a
+bundle (below).
 
 A clone's `origin/main` is the checkout's own `main`, which can be behind the host's or ahead of it. Where a step of the
 gate compares with it (changed files, affected packages), give each clone the host's first: `git -C "$S/clone-probe" fetch
@@ -113,10 +108,11 @@ owned && git -C "$CHECKOUT" -c core.hooksPath=/dev/null fetch -q --no-tags --no-
 ```
 
 It fails, and changes nothing, where the user's repository has a branch of that name that is not an ancestor: choose
-another name, never `+` or `--force`. Where `owned` stops it, give the user a file instead, kept with the report, not
-under `$S`: `git -C "$S/clone-fix" bundle create /path/to/fixes.bundle "$B"`, and the command that takes it, `git fetch
-/path/to/fixes.bundle BRANCH:BRANCH`. The final gate's fresh clone is of the branch as handed over, or of `clone-fix`
-where a bundle was (where no fix was kept, there is none: `mkclone clone-final` gives the head under test):
+another name, never `+` or `--force`. Where `owned` stops it, or the checkout is a copy made for you, give the user a
+file instead, kept with the report, not under `$S`: `git -C "$S/clone-fix" bundle create /path/to/fixes.bundle "$B"`,
+and the command that takes it, `git fetch /path/to/fixes.bundle BRANCH:BRANCH`. The final gate's fresh clone is of the
+branch as handed over, or of `clone-fix` where a bundle was (where no fix was kept, there is none: `mkclone clone-final`
+gives the head under test):
 
 ```sh
 final() (  # final REPO: a clone of REPO's branch $B; in ( ), so that later clones are still of the head under test
@@ -302,24 +298,24 @@ git -C "$S/clone-probe" update-index --add --remove -- "$@" &&
 This commits that patch on the branch `$B`, and applies it to the files of the checkout. The commit is made from the
 patch, in an index of its own, so nothing the user has staged, or saves meanwhile, gets into it. It is refused, and
 changes nothing, where the user has changed one of those files, staged or not: give them the patch with the report
-instead. Where git stops halfway (a file that cannot be written), its changes are undone, and what is still different is
-shown. Ask the user not to switch branches or commit there while it runs. If that happens all the same, the commit is on
-`$B` or not made, never on another branch, and the patch is taken back from the files, unless the branch that is out has
-it. The status says whether the fix was committed.
+instead. Where git stops halfway (a file that cannot be written), what it wrote is removed, what it deleted is put back,
+and what is still different is shown. Ask the user not to switch branches or commit there while it runs. If that happens
+all the same, the commit is on `$B` or not made, never on another branch, and the patch is taken back from the files,
+unless the branch that is out has it. The status says whether the fix was committed.
 
 ```sh
 set -- scripts/x.mjs  # the same files again: this may be another shell
 co() { git -C "$CHECKOUT" -c core.hooksPath=/dev/null "$@"; }  # the user's hooks can build, reformat or stash there
 on_b() { [ "$(co symbolic-ref -q HEAD)" = "refs/heads/$B" ]; }
-put_back() {  # git deletes the old files, then writes the new: its changes out again, the deleted back, nothing overwritten
+put_back() {  # git deletes the old files, then writes the new: what holds the fix is git's own, and goes; the old come back
   for f; do
-    co diff --quiet --no-ext-diff --no-textconv -- "$f" ||
-      co apply -R --whitespace=nowarn --include="$f" "$S/fix.patch" 2> /dev/null
+    [ "$(co hash-object -- "$f" 2> /dev/null)" != "$(co rev-parse -q --verify "$new:$f")" ] || rm -f -- "$CHECKOUT/$f"
   done; co checkout-index -q -- "$@"; false
 }
 if owned && on_b && old=$(co rev-parse HEAD) && co diff --quiet --no-ext-diff --no-textconv HEAD -- "$@" &&
   new=$(export GIT_INDEX_FILE="$S/fix.index"; co read-tree "$old" && co apply --cached --whitespace=nowarn "$S/fix.patch" &&
     tree=$(co write-tree) && co commit-tree -p "$old" -F "$S/msg.txt" "$tree") &&
+  co apply --check --index --whitespace=nowarn "$S/fix.patch" &&
   { co apply --index --whitespace=nowarn "$S/fix.patch" || put_back "$@"; }
 then
   if co update-ref -m "commit: break-test fix" "refs/heads/$B" "$new" "$old"; then echo "committed $new on $B"; ok=1
