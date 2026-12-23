@@ -91,7 +91,8 @@ checkout cannot be written (a container without it, or the unprivileged run belo
 Do not work on a checkout that another user owns (you are root, say): git refuses to read it, "dubious ownership", and
 where it does not, even a `git status` can leave a file there that its owner cannot use. Work from a copy that you own:
 the host's clone, or one that the user makes for you. `CHECKOUT` is that copy then, and the fixes go to the user as a
-bundle (below).
+bundle (below). The end of the run then looks at the copy: look at the user's own checkout too, `find /their/checkout/
+-name .git -prune -o -cnewer "$S/started" -print`, or say in the report that it was not looked at.
 
 A clone's `origin/main` is the checkout's own `main`, which can be behind the host's or ahead of it. Where a step of the
 gate compares with it (changed files, affected packages), give each clone the host's first: `git -C "$S/clone-probe" fetch
@@ -115,12 +116,13 @@ owned && git -C "$CHECKOUT" -c core.hooksPath=/dev/null fetch -q --no-tags --no-
 ```
 
 It fails, and changes nothing, where the user's repository has a branch of that name that is not an ancestor: choose
-another name, never `+` or `--force`. Where `owned` stops it, or the checkout is a copy made for you, give the user a
-file instead, kept with the report, not under `$S`: `git -C "$S/clone-fix" bundle create /path/to/fixes.bundle "$B"`,
-and the command that takes it, `git fetch /path/to/fixes.bundle BRANCH:BRANCH` (in the pinned-branch setup, whose fixes
-are in the copy: `git -C "$CHECKOUT" bundle create`, and with that branch out, `git pull --ff-only /path/to/fixes.bundle
-BRANCH`). The final gate's fresh clone is of the branch as handed over, or of `clone-fix` where a bundle was (where no
-fix was kept, there is none: `mkclone clone-final` gives the head under test):
+another name, never `+` or `--force`. So it does where the user has that branch out: give them the file described next.
+Where `owned` stops it, or the checkout is a copy made for you, give the user a file instead, kept with the report, not
+under `$S`: `git -C "$S/clone-fix" bundle create /path/to/fixes.bundle "$B"`, and the command that takes it, `git fetch
+/path/to/fixes.bundle BRANCH:BRANCH` (in the pinned-branch setup, whose fixes are in the copy: `git -C "$CHECKOUT"
+bundle create`, and with that branch out, `git pull --ff-only /path/to/fixes.bundle BRANCH`). The final gate's fresh
+clone is of the branch as handed over, or of `clone-fix` where a bundle was (where no fix was kept, there is none:
+`mkclone clone-final` gives the head under test):
 
 ```sh
 final() (  # final REPO: a clone of REPO's branch $B; in ( ), so that later clones are still of the head under test
@@ -161,6 +163,8 @@ Record in the report that the environment lacked the version and that it was ins
 One script runs the gate and leaves a per-step log and exit code, so the same command serves baseline, probes and the final check.
 
 ```sh
+[ "$(git remote get-url --push origin 2> /dev/null)" = no-push ] ||  # as mkclone, or settle, leaves each clone
+  { echo "NOT IN A CLONE of this run: nothing was run" >&2; exit 2; }
 : "${L:?set it to a directory under $S/logs that is not there yet}"
 mkdir "$L" || exit 2                   # new: no earlier run's log in it
 GATE=0
@@ -213,7 +217,8 @@ as well, since the exit status is the same.
 ```sh
 npx vitest run --sequence.shuffle --sequence.seed=1
 npx vitest run --sequence.shuffle --sequence.seed=20261003
-for i in $(seq 1 10); do npx vitest run tests/a.test.ts tests/b.test.ts --reporter=json --outputFile="$L/t$i.json"; done
+for i in $(seq 1 10); do  # --retry=0: a configured retry would hide the failures counted here
+  npx vitest run tests/a.test.ts tests/b.test.ts --retry=0 --reporter=json --outputFile="$L/t$i.json"; done
 cat "$L"/fail*.txt | sort | uniq -c | sort -rn      # how many of the runs each failure appeared in
 ```
 
@@ -247,6 +252,8 @@ unresolved. No fall in the counts is therefore no proof that there is none: repo
 ## Timezone, locale, bare environment, limits
 
 ```sh
+for z in Pacific/Kiritimati America/St_Johns; do TZ=$z date +%z; done  # +1400, and -0330 or -0230: +0000 is a missing zone
+locale -a | grep -iE '^de_DE\.utf-?8$' || echo "no de_DE here: NOT PROBED, but for programs with locales of their own (Node)"
 TZ=Pacific/Kiritimati LANG=C LC_ALL=C npx vitest run
 TZ=America/St_Johns LANG=de_DE.UTF-8 LC_ALL=de_DE.UTF-8 npx vitest run
 env -i PATH="$PATH" HOME=/nonexistent npx vitest run
@@ -278,7 +285,7 @@ The `curl` line is the control that the probe is actually offline: if it reaches
 ## Another toolchain
 
 ```sh
-PATH=/opt/node22/bin:$PATH npm ci && ... full gate ...      # a version outside package.json#engines
+(export PATH="/opt/node22/bin:$PATH"; node --version; npm ci && ... full gate ...)  # a version outside package.json#engines
 ```
 
 Success here is a finding (the constraint is not enforced). The fix, `engine-strict=true` in a repository `.npmrc`, is verified both ways: the unsupported version must now fail at install with `EBADENGINE`, and the declared version must still install, twice.
@@ -308,10 +315,11 @@ git -C "$S/clone-probe" update-index --add --remove -- "$@" &&
 This commits that patch on the branch `$B`, and applies it to the files of the checkout. The commit is made from the
 patch, in an index of its own, so nothing the user has staged, or saves meanwhile, gets into it. It is refused, and
 changes nothing, where the user has changed one of those files, staged or not: give them the patch with the report
-instead. Where git stops halfway (a file that cannot be written), what it wrote is removed, what it deleted is put back,
-and what is still different is shown (a directory it made can stay). Ask the user not to switch branches or commit there
-while it runs. If that happens all the same, the commit is on `$B` or not made, never on another branch, and the patch
-is taken back from the files, unless the branch that is out has it. The status says whether the fix was committed.
+instead, and take the fix out of the clone before the next one (`git -C "$S/clone-probe" reset -q --hard`). Where git
+stops halfway (a file that cannot be written), what it wrote is removed, what it deleted is put back, and what is still
+different is shown (a directory it made can stay). Ask the user not to switch branches or commit there while it runs. If
+that happens all the same, the commit is on `$B` or not made, never on another branch, and the patch is taken back from
+the files, unless the branch that is out has it. The status says whether the fix was committed.
 
 ```sh
 set -- scripts/x.mjs  # the same files again: this may be another shell
@@ -433,7 +441,9 @@ with open(os.environ.get("SHIM_LOG") or open(os.path.join(sys.prefix, "LOGPATH")
 shim_venv() {
   python3 -m venv --without-pip --system-site-packages "$S/venv-$1" || return 1
   SP=$("$S/venv-$1/bin/python" -c 'import sysconfig; print(sysconfig.get_path("purelib"))') || return 1
-  cp "$2" "$SP/_bt_shim.py" && echo 'import _bt_shim' > "$SP/_bt_shim.pth" && echo "$SP/_bt_shim.py"
+  { echo 'import _bt_shim'; python3 -I -c 'import site  # where python3 is a venv itself: what that one has, .pth files too
+for d in site.getsitepackages(): print(f"import site; site.addsitedir({d!r})")'; } > "$SP/_bt_shim.pth" || return 1
+  cp "$2" "$SP/_bt_shim.py" && echo "$SP/_bt_shim.py"
 }
 SHIM=$(shim_venv no_waitid "$S/no_waitid.py")
 ```
@@ -508,13 +518,14 @@ it is not a run on that platform.
 The defect this looks for is a signal to an id whose owner is gone; sending it could reach an unrelated process of the
 user's (a git clone does not isolate processes). So the recipe records the targets and sends nothing. It is installed
 like the shim above (`shim_venv recorder "$S/recorder.py"`, which reaches `-I` and `-E -s` starts), in a test harness
-whose every signalling call goes through the wrapped functions, or the probe is not performed: read the
-code first, because a function reference taken before the wrapper was loaded, a child that does not load it, native
-code or another program can still send. A nonzero signal is not sent and the call returns as if it had succeeded, even
-for a pid that no longer exists: the record shows what was targeted and when, and nothing about how the code behaves
-after a real signal or a real error. Behaviour under real signals is checked only inside an isolation that already
-exists and is verified for the purpose (a disposable virtual machine or container whose only workload is the run),
-never by making this recorder send.
+whose every signalling call goes through the wrapped functions, or the probe is not performed: read the code first,
+because a function reference taken before the wrapper was loaded, a child that does not load it, native code or another
+program can still send. A nonzero signal is not sent and the call returns as if it had succeeded, even for a pid that no
+longer exists: the record shows what was targeted and when, and nothing about how the code behaves after a real signal
+or a real error. Code that then waits for the process to end can wait for ever, and what it meant to end goes on: so the
+run has a time limit, in a containment (SKILL.md, section 2), and its record is read all the same. Behaviour under real
+signals is checked only inside an isolation that already exists and is verified for the purpose (a disposable virtual
+machine or container whose only workload is the run), never by making this recorder send.
 
 Signal 0 sends nothing (it asks whether the process exists), so it goes to the real function and the code sees the true
 answer. The recorder converts the target and the signal to integers once and passes on only those integers; a call
@@ -676,7 +687,7 @@ REC=$(shim_venv recorder "$S/recorder.py")                     # once per sessio
 if D=$(mktemp -d "$S/$RUN.XXXXXX"); then                       # a fresh directory: no earlier evidence in it
   echo "$D/signals" > "$S/venv-recorder/LOGPATH"                # for a start whose environment was cleared
   RESULT=0
-  SIGNAL_LOG="$D/signals" "$S/venv-recorder/bin/python" -m pytest tests/test_process_supervisor.py || RESULT=$?
+  SIGNAL_LOG="$D/signals" timeout 600 "$S/venv-recorder/bin/python" -m pytest tests/test_process_supervisor.py || RESULT=$?
   CHECK=0; python3 -I "$S/startup_check.py" "$D/signals" "$REC" "$ROLES" || CHECK=$?
   [ "$CHECK" = 0 ] && echo "$RUN: recorded in $D/signals for the starts listed; tests exit $RESULT" \
     || echo "$RUN: NOT PERFORMED (a role without the recorder, or a line reported lost)"
