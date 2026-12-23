@@ -11,17 +11,20 @@ Shell recipes. Those before "Pinning the commit under test" were run, as written
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR  # these
 # would send the clones' git commands to the checkout. Fill the next four in once, as they are, not as commands: a new
 # shell that worked them out again could get another head, or none.
-S=/path/to/scratch CHECKOUT=/path/to/checkout  # absolute paths; S a short one: a socket under TMPDIR has about 100 characters
+S="/path/to/scratch" CHECKOUT="/path/to/checkout"  # absolute paths; S a short one: a socket under TMPDIR has about 100 characters
 HEAD_SHA=FULL_COMMIT_ID B=break-test/YYYY-MM-DD  # the head under test (the pinned one, else the checkout's); the fix branch
 # (in the pinned-branch setup, the current branch)
+case $S,$CHECKOUT in /?*,/?*) [ -d "$CHECKOUT" ] ;; *) false ;; esac ||  # an unquoted space leaves both empty
+  { echo "NO LAYOUT: S and CHECKOUT must be absolute paths, and CHECKOUT there: nothing was done" >&2; return 1; }
 FROM=$CHECKOUT  # what clones are made from: "$S/clone", the host's clone, instead where the checkout lacks that head
 mkdir -p "$S/tmp" "$S/logs"; export TMPDIR="$S/tmp"  # tests that use the OS temp dir stay inside the scratch area
-gitown() (  # the checkout's hooks and configuration: mode, owner, size, a link's target; and sums, since one can hold a token
+gitown() (  # the checkout's hooks and configuration, a line each: name, a link's target, mode, owner, group, sum, size
   cd "$CHECKOUT" && w=$(git rev-parse --absolute-git-dir) && cd "$(git rev-parse --git-common-dir)" || exit 1
-  export LC_ALL=C TIME_STYLE=locale; set --; for p in hooks config "$w/config.worktree"; do [ ! -e "$p" ] || set -- "$@" "$p"; done
-  { find -H "$@" \( -type f -o -type l \) -exec ls -ldn {} + && find -L "$@" -type f -exec cksum {} +; } > "$S/git-now" ||
-    echo "INCOMPLETE: not every hook could be read, $(date)" >> "$S/git-now"  # dated: no two are alike to diff
-  awk '/^[-l]/ { $2 = $6 = $7 = $8 = "" } 1' "$S/git-now" | sort  # without the link count and the date
+  set --; for p in hooks config "$w/config.worktree"; do { [ ! -e "$p" ] && [ ! -L "$p" ]; } || set -- "$@" "$p"; done
+  { find -L "$@" \( -type f -o -type l \) -exec sh -c 'r=0; for f; do m="" s=""  # -L: only a link to nothing is type l
+      [ ! -e "$f" ] || { m=$(ls -ldnL -- "$f" | awk "{ print \$1, \$3, \$4 }"); s=$(cksum < "$f"); } || r=1
+      printf "%s\n" "$f $(readlink -- "$f") $m $s"; done; exit "$r"' sh {} + ||
+    echo "INCOMPLETE: not every hook or setting could be read"; } | LC_ALL=C sort
 )
 [ -e "$S/started" ] || {  # the checkout as it was: the time, and each file and directory, NUL after each name
   : > "$S/started.new" && { find "$CHECKOUT/" -name .git -prune -o -print0 > "$S/names" ||
@@ -113,9 +116,9 @@ It fails, and changes nothing, where the user's repository has a branch of that 
 another name, never `+` or `--force`. Where `owned` stops it, or the checkout is a copy made for you, give the user a
 file instead, kept with the report, not under `$S`: `git -C "$S/clone-fix" bundle create /path/to/fixes.bundle "$B"`,
 and the command that takes it, `git fetch /path/to/fixes.bundle BRANCH:BRANCH` (in the pinned-branch setup, whose fixes
-are in the copy: `git -C "$CHECKOUT" bundle create`, and `git pull --ff-only /path/to/fixes.bundle BRANCH`). The final
-gate's fresh clone is of the branch as handed over, or of `clone-fix` where a bundle was (where no fix was kept, there
-is none: `mkclone clone-final` gives the head under test):
+are in the copy: `git -C "$CHECKOUT" bundle create`, and with that branch out, `git pull --ff-only /path/to/fixes.bundle
+BRANCH`). The final gate's fresh clone is of the branch as handed over, or of `clone-fix` where a bundle was (where no
+fix was kept, there is none: `mkclone clone-final` gives the head under test):
 
 ```sh
 final() (  # final REPO: a clone of REPO's branch $B; in ( ), so that later clones are still of the head under test
@@ -134,7 +137,8 @@ in the report: the run's doing, or the user's own.
 
 ```sh
 find "$CHECKOUT/" -name .git -prune -o -cnewer "$S/started" -print0 | tr '\n\000' '?\n'
-gitown | diff "$S/git-was" -  # < as it was, > as it is; nothing where nothing changed
+gitown > "$S/git-end"; diff "$S/git-was" "$S/git-end"  # < as it was, > as it is; nothing where nothing changed
+! grep '^INCOMPLETE: ' "$S/git-was" "$S/git-end"  # one of these: not everything was compared, and the report says so
 xargs -0 sh -c 'for f; do [ -e "$f" ] || [ -L "$f" ] || printf "GONE: %s\000" "$f"; done' sh < "$S/names" | tr '\n\000' '?\n'
 ```
 
@@ -289,7 +293,8 @@ Then run, in the autocrlf clone, every check that hashes or byte-compares commit
 
 ## Fix application in the pinned-branch setup
 
-Verify the fix in a clone, then make a patch of it and read it:
+Verify the fix in a clone, then make a patch of it and read it. Stage nothing in the clone before; where the fix turns a
+file into a directory, name the file first:
 
 ```sh
 set -- scripts/x.mjs  # every file the fix adds, changes or deletes, from the top of the tree
