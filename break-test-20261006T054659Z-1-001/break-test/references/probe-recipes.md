@@ -16,9 +16,14 @@ HEAD_SHA=FULL_COMMIT_ID B=break-test/YYYY-MM-DD  # the head under test (the pinn
 # (in the pinned-branch setup, the current branch)
 FROM=$CHECKOUT  # what clones are made from: "$S/clone", the host's clone, instead where the checkout lacks that head
 mkdir -p "$S/tmp" "$S/logs"; export TMPDIR="$S/tmp"  # tests that use the OS temp dir stay inside the scratch area
+gitown() (  # the sums of the checkout's hooks and configuration: sums, since a configuration can hold a token
+  cd "$CHECKOUT" && cd "$(git rev-parse --git-common-dir 2> /dev/null || echo .git)" &&
+    find -L hooks config config.worktree -type f -exec cksum {} + 2> /dev/null | LC_ALL=C sort
+)
 [ -e "$S/started" ] || {  # the checkout as it was: the time, and each file and directory, NUL after each name
   : > "$S/started.new" && { find "$CHECKOUT/" -name .git -prune -o -print0 > "$S/names" ||
-    echo "INCOMPLETE: what could not be listed cannot be named if it goes" >&2; } && mv "$S/started.new" "$S/started"; }
+    echo "INCOMPLETE: what could not be listed cannot be named if it goes" >&2; } &&
+  gitown > "$S/git-was" && mv "$S/started.new" "$S/started"; }
 
 owned() (  # status 0 if you own the checkout's repository: another user, root too, leaves files its owner cannot change
   cd "$CHECKOUT" && [ -O "$(git rev-parse --git-common-dir)/objects" ] ||
@@ -76,16 +81,19 @@ names (git-lfs's, for one) runs at the checkout of a clone, as in any clone they
 checkout cannot be written (a container without it, or the unprivileged run below), or ask the user.
 
 Where the checkout is another user's (yours is root, say), git refuses to read it, "dubious ownership". If it is the one
-the user asked you to test, allow it for this run alone, in every shell, not in their global configuration:
+the user asked you to test, make one bare clone of it with a git configuration for that command alone, and make the others
+from that one: write `FROM="$S/copy.git"` in `layout.sh`.
 
 ```sh
-printf '[include]\n\tpath = %s\n[safe]\n\tdirectory = %s\n\tdirectory = %s\n' "$HOME/.gitconfig" "$CHECKOUT" "$CHECKOUT/.git" > "$S/gitconfig"
-export GIT_CONFIG_GLOBAL="$S/gitconfig"
+for d in "$CHECKOUT" "$CHECKOUT/.git"; do git config --file "$S/gitconfig" --add safe.directory "$d"; done
+GIT_CONFIG_GLOBAL="$S/gitconfig" git clone -q --bare --no-hardlinks --dissociate "$CHECKOUT" "$S/copy.git"
 ```
+
+Put the same `GIT_CONFIG_GLOBAL=` before a `git status` of that checkout. Do not export it: the project's tests would see it.
 
 A clone's `origin/main` is the checkout's own `main`, which can be behind the host's or ahead of it. Where a step of the
 gate compares with it (changed files, affected packages), give each clone the host's first: `git -C "$S/clone-probe" fetch
--q https://github.com/OWNER/REPO +refs/heads/main:refs/remotes/origin/main`.
+-q --no-tags https://github.com/OWNER/REPO +refs/heads/main:refs/remotes/origin/main`.
 
 The fixes go on a branch of a clone of their own, which starts at the head under test:
 
@@ -127,7 +135,7 @@ in the report: the run's doing, or the user's own.
 
 ```sh
 find "$CHECKOUT/" -name .git -prune -o -cnewer "$S/started" -print0 | tr '\n\000' '?\n'
-(cd "$CHECKOUT" && find "$(git rev-parse --git-path hooks)" "$(git rev-parse --git-common-dir)/config" -cnewer "$S/started" -print)
+gitown | diff "$S/git-was" -  # < as it was, > as it is; nothing where nothing changed
 xargs -0 sh -c 'for f; do [ -e "$f" ] || [ -L "$f" ] || printf "GONE: %s\000" "$f"; done' sh < "$S/names" | tr '\n\000' '?\n'
 ```
 
@@ -181,13 +189,13 @@ for t in f["testResults"]:
     failed = [fn + "::" + a["fullName"] for a in t["assertionResults"] if a["status"] == "failed"]
     names += failed or [fn + "::(the file)"] * (t["status"] == "failed")
 print(f["numTotalTests"], f["numPassedTests"], f["numFailedTests"])
-if len(sys.argv) > 2: open(sys.argv[2], "w").write("\n".join(sorted(names)) + "\n")
+if len(sys.argv) > 2: open(sys.argv[2], "w").write("".join(n + "\n" for n in sorted(names)))
 ```
 
 ```sh
-export LC_ALL=C                              # the order summarize.py wrote them in
-comm -13 baseline-fail.txt probe-fail.txt    # new failures under the probe
-comm -23 baseline-fail.txt probe-fail.txt    # baseline failures the probe made pass (also a signal)
+# LC_ALL=C: the order summarize.py wrote them in
+LC_ALL=C comm -13 baseline-fail.txt probe-fail.txt    # new failures under the probe
+LC_ALL=C comm -23 baseline-fail.txt probe-fail.txt    # baseline failures the probe made pass (also a signal)
 ```
 
 Run three baseline runs and `diff` the three files; identical files mean that none was seen to be intermittent.
@@ -294,28 +302,31 @@ git -C "$S/clone-probe" update-index --add --remove -- "$@" &&
 This commits that patch on the branch `$B`, and applies it to the files of the checkout. The commit is made from the
 patch, in an index of its own, so nothing the user has staged, or saves meanwhile, gets into it. It is refused, and
 changes nothing, where the user has changed one of those files, staged or not: give them the patch with the report
-instead. So is a fix with a file that cannot be written: git deletes the old files before it writes the new ones, and
-puts none back. Ask the user not to switch branches or commit there while it runs. If that happens all the same, the
-commit is on `$B` or not made, never on another branch, and the patch is taken back from the files, unless the branch
-that is out then has it.
+instead. Where git stops halfway (a file that cannot be written), its changes are undone, and what is still different is
+shown. Ask the user not to switch branches or commit there while it runs. If that happens all the same, the commit is on
+`$B` or not made, never on another branch, and the patch is taken back from the files, unless the branch that is out has
+it. The status says whether the fix was committed.
 
 ```sh
 set -- scripts/x.mjs  # the same files again: this may be another shell
 co() { git -C "$CHECKOUT" -c core.hooksPath=/dev/null "$@"; }  # the user's hooks can build, reformat or stash there
 on_b() { [ "$(co symbolic-ref -q HEAD)" = "refs/heads/$B" ]; }
-writable() (  # each of the files that is there, and the directory it is in or will be made in
-  cd "$CHECKOUT" && for f; do [ ! -e "$f" ] || [ -L "$f" ] || [ -w "$f" ] || exit 1
-    while f=$(dirname -- "$f"); [ ! -d "$f" ]; do :; done; [ -w "$f" ] || exit 1; done
-)
-if owned && on_b && old=$(co rev-parse HEAD) && co diff --quiet --no-ext-diff --no-textconv HEAD -- "$@" && writable "$@" &&
+put_back() {  # git deletes the old files, then writes the new: its changes out again, the deleted back, nothing overwritten
+  for f; do
+    co diff --quiet --no-ext-diff --no-textconv -- "$f" ||
+      co apply -R --whitespace=nowarn --include="$f" "$S/fix.patch" 2> /dev/null
+  done; co checkout-index -q -- "$@"; false
+}
+if owned && on_b && old=$(co rev-parse HEAD) && co diff --quiet --no-ext-diff --no-textconv HEAD -- "$@" &&
   new=$(export GIT_INDEX_FILE="$S/fix.index"; co read-tree "$old" && co apply --cached --whitespace=nowarn "$S/fix.patch" &&
     tree=$(co write-tree) && co commit-tree -p "$old" -F "$S/msg.txt" "$tree") &&
-  co apply --index --whitespace=nowarn "$S/fix.patch"
+  { co apply --index --whitespace=nowarn "$S/fix.patch" || put_back "$@"; }
 then
-  if co update-ref -m "commit: break-test fix" "refs/heads/$B" "$new" "$old"; then
-    echo "committed $new on $B"; on_b || co diff --quiet --cached HEAD -- "$@"
-  else echo "NOT COMMITTED: $B has moved" >&2; false; fi ||
-    { co apply -R --index "$S/fix.patch" && echo "TAKEN BACK from the files: another branch is out, or $B has moved" >&2; false; }
+  if co update-ref -m "commit: break-test fix" "refs/heads/$B" "$new" "$old"; then echo "committed $new on $B"; ok=1
+  else echo "NOT COMMITTED: $B has moved" >&2; ok=; fi
+  { [ "$ok" ] && on_b; } || co diff --quiet --cached --no-ext-diff HEAD -- "$@" ||
+    { co apply -R --index "$S/fix.patch" && echo "TAKEN BACK from the files: another branch is out, or $B has moved" >&2; }
+  [ "$ok" ]
 else echo "NOT APPLIED: not your checkout, not on $B, or one of these files is changed or cannot be written:" >&2
   co --no-optional-locks status --short -- "$@" >&2; false; fi
 ```
@@ -375,8 +386,8 @@ A result is for the recorded head, not for a later one, and not for the head's m
 For a branch without a pull request, read the head at both ends with `git ls-remote https://github.com/OWNER/REPO
 refs/heads/BRANCH`: a `git fetch` in a clone that `mkclone` made reads the checkout's copy of the branch, not the
 host's. Where the checkout's branch has commits that the host's lacks, or there is no host, ask the user which head is
-meant, and without an answer test the checkout's: read it with `git -C "$CHECKOUT" rev-parse HEAD` at both ends, and say
-in the report that the host does not have it.
+meant, and without an answer test the checkout's: read it with `git -C "$CHECKOUT" rev-parse refs/heads/BRANCH` at both
+ends, and say in the report that the host does not have it.
 
 ## Platforms CI runs and you cannot: removing the session's APIs
 
