@@ -1214,7 +1214,7 @@ if len(lay) == 3:
     # its own hooks path only where one was set; no user.name to copy is not a failure
     got.append(shell("sh", 'git config --global --unset core.hooksPath; git -C co config --unset user.name; mkdir s2; S=$S/s2\n' + helper
                      + 'mkclone plain && git -C "$S/plain" config core.hooksPath; ' + lay[1] + 'echo "rc $?"', env=envl, cwd=dl)[1].splitlines()[-1:])
-    links = shell("sh", 'cd co && ln -s "$PWD/f" abs && ln -s ../ran up && ln -s abs twice && git add . && git $NC -m links && cd .. && mkdir s3 && S=$S/s3\n'
+    links = shell("sh", 'cd co && git config user.name U && ln -s "$PWD/f" abs && ln -s ../ran up && ln -s abs twice && git add . && git $NC -m links && cd .. && mkdir s3 && S=$S/s3\n'
                   + helper + 'mkclone bad; echo "rc $?"', env=envl, cwd=dl)[1].splitlines()
     got.append(([l for l in links if l.startswith("rc ")], sorted(l.split()[2] for l in links if l.startswith("LEADS OUT: "))))
 check("session layout: fixes are made in a clone and handed over; the checkout's files, hooks and configuration stay as they were "
