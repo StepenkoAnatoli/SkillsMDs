@@ -1624,6 +1624,43 @@ check("text: which head without a pull request, the order comm reads, errors tha
           "the checkout's own branch, so that their unpushed work is what is tested",)) and all(x in rec99 for x in (
           "with that branch out, `git pull --ff-only", "name what it removes first", "ask the user which head is meant, and without an answer test the checkout's", "compare the errors in the logs as well",
           "S a short one: a socket under", "+refs/heads/main:refs/remotes/origin/main`")))
+two = [b for _, b in blocks if "a version outside package.json#engines" in b]
+for v in ("22", "24"):
+    os.makedirs(os.path.join(d108, "n" + v))
+    for c in ("node", "npm", "npx"):
+        write_text(os.path.join(d108, "n" + v, c), f"#!/bin/sh\necho {c} on {v}\n")
+        os.chmod(os.path.join(d108, "n" + v, c), 0o755)
+rc, out = shell("sh", (two[0].replace("/opt/node22/bin", d108 + "/n22").replace("... full gate ...", "npm run build && npx vitest run") if two else "false"),
+                env=dict(os.environ, PATH=d108 + "/n24:" + os.environ.get("PATH", os.defpath)))
+check("another toolchain: every step of the gate runs on it, not the install alone (BT11-H1)", rc == 0 and out.splitlines() == ["node on 22", "npm on 22", "npm on 22", "npx on 22"], f"rc {rc}: {out!r}")
+sv = [b for _, b in blocks if "shim_venv() {" in b]
+write_text(os.path.join(d108, "nothing.py"), "")
+rc, out = shell("sh", "S=$PWD; python3 -m venv --without-pip pv || { echo NO-VENV; exit; }; sp=$(pv/bin/python -c 'import sysconfig; print(sysconfig.get_path(\"purelib\"))'); mkdir sv extra; "
+                "echo 'print(\"the project\")' > \"$sp/btdep.py\"; echo \"$PWD/extra\" > \"$sp/editable.pth\"; echo 'print(\"editable\")' > extra/btedit.py; echo 'raise SystemExit(\"wrong json\")' > extra/unused.py\n"
+                "PATH=$PWD/pv/bin:$PATH; S=$PWD/sv\n" + (sv[0].replace('SHIM=$(shim_venv no_waitid "$S/no_waitid.py")', "") if sv else "false")
+                + '\nshim_venv t nothing.py > /dev/null; echo "rc $?"; "$S/venv-t/bin/python" -I -c "import _bt_shim, btdep, btedit"', cwd=d108)
+check("shim: a gate whose python3 is a venv keeps that venv's packages, .pth files too, before the system's (BT11-H6)", None if "NO-VENV" in out else out.splitlines() == ["rc 0", "the project", "editable"], out)
+def h8():
+    reset = re.search(r"take the fix out of the clone before the next one \(`([^`]*)`\)", rec99)
+    if not (len(lay) == 4 and len(pin) == 2 and reset):
+        return "not in the text"
+    e = dict(envp, S=os.path.join(d108, "s14"), CHECKOUT=os.path.join(d108, "co14"))
+    shell("sh", "mkdir s14 && git init -q -b main co14 && cd co14 && git config user.name U && git config user.email u@u && echo a > a.txt && echo b > b.txt && git add . && git commit -q -m 1", env=e, cwd=d108)
+    e["HEAD_SHA"] = shell("sh", "git -C co14 rev-parse HEAD", cwd=d108)[1].strip()
+    shell("sh", help108 + "mkclone clone-probe; echo mine >> co14/a.txt", env=e, cwd=d108)
+    said = [shell("sh", make(f"echo fix > {f} && echo new > {f}.new", f"{f} {f}.new") + pin[1].replace("set -- scripts/x.mjs ", f"set -- {f} {f}.new ") + 'echo "rc $?"\n' + then, env=e, cwd=d108)[1]
+            for f, then in (("a.txt", reset[1]), ("b.txt", said109["clone"][1]))]
+    trees = [shell("sh", f"git -C {d} rev-parse 'HEAD^{{tree}}'", cwd=d108)[1] for d in ("co14", "s14/clone-probe")]
+    return "rc 1" in said[0].splitlines() and "rc 0" in said[1].splitlines() and trees[0] == trees[1] and not os.path.exists(os.path.join(d108, "s14/clone-probe/a.txt.new")) or f"{said} {trees}"
+said8 = h8()
+check("the pinned branch: a refused fix is taken out of the clone, and the next one is recorded alone (BT11-H8)", said8 is True, str(said8))
+zones = [b for _, b in blocks if "date +%z" in b]
+z = shell("sh", zones[0].split("TZ=Pacific/Kiritimati LANG=C")[0])[1].splitlines() if zones else []
+check("text: what did not run is no pass: caches, retries, a zone or a locale the machine lacks; a full restore; the run's own fixes; the user's own checkout; the kit in a clone; a time limit (BT11-H2..H5, BT11-H7, BT11-H10..H12)", z[:1] == ["+1400"] and z[1:2] in (["-0330"], ["-0230"]) and len(z) == 3 and all(x in flat98 for x in (
+    "A result replayed from a cache did not run: switch result caches off for every run, probes included", "`git reset --hard && git clean -ffdx`",
+    "the run's own recorded fix commits are no such move", "in the clone the fixes go on, or in one made for it, not in the user's checkout",
+    "with the retries that the project configures for its tests switched off", "a missing one is replaced without a word, and its run is NOT PROBED")) and all(x in rec99 for x in (
+    "--retry=0 --reporter=json", "look at the user's own checkout too, `find /their/checkout/", 'timeout 600 "$S/venv-recorder/bin/python"', "So it does where the user has that branch out")), str(z))
 summ = [b for _, b in blocks if b.startswith("# summarize.py")]
 write_text(os.path.join(d108, "summarize.py"), summ[0] if summ else "")
 write_text(os.path.join(d108, "r.json"), json.dumps({"numTotalTests": 3, "numPassedTests": 2, "numFailedTests": 1, "testResults": [
@@ -1647,12 +1684,17 @@ check("compare_runs: a run that still fails, and a new one, are named; exit 0 is
     "c: new, ['failed', 'new', '']", "a: still ['failed', 'lost', '']", "2 compared, 0 changed, 1 new, 2 failed now"]
       and "Nor is exit 0 a pass" in rec99, f"rc {rc}: {out!r}")
 gs = [b for _, b in blocks if 'step install   npm ci' in b]
+shell("sh", "git init -q gated && git -C gated remote add origin x && git -C gated remote set-url --push origin no-push", cwd=d108)
+IN = os.path.join(d108, "gated")
 gate109 = re.sub(r"(?ms)^step install.*?(?=^(say|printf) .### gate)", 'step one true\n[ -z "$BAD" ] || { rm "$L/gate.log"; mkdir "$L/gate.log"; }\nstep two true\n', gs[0]) if gs and "${L:?" in gs[0] else "exit 9"
-got = [shell("sh", gate109, env=dict(os.environ, L=os.path.join(d108, d), BAD=bad))[0] for d, bad in (("L1", ""), ("L1", ""), ("L2", "1"), ("none/L3", ""))]
-head110 = shell("sh", "(" + gate109.replace("step two true", "sleep 0.2; step two true; step three false") + ") | head -1", env=dict(os.environ, L=os.path.join(d108, "L4"), BAD=""))
+got = [shell("sh", gate109, env=dict(os.environ, L=os.path.join(d108, d), BAD=bad), cwd=IN)[0] for d, bad in (("L1", ""), ("L1", ""), ("L2", "1"), ("none/L3", ""))]
+head110 = shell("sh", "(" + gate109.replace("step two true", "sleep 0.2; step two true; step three false") + ") | head -1", env=dict(os.environ, L=os.path.join(d108, "L4"), BAD=""), cwd=IN)
 got += [read_text(os.path.join(d108, "L4", "gate.log")).splitlines()[-3:] if os.path.isfile(os.path.join(d108, "L4", "gate.log")) else head110]
 check("the gate script: a run whose log cannot be written, or that has another run's, is not green; a reader that stops does not stop it (R108-P3-F1, FB10-F2)", got == [0, 2, 1, 2, ["### three: false", "### three rc=1", "### gate rc=1"]], str(got))
-unset = shell("sh", gs[0].split("step install")[0], env={k: v for k, v in os.environ.items() if k != "L"}, cwd=d108) if gs and "${L:?" in gs[0] else (0, "not run")
+out9 = [shell("sh", "touch() { :; }; " + gate109.replace("step one true", "step one sh -c 'echo x > ran'"), env=dict(os.environ, L=os.path.join(d108, "L9"), BAD=""), cwd=c)
+        for c in (os.path.join(d108, "clone"), d108)] if gate109.startswith("[ ") else [(0, "no such stop")] * 2
+check("the gate script: outside a clone of the run nothing is run, and nothing written (BT11-H9)", all(rc == 2 and "NOT IN A CLONE" in o for rc, o in out9) and not any(os.path.exists(os.path.join(d108, p)) for p in ("L9", "ran", "clone/ran")), str(out9))
+unset = shell("sh", gs[0].split("step install")[0], env={k: v for k, v in os.environ.items() if k != "L"}, cwd=IN) if gs and "${L:?" in gs[0] else (0, "not run")
 check("text: the host read at both ends, no report commit on the pinned branch, a toolchain's link, the gate script's log directory "
       "(BT9-H6, BT9-H8, BT9-H12, BT9-H13)", unset[0] != 0 and "L: set it to" in unset[1] and all(x in flat98 for x in (
           "`git ls-remote` of the host, not a fetch in a clone of the checkout", "in the pinned-branch setup, hand them over as files instead",
