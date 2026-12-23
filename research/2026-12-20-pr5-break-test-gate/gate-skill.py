@@ -951,6 +951,7 @@ else:
 check("namespace run: nothing left mounted here", open("/proc/self/mountinfo").read().count(" /mnt ") == mounts_before)
 NAME_WALL = ("namespace run: the user's files, world-writable or its uid's own, cannot be written, nor /tmp; its tree, TMPDIR, "
              "/dev/shm and /proc can (R101-F1)")
+NAME_IPC = "namespace run: an IPC namespace of its own, and a user lookup's failure is the run's, as the text says (FB3-F4, FB3-F5)"
 WALL = """import multiprocessing, os, sys, tempfile
 def can(f):
     try: f(); return True
@@ -960,7 +961,8 @@ print([can(put(p)) for p in sys.argv[1:]] + [can(lambda: open("new", "w")), can(
       can(lambda: open("/proc/self/oom_score_adj", "w").write("500")), can(lambda: open("/dev/null", "w").write("x"))])
 """
 if not ROOT or len(pyline) != 1:
-    check(NAME_WALL, None if not ROOT else False, "not root" if not ROOT else "its python3 line not found")
+    for name in (NAME_WALL, NAME_IPC):
+        check(name, None if not ROOT else False, "not root" if not ROOT else "its python3 line not found")
 else:  # outside the scratch directory, where any uid can go: a directory of /tmp, removed after
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="r101.") as d101:
         os.chmod(d101, 0o755)
@@ -970,10 +972,14 @@ else:  # outside the scratch directory, where any uid can go: a directory of /tm
         os.chmod(os.path.join(d101, "open"), 0o666)
         os.mkdir(os.path.join(d101, "a b"))  # a mount whose name holds a space, with options of its own to keep
         write_text(os.path.join(WORK, "ns_wall.sh"), found["ns_check.sh"].replace(
-            pyline[0], f'    grep " {d101}/a.040b " /proc/self/mountinfo; PYARGS="{d101}/wall.py {d101}/open {d101}/own"\n'
+            pyline[0], f'    printf "ipc %s\\n" "$(readlink /proc/self/ns/ipc)"; grep " {d101}/a.040b " /proc/self/mountinfo; PYARGS="{d101}/wall.py {d101}/open {d101}/own"\n'
             f'  setpriv --reuid="$2" --regid="$2" --clear-groups env -i PATH=/usr/bin:/bin TMPDIR=/mnt/tmp "$1" $PYARGS "{d101}/a b/new" /tmp/r101-new'))
         rc, out = shell("sh", f'unshare -m sh -c \'mount -t tmpfs -o nosuid,noexec,mode=1777 none "{d101}/a b" && '
                         f'chown 47113 {d101}/own && sh ns_wall.sh\'', env=envw())
+        ipc = re.search(r"^ipc (ipc:\[\d+\])$", out, re.M)
+        check(NAME_IPC, ipc is not None and ipc[1] != os.readlink("/proc/self/ns/ipc")
+              and "`getpass.getuser()` and `pwd.getpwuid()`): that is the run's doing" in " ".join(text["references/probe-recipes.md"].split()),
+              f"{ipc and ipc[1]}, here {os.readlink('/proc/self/ns/ipc')}")
         if "rc=126" in out and "Permission denied" in out:
             check(NAME_WALL, None, "that uid cannot reach the interpreter under test, as the text says")
         else:
@@ -1158,34 +1164,50 @@ for i, body in enumerate((hand[0], hand[0].replace("\nmkdir ", "\nset -- . ':(ex
 check("hand-off: the kept counterexamples are left out of the snapshot and the diff when named (FB-F4)",
       got == [(0, ["research/break-tests/inventory.md", "src/a"], True, True), (0, ["src/a"], True, False)]
       and "leave out the kept counterexamples with their inventory" in flat98 and "Commit them on a branch of their own" in flat98, f"{out!r} {got}")
-rc, out = shell("sh", "cd clone && git worktree add -q ../wt && cd ../wt && git config core.hooksPath .hooks && "
-                "git -C ../clone config core.hooksPath && git clone -q ../clone ../own && cd ../own && git config core.hooksPath .own && "
-                "git -C ../clone config core.hooksPath", cwd=d100)
-check("SKILL.md: a worktree shares the checkout's configuration, a clone does not, and setup that writes it runs in a clone (FB-F1)",
-      rc == 0 and out.splitlines() == [".hooks", ".hooks"] and "is done only in a throwaway clone, never in a worktree" in flat98,
-      f"{out!r}")
-shar = [b for _, b in blocks if "shared() (cd" in b and "\n# after each setup step:\n" in b]  # FB2-F1: as written, then its
-got = []                                                                         # second part after each change
-if len(shar) == 1:
-    ds = os.path.join(d100, "shared")
-    os.makedirs(ds)
-    after = shar[0][:shar[0].index("(umask 077")] + shar[0][shar[0].index("# after each setup step:"):]
-    shell("sh", "git -C clone config --unset core.hooksPath", cwd=d100)  # the worktree check above set it: .git/hooks again
-    hk = "$CHECKOUT/.git/hooks"
-    for step in (shar[0], after, "git -C ../wt config core.hooksPath .husky/_\n" + after, 'cp config.before "$CHECKOUT/.git/config"\n' + after,
-                 f'mkdir -p "{hk}" && echo hi > "{hk}/pre-push"\n' + after, f'chmod +x "{hk}/pre-push"\n' + shar[0], f'chmod -x "{hk}/pre-push"\n' + after,
-                 f'chmod +x "{hk}/pre-push"\n' + after, "git -C ../own config user.name y\n" + after):
-        got.append([l.split()[0] for l in shell("sh", step, env=envw(S=ds, CHECKOUT=os.path.join(d100, "clone")), cwd=ds)[1].splitlines()])
-check("SKILL.md: a setup step in a worktree that writes the checkout's configuration or a hook is caught, one in a clone is not (FB2-F1)",
-      got == [["shared"], ["shared"], ["CHANGED:"], ["shared"], ["CHANGED:"], ["shared"], ["CHANGED:"], ["shared"], ["shared"]]
-      and "before the first setup command in any copy, and compare after each setup step" in flat98
-      and "and the read-only `config --local --list` and `rev-parse`" in flat98, str(got))
+lay = [b for _, b in blocks if '"$S/clone-fix" && cd' in b] + [b for _, b in blocks if "--no-write-fetch-head" in b]
+got, dl = [], os.path.join(d100, "layout")
+os.makedirs(dl)
+
+
+def checkout_state():  # each file of the user's repository, its mode and sum: not its objects, nor the branches handed over
+    said = {}
+    for p, _, fs in os.walk(os.path.join(dl, "co")):
+        for f in fs:
+            q = os.path.relpath(os.path.join(p, f), os.path.join(dl, "co"))
+            if not q.startswith(".git/objects/") and "refs/heads/break-test/" not in q:
+                with open(os.path.join(dl, "co", q), "rb") as o:
+                    said[q] = (os.lstat(os.path.join(dl, "co", q)).st_mode, hashlib.sha256(o.read()).hexdigest())
+    return said
+
+
+if len(lay) == 2:
+    envl = envw(S=dl, CHECKOUT=os.path.join(dl, "co"))
+    shell("sh", "git init -q co && cd co && git config user.name U && git config user.email u@u && git config http.x.extraheader secret && "
+                "echo a > f && git add f && git commit -qm 1 && echo dirty >> f && echo 'exit 0' > .git/hooks/pre-push && chmod 0700 .git/hooks/pre-push", cwd=dl)
+    before = checkout_state()
+    fix = lambda n: (f'cd "$S/clone-fix" && git config core.hooksPath .husky && echo x > .git/hooks/pre-push && chmod 777 .git/hooks && '
+                     f'echo {n} > g && git add g && git commit -qm {n} && B=$(git branch --show-current)\n' + lay[1])
+    for step in (lay[0], fix("one"), fix("two"), 'cd "$S/clone-fix" && ! git push -q origin HEAD 2> /dev/null',
+                 'cd "$S/clone-fix" && B=$(git branch --show-current) && git commit -q --amend -m other && ' + lay[1]):
+        rc, out = shell("sh", step, env=envl, cwd=dl)
+        got.append((rc != 0, checkout_state() == before))
+    subjects = shell("sh", "git -C co log --format=%s,%an $(git -C co branch --list 'break-test/*' --format='%(refname:short)')", cwd=dl)[1].split()
+    linked = shell("sh", "find co clone-fix -type f -links +1", cwd=dl)[1]
+    got += [subjects, linked]
+check("session layout: fixes are made in a clone and handed over; the checkout's files, hooks and configuration stay as they were "
+      "(FB-F1, FB2-F1, FB3-F1..F3, FB3-F6, R102-F1, R102-F2)",
+      got == [(False, True)] * 4 + [(True, True), ["two,U", "one,U", "1,U"], ""]
+      and "No setup, install or build step runs there" in flat98 and "Not a git worktree" in flat98 and "--local --list" not in flat98
+      and "in a fresh clone of the fix branch" in flat98, str(got))
 check("text: a check that cannot run here, the counterexamples' branch, the gate's own word, places in the report, the chroot, the rate "
       "per check (FB2-F2..F4, FB2-F6..F8)", round(1 - 0.72 ** 3, 1) == 0.6 and all(x in flat98 for x in (
-          "record the check as not executed, with what it needs, and compare no counts", "git worktree add ../<repo>-counterexamples",
-          "hand them over as an archive with the report instead", "(GREEN, FAILED, or INCONCLUSIVE with the counts)",
+          "record the check as not executed, with what it needs, and compare no counts",
+          "hand them over as an archive with the report instead", "FAILED; or INCONCLUSIVE, with the counts)",
           "Then each fix left out because a check's count stayed unresolved")) and all(x in rec99 for x in (
           "with three of them, about 6 in 10 fixes", "In a chroot whose root is a plain directory", "SkillsMDs pull request #8")))
+check("text: GREEN against a baseline's failures, the counterexamples' branch on a later head (FB3-F7, FB3-F8)", all(x in flat98 for x in (
+    "GREEN: no failure beyond the baseline's", "with the baseline's own failures named",
+    "on a later head, switch to it in the clone and add to it")))
 check("text: likelihood on the scale, the report's places, no version for --map-current-user, provenance (FB-F6..F10)",
       all(x in flat98 for x in ("a finding of likelihood Unlikely until that version ships", "Then the kept counterexamples: where they are",
                                 "or that a restart or a time limit interrupted", "pull request (StepenkoAnatoli/SkillsMDs #5"))
