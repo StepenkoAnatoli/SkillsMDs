@@ -2,7 +2,7 @@
 
 <!-- Modified by Fetchproof on 2026-10-20: the kit's old name, Research-Kit, is Fetchproof here, as are the paths and variables that spelled it (ADR-0186). Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
 
-Shell recipes. Those before "Pinning the commit under test" were run, as written here, during the skill's first complete run (MoonAliza, Linux container, 2026-10-03), except three parts changed on 2026-12-02 after a review: the session layout's install line; the gate script, which now runs every step and exits nonzero when any step fails; and the offline probe's control, which now stops the run when the network is reachable; and except `layout.sh` and the fix branch's commands under "Session layout" and the count comparison under "Order and flakiness", added on 2026-12-22 and -23 and run as written then. The three after it are generalized from the second run's scripts (Holdshort, 2026-12-01 and -02); each was run as written in a Linux container on 2026-12-02, as a smoke test, not against every edge case: the pinning recipe against a live pull request and with its API answers made to fail or differ; the shim and its check with tests started directly and through `make`, a worker started with `-S`, two roles one start fits, too few starts for a role's count, a console script, a failing test under `set -e`, the neutral shim, a shim that kept an API and no fresh directory; the recorder with a test that signals a child, a missing pid, signal 0, an object whose integer value changes between conversions and an argument that is not an integer, from a forked child, from a signal handler during its own calls, and with its log unopenable. Adapt names and runners to the project; keep the shape. `$S` is one absolute scratch directory outside the checkout that holds every throwaway clone, cache and log.
+Shell recipes. Those before "Pinning the commit under test" were run, as written here, during the skill's first complete run (MoonAliza, Linux container, 2026-10-03), except three parts changed on 2026-12-02 after a review: the session layout's install line; the gate script, which now runs every step and exits nonzero when any step fails; and the offline probe's control, which now stops the run when the network is reachable; and except `layout.sh` and the fix branch's commands under "Session layout", the count comparison under "Order and flakiness", `summarize.py`'s line for a file that failed as a whole and the pinned-branch setup's fix commands, added on 2026-12-22 and -23 and run as written then. The three after it are generalized from the second run's scripts (Holdshort, 2026-12-01 and -02); each was run as written in a Linux container on 2026-12-02, as a smoke test, not against every edge case: the pinning recipe against a live pull request and with its API answers made to fail or differ; the shim and its check with tests started directly and through `make`, a worker started with `-S`, two roles one start fits, too few starts for a role's count, a console script, a failing test under `set -e`, the neutral shim, a shim that kept an API and no fresh directory; the recorder with a test that signals a child, a missing pid, signal 0, an object whose integer value changes between conversions and an argument that is not an integer, from a forked child, from a signal handler during its own calls, and with its log unopenable. Adapt names and runners to the project; keep the shape. `$S` is one absolute scratch directory outside the checkout that holds every throwaway clone, cache and log.
 
 ## Session layout
 
@@ -13,7 +13,15 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OB
 # shell that worked them out again could get another head, or none.
 S=/path/to/scratch CHECKOUT=/path/to/checkout  # absolute paths
 HEAD_SHA=FULL_COMMIT_ID B=break-test/YYYY-MM-DD  # the head under test (the pinned one, else the checkout's); the fix branch
+# (in the pinned-branch setup, the current branch)
+FROM=$CHECKOUT  # what clones are made from: "$S/clone", the host's clone, instead where the checkout lacks that head
 mkdir -p "$S/tmp" "$S/logs"; export TMPDIR="$S/tmp"  # tests that use the OS temp dir stay inside the scratch area
+[ -e "$S/started" ] || : > "$S/started"  # what in the checkout is newer than this has changed since
+
+owned() (  # status 0 if you own the checkout's repository: another user, root too, leaves files its owner cannot change
+  cd "$CHECKOUT" && [ -O "$(git rev-parse --git-common-dir)/objects" ] ||
+    { echo "NOT YOURS: $CHECKOUT is another user's: write nothing there" >&2; exit 1; }
+)
 
 leadsout() (  # leadsout DIR: names each link in a clone, its hooks included, that leads out of it; status 1 if any
   cd "$1" && top=$(pwd -P && echo x) && top=${top%?x} &&
@@ -30,12 +38,12 @@ settle() (  # settle DIR: a clone, at the commit it is for, made safe to set up:
   git remote set-url --push origin no-push &&  # a push from here must not reach the checkout, or the host
   [ ! -e "$(git rev-parse --git-path objects/info/alternates)" ] && leadsout .
 )
-mkclone() {  # mkclone NAME [git clone's options]: a clone of $CHECKOUT at $S/NAME, at $HEAD_SHA, sharing no git state
+mkclone() {  # mkclone NAME [git clone's options]: a clone of $FROM at $S/NAME, at $HEAD_SHA, sharing no git state
   mk_n=$1; shift
   [ ! -e "$S/$mk_n" ] || { echo "NO CLONE: $S/$mk_n is there already, checked or not: remove it first, unless it holds commits not handed over" >&2; return 1; }
-  git -c core.hooksPath=/dev/null clone -q --origin origin --no-checkout --no-hardlinks --dissociate "$@" "$CHECKOUT" "$S/$mk_n" &&
-    { git -C "$S/$mk_n" cat-file -e "$HEAD_SHA^{commit}" 2> /dev/null ||  # a head no branch of the checkout leads to
-      git -C "$S/$mk_n" -c core.hooksPath=/dev/null fetch -q --no-tags "$CHECKOUT" "$HEAD_SHA"; } &&
+  git -c core.hooksPath=/dev/null clone -q --origin origin --no-checkout --no-hardlinks --dissociate "$@" "$FROM" "$S/$mk_n" &&
+    { git -C "$S/$mk_n" cat-file -e "$HEAD_SHA^{commit}" 2> /dev/null ||  # a head no branch there leads to
+      git -C "$S/$mk_n" -c core.hooksPath=/dev/null fetch -q --no-tags "$FROM" "$HEAD_SHA"; } &&
     git -C "$S/$mk_n" -c core.hooksPath=/dev/null switch -q --detach "$HEAD_SHA" && settle "$S/$mk_n" && return
   [ ! -e "$S/$mk_n" ] || mv "$S/$mk_n" "$S/$mk_n.rejected.$$"  # out of the way of every later step
   echo "NO CLONE: $S/$mk_n was not made, or was rejected: run nothing in it" >&2; return 1
@@ -59,10 +67,11 @@ the commit under test" makes from the host has not been through `mkclone`: run `
 A clone is not a sandbox. What runs in it has your permissions, and can write wherever you can. A link that is named
 `LEADS OUT` is one way that happens unasked: a script that writes through it writes the file it leads to. `mkclone`
 then renames the clone and returns 1. It looks at the links as they are then: a setup step can bring more (submodules),
-or turn a directory that a link leads to into a link of its own. Run `leadsout .` in the clone after such a step. A
-filter that the user's global git configuration names (git-lfs's, for one) runs at the checkout of a clone, as in any
-clone they make. Run the project where the checkout cannot be written (a container without it, or the unprivileged run
-below), or ask the user.
+or turn a directory that a link leads to into a link of its own. Run `leadsout .` in the clone after such a step.
+A link to a toolchain is no reason to stop (a virtual environment's `bin/python` is one, in every Python project); a new
+link to anything else outside `$S` is: run nothing more in that clone. A filter that the user's global git configuration
+names (git-lfs's, for one) runs at the checkout of a clone, as in any clone they make. Run the project where the
+checkout cannot be written (a container without it, or the unprivileged run below), or ask the user.
 
 The fixes go on a branch of a clone of their own, which starts at the head under test:
 
@@ -77,14 +86,28 @@ checkout's files, index, current branch, hooks and configuration as they were (a
 defines as a command, where their git has such hooks, may still run):
 
 ```sh
-git -C "$CHECKOUT" -c core.hooksPath=/dev/null fetch -q --no-tags --no-recurse-submodules --no-write-fetch-head \
+owned && git -C "$CHECKOUT" -c core.hooksPath=/dev/null fetch -q --no-tags --no-recurse-submodules --no-write-fetch-head \
   --no-auto-maintenance "$S/clone-fix" "${B:?}:${B:?}"
 ```
 
 It fails, and changes nothing, where the user's repository has a branch of that name that is not an ancestor: choose
-another name, never `+` or `--force`. The final gate's fresh clone is of that branch as handed over: `(HEAD_SHA=$(git
--C "$CHECKOUT" rev-parse --verify -q "refs/heads/$B^{commit}") && mkclone clone-final)`, in a subshell, so that later
-clones are still of the head under test.
+another name, never `+` or `--force`. Where `owned` stops it, give the user a file instead, kept with the report, not
+under `$S`: `git -C "$S/clone-fix" bundle create /path/to/fixes.bundle "$B"`, and the command that takes it, `git fetch
+/path/to/fixes.bundle BRANCH:BRANCH`. The final gate's fresh clone is of the branch as handed over, in a subshell, so that
+later clones are still of the head under test (after a bundle, `FROM="$S/clone-fix"`):
+
+```sh
+(FROM=$CHECKOUT; HEAD_SHA=$(git -C "$FROM" rev-parse --verify -q "refs/heads/$B^{commit}") && mkclone clone-final &&
+  git -C "$S/clone-final" log -1 --format='the final gate runs on %H') || { echo "NO FINAL CLONE of $B" >&2; false; }
+```
+
+At the end of the run, this names each file and directory of the checkout that changed since `layout.sh` was first read,
+ignored files and files the user had already edited included, which `git status` does not show. Each is explained in the
+report: the run's doing, or the user's own.
+
+```sh
+find "$CHECKOUT" -name .git -prune -o -cnewer "$S/started" -print
+```
 
 ## The declared toolchain, installed session-locally
 
@@ -103,6 +126,7 @@ Record in the report that the environment lacked the version and that it was ins
 One script runs the gate and leaves a per-step log and exit code, so the same command serves baseline, probes and the final check.
 
 ```sh
+: "${L:?set it to a new directory under $S/logs for this run}"
 GATE=0
 step() { name=$1; shift; printf '### %s: %s\n' "$name" "$*" | tee -a "$L/gate.log"
   rc=0; "$@" > "$L/$name.log" 2>&1 || rc=$?; printf '### %s rc=%s\n' "$name" "$rc" | tee -a "$L/gate.log"
@@ -122,12 +146,14 @@ exit "$GATE"                           # the script's own exit status is the gat
 Save the set of failing test identifiers per run and compare sets, never counts.
 
 ```python
-# summarize.py <json> [out.txt]: prints totals, writes sorted "file::full test name" per failure
+# summarize.py <json> [out.txt]: prints totals, writes sorted "file::full test name" per failure,
+# and "file::(the file)" for one that failed with no failed test: it did not load, or a hook failed
 import json, sys
 f = json.load(open(sys.argv[1])); names = []
 for t in f["testResults"]:
     fn = t["name"].split("/tests/")[-1]
-    names += [fn + "::" + a["fullName"] for a in t["assertionResults"] if a["status"] == "failed"]
+    failed = [fn + "::" + a["fullName"] for a in t["assertionResults"] if a["status"] == "failed"]
+    names += failed or [fn + "::(the file)"] * (t["status"] == "failed")
 print(f["numTotalTests"], f["numPassedTests"], f["numFailedTests"])
 if len(sys.argv) > 2: open(sys.argv[2], "w").write("\n".join(sorted(names)) + "\n")
 ```
@@ -226,14 +252,30 @@ Then run, in the autocrlf clone, every check that hashes or byte-compares commit
 
 ## Fix application in the pinned-branch setup
 
-Verify the fix in a clone, then copy the file into the checkout and read the diff before committing:
+Verify the fix in a clone, then apply it to the checkout as a patch, and read the diff it prints before committing. It is
+refused, and changes nothing, where the user has changed one of those files, staged or not: give them the patch with the
+report instead.
 
 ```sh
-cp "$S/clone-probe/scripts/x.mjs" /path/to/checkout/scripts/x.mjs
-git -C /path/to/checkout diff --stat && git -C /path/to/checkout add scripts/x.mjs && git -C /path/to/checkout commit -F msg.txt
+set -- scripts/x.mjs  # every file the fix adds, changes or deletes, from the top of the tree
+git -C "$S/clone-probe" add -A -- "$@" &&
+  git -C "$S/clone-probe" diff-index --cached --binary --no-ext-diff HEAD -- "$@" > "$S/fix.patch" && [ -s "$S/fix.patch" ] &&
+  owned && git -C "$CHECKOUT" diff --quiet HEAD -- "$@" &&
+  git -C "$CHECKOUT" apply --index --whitespace=nowarn "$S/fix.patch" && git -C "$CHECKOUT" diff --cached HEAD -- "$@" ||
+  { echo "NOT APPLIED: no patch, not your checkout, or the user has changed one of these files" >&2; false; }
 ```
 
-Never run `git checkout -- <file>`, `stash`, `reset` or `clean` with the checkout as the working directory during the run. In the first run, one such command aimed at a clone ran in the checkout and reverted an uncommitted fix; it was restored from the clone's verified copy, which is why the copy-then-diff step above exists.
+```sh
+git -C "$CHECKOUT" -c core.hooksPath=/dev/null commit -q -F "$S/msg.txt" -- "$@" &&  # these files alone, not what is staged
+  git -C "$S/clone-probe" -c core.hooksPath=/dev/null -c user.name=probe -c user.email=probe@localhost \
+    commit -q -F "$S/msg.txt" -- "$@"  # so that the next patch holds the next fix alone
+```
+
+If the first commit fails, take the patch back: `git -C "$CHECKOUT" apply -R --index "$S/fix.patch"`. The hooks directory
+is left out because the user's hooks can build, reformat or stash in their checkout; undo a fix the same way (`git -C
+"$CHECKOUT" -c core.hooksPath=/dev/null revert --no-edit COMMIT`), and say in the report that their hooks did not run.
+
+Never run `git checkout -- <file>`, `stash`, `reset` or `clean` with the checkout as the working directory during the run. In the first run, one such command aimed at a clone ran in the checkout and reverted an uncommitted fix; it was restored from the clone's verified copy.
 
 ## Pinning the commit under test
 
@@ -277,6 +319,8 @@ The file keeps the head and base read at the start beside the status, and a VOID
 Exit 2 means the run could not set up or record its status; a provenance file, if one was written, still says
 UNVERIFIED.
 A result is for the recorded head, not for a later one, and not for the head's merge with a base that moved since.
+For a branch without a pull request, read the head at both ends with `git ls-remote https://github.com/OWNER/REPO
+refs/heads/BRANCH`: a `git fetch` in a clone that `mkclone` made reads the checkout's copy of the branch, not the host's.
 
 ## Platforms CI runs and you cannot: removing the session's APIs
 
@@ -587,22 +631,24 @@ the history, so later commit messages (which can name the very defects the revie
 ```sh
 set -- .  # then one ':(exclude)DIR' for each directory that keeps counterexamples or earlier break-test reports, as in
 # set -- . ':(exclude)research/break-tests'
-attr=$(git -C "$S/clone" rev-parse --absolute-git-dir)/info/attributes  # every file, and as committed: export-subst
-mkdir -p "${attr%/*}" && echo '* -export-ignore -export-subst' >> "$attr" &&  # would write commit titles into some
-  mkdir "$S/review" && git -C "$S/clone" archive --format=tar -o "$S/review.tar" "$HEAD" "$@" &&
-  env -u TAR_OPTIONS tar -xf "$S/review.tar" -C "$S/review" && git -C "$S/clone" diff "$BASE" "$HEAD" -- "$@" > "$S/review.diff" ||
+git -c core.hooksPath=/dev/null clone -q --bare --no-hardlinks "$S/clone" "$S/review.git" &&  # a copy of its own, for
+  mkdir -p "$S/review.git/info" &&  # attributes that give every file, and as committed: export-subst writes commit titles
+  echo '* -export-ignore -export-subst' >> "$S/review.git/info/attributes" &&
+  mkdir "$S/review" && git -C "$S/review.git" archive --format=tar -o "$S/review.tar" "$HEAD" "$@" &&
+  env -u TAR_OPTIONS tar -xf "$S/review.tar" -C "$S/review" &&
+  from=$(git -C "$S/clone" merge-base "$BASE" "$HEAD") &&  # not the base itself: what it gained since is not the change's
+  git -C "$S/clone" diff --no-ext-diff --no-color "$from" "$HEAD" -- "$@" > "$S/review.diff" ||
   { echo "NO HAND-OFF: the snapshot or the diff is incomplete" >&2; false; }
 ```
 
 A tree that keeps the earlier runs' counterexamples names every earlier defect in their inventory, and a reviewer who
 reads it is no longer fresh. Tell the reviewer which directories were left out.
 
-`git archive` honours the `export-ignore` and `export-subst` attributes, which the clone's own `info/attributes` turns
-off here; still check that the snapshot holds every changed file and its callers (`git -C "$S/clone" check-attr
-export-ignore -- <files>`, or compare `git ls-tree -r --name-only "$HEAD"` with the snapshot, the excluded directories
-apart) before the handoff. Brief the reviewer with the paths of these two, the section 3A text, and the gate's
-commands; nothing from the pull request's conversation or earlier reviews. Ask for one record per hypothesis, in
-`$S/hypotheses.md`:
+`git archive` honours the `export-ignore` and `export-subst` attributes, which the copy's own `info/attributes` turns
+off (the clone, where the gate runs, keeps the project's); still check that the snapshot holds every changed file and
+its callers (compare `git ls-tree -r --name-only "$HEAD"` with it, the excluded directories apart) before the handoff.
+Brief the reviewer with the paths of these two, the section 3A text, and the gate's commands; nothing from the pull
+request's conversation or earlier reviews. Ask for one record per hypothesis, in `$S/hypotheses.md`:
 
 ```text
 H3  tools/cache.py:88  claim: "an entry is removed only while nobody holds it"
@@ -1145,7 +1191,8 @@ entry the code knows must be listed.
 same uid may trace, signal or read. Run as root in a PID and mount namespace of the run's own, bind the scratch
 directory to `/mnt` (another uid may not be able to reach `$S`), and drop to the uid for the command alone. Keep a
 command after it, so the shell, not the code under test, is the namespace's first process. `SNAP`, when set, is a tar
-of the code under test (`git archive --format=tar -o "$S/snap.tar" HEAD`):
+of the code under test, from the hand-off's copy, which leaves no file out (`git -C "$S/review.git" archive --format=tar
+-o "$S/snap.tar" "$HEAD"`):
 
 ```sh
 id=$(python3 -I -S -c 'import grp, os, pwd  # a uid and gid with no account and no process here: not the user, nor a service
@@ -1264,11 +1311,12 @@ run's lines with this run's:
 ```python
 # $S/compare_runs.py OLD NEW [COUNT]: each file has one tab-separated line per run: its name, its outcome (passed,
 # skipped, failed), the reason's whole text, and what it left running (a backslash, tab, newline and carriage return
-# in a field written as \\, \t, \n and \r). Prints each run whose line changed, and the runs OLD had that NEW lacks;
-# exit 1 if any. A usage error, a report it cannot write, a file that cannot be read, one with no record or a BOM, or
-# one with a line of another shape (an empty line is allowed), a backslash in a field that is not one of those
-# escapes, a skipped run with no reason (empty, or only spaces and escaped tabs, newlines and carriage returns), or a
-# name twice, is refused: exit 2. So is an OLD that does not hold COUNT runs, when COUNT is given.
+# in a field written as \\, \t, \n and \r). Prints each run whose line changed, the runs OLD had that NEW lacks
+# (exit 1 if any), each new run, and each that failed in both alike. A usage error, a report it cannot write, a file
+# that cannot be read, one with no record or a BOM, or one with a line of another shape (an empty line is allowed), a
+# backslash in a field that is not one of those escapes, a skipped run with no reason (empty, or only spaces and escaped
+# tabs, newlines and carriage returns), or a name twice, is refused: exit 2. So is an OLD that does not hold COUNT runs,
+# when COUNT is given.
 import os, re, sys
 
 
@@ -1339,7 +1387,10 @@ if len(sys.argv) == 4 and len(old) != int(sys.argv[3]):  # OLD cut short at a li
 changed = [n for n in sorted(new) if n in old and old[n] != new[n]]
 missing = sorted(old.keys() - new.keys())
 report = [f"{n}: was {old[n]}, now {new[n]}" for n in changed] + [f"{n}: not rerun" for n in missing]
-report.append(f"{len(new.keys() & old.keys())} compared, {len(changed)} changed, {len(new.keys() - old.keys())} new")
+report += [f"{n}: new, {new[n]}" for n in sorted(new.keys() - old.keys())]
+report += [f"{n}: still {new[n]}" for n in sorted(new) if new[n][0] == "failed" and old.get(n) == new[n]]
+report.append(f"{len(new.keys() & old.keys())} compared, {len(changed)} changed, {len(new.keys() - old.keys())} new, "
+              f"{sum(new[n][0] == 'failed' for n in new)} failed now")
 data = encoded("".join(line + "\n" for line in report), sys.stdout)
 try:  # written to the descriptor, each byte accounted for: a buffered or unbuffered write can lose it silently
     sys.stdout.flush()
@@ -1352,18 +1403,19 @@ sys.exit(1 if changed or missing else 0)
 ```
 
 A changed line is not a failure by itself: a fix can change a reason's text. Each one is read and explained in the
-report. A usage error, a report that cannot be written, a file that cannot be read, one with no record or a byte order
-mark, or a damaged file (a line of another shape, one of only spaces or tabs among them, a raw carriage return, a
-backslash that is not one of the four escapes, a lone one at a field's end included, a skipped run whose reason is
-empty or only blanks, or a name recorded twice) is refused with exit 2, so it cannot read as unchanged; a passed or
-failed run may have an empty reason. Bytes that are not UTF-8 are kept and compared as they are. A file cut short
-inside its last line (no newline at its end) is refused, as is a byte order mark on any line. A file cut short at a
-line's end cannot be told from one with fewer runs: its lost runs read as new (exit 0) or not rerun, so give COUNT, the
-number of runs OLD should hold (recorded when it was made, or the inventory's then): another number is exit 2. On a
-nonblocking standard output, a write that would block is exit 2, not waited for, so a report larger than the pipe is
-exit 2 unless its reader keeps up, which can let it through: give it a blocking output, or a file. Exit 2 is the
-script's: where Python cannot start at all (an unknown `PYTHONIOENCODING`, say), it exits 1 before the script runs, so
-run it with `python3 -I`, which ignores such variables.
+report. Nor is exit 0 a pass: it says that no line changed, and a counterexample that still fails has not changed.
+Compare each outcome with the one the inventory expects on a fixed head. A usage error, a report that cannot be written,
+a file that cannot be read, one with no record or a byte order mark, or a damaged file (a line of another shape, one of
+only spaces or tabs among them, a raw carriage return, a backslash that is not one of the four escapes, a lone one at a
+field's end included, a skipped run whose reason is empty or only blanks, or a name recorded twice) is refused with exit
+2, so it cannot read as unchanged; a passed or failed run may have an empty reason. Bytes that are not UTF-8 are kept
+and compared as they are. A file cut short inside its last line (no newline at its end) is refused, as is a byte order
+mark on any line. A file cut short at a line's end cannot be told from one with fewer runs: its lost runs read as new
+(exit 0) or not rerun, so give COUNT, the number of runs OLD should hold (recorded when it was made, or the inventory's
+then): another number is exit 2. On a nonblocking standard output, a write that would block is exit 2, not waited for,
+so a report larger than the pipe is exit 2 unless its reader keeps up, which can let it through: give it a blocking
+output, or a file. Exit 2 is the script's: where Python cannot start at all (an unknown `PYTHONIOENCODING`, say), it
+exits 1 before the script runs, so run it with `python3 -I`, which ignores such variables.
 
 **A stand-in probed where the real case is unavailable (step 2).** Where the test's case for the real condition needs
 a tool (`unshare` for a namespace, say), make that tool absent and run the regression against the stand-in. Links to
