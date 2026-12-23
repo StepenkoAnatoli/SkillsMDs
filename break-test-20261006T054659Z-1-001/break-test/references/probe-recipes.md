@@ -16,8 +16,9 @@ HEAD_SHA=FULL_COMMIT_ID B=break-test/YYYY-MM-DD  # the head under test (the pinn
 # (in the pinned-branch setup, the current branch)
 FROM=$CHECKOUT  # what clones are made from: "$S/clone", the host's clone, instead where the checkout lacks that head
 mkdir -p "$S/tmp" "$S/logs"; export TMPDIR="$S/tmp"  # tests that use the OS temp dir stay inside the scratch area
-names() { find "$CHECKOUT/" -name .git -prune -o -print | LC_ALL=C sort; }  # every file and directory of the checkout
-[ -e "$S/started" ] || { : > "$S/started.new" && names > "$S/names" && mv "$S/started.new" "$S/started"; }  # as they were
+[ -e "$S/started" ] || {  # the checkout as it was: the time, and each file and directory, NUL after each name
+  : > "$S/started.new" && { find "$CHECKOUT/" -name .git -prune -o -print0 > "$S/names" ||
+    echo "INCOMPLETE: what could not be listed cannot be named if it goes" >&2; } && mv "$S/started.new" "$S/started"; }
 
 owned() (  # status 0 if you own the checkout's repository: another user, root too, leaves files its owner cannot change
   cd "$CHECKOUT" && [ -O "$(git rev-parse --git-common-dir)/objects" ] ||
@@ -107,11 +108,12 @@ final "$CHECKOUT"  # after a bundle: final "$S/clone-fix"
 
 At the end of the run, this names each file and directory of the checkout that changed since `layout.sh` was first read,
 and each that is gone, ignored files and files the user had already edited included, which `git status` does not show
-(what is in `.git` is not looked at). Each is explained in the report: the run's doing, or the user's own.
+(what is in `.git` is not looked at); a newline in a name is shown as `?`. Each is explained in the report: the run's
+doing, or the user's own.
 
 ```sh
-find "$CHECKOUT/" -name .git -prune -o -cnewer "$S/started" -print
-names | LC_ALL=C comm -23 "$S/names" - | sed 's/^/GONE: /'
+find "$CHECKOUT/" -name .git -prune -o -cnewer "$S/started" -print0 | tr '\n\000' '?\n'
+xargs -0 sh -c 'for f; do [ -e "$f" ] || [ -L "$f" ] || printf "GONE: %s\000" "$f"; done' sh < "$S/names" | tr '\n\000' '?\n'
 ```
 
 ## The declared toolchain, installed session-locally
@@ -131,10 +133,11 @@ Record in the report that the environment lacked the version and that it was ins
 One script runs the gate and leaves a per-step log and exit code, so the same command serves baseline, probes and the final check.
 
 ```sh
-: "${L:?set it to a new directory under $S/logs for this run}"
+: "${L:?set it to a directory under $S/logs that is not there yet}"
 mkdir "$L" || exit 2                   # new: no earlier run's log in it
 GATE=0
-say() { printf '%s\n' "$1"; printf '%s\n' "$1" >> "$L/gate.log" || GATE=1; }  # a run without its record is not green
+say() {  # in a ( ), so that a reader that stops reading does not stop the gate; a run without its record is not green
+  (printf '%s\n' "$1") 2> /dev/null; printf '%s\n' "$1" >> "$L/gate.log" || { GATE=1; echo "gate.log NOT WRITTEN" >&2; }; }
 step() { name=$1; shift; say "### $name: $*"
   rc=0; "$@" > "$L/$name.log" 2>&1 || rc=$?; say "### $name rc=$rc"
   [ "$rc" = 0 ] || GATE=1; }           # every step runs and is logged; any failure fails the gate
@@ -269,26 +272,34 @@ git -C "$S/clone-probe" update-index --add --remove -- "$@" &&
   [ -s "$S/fix.patch" ] && cat "$S/fix.patch" || { echo "NO PATCH" >&2; false; }
 ```
 
-This commits that patch on the checkout's branch, and applies it to the files there. The commit is made from the patch, in
-an index of its own, so nothing the user has staged, or saves meanwhile, gets into it. It is refused, and changes nothing,
-where the user has changed one of those files, staged or not: give them the patch with the report instead.
+This commits that patch on the branch `$B`, and applies it to the files of the checkout. The commit is made from the patch,
+in an index of its own, so nothing the user has staged, or saves meanwhile, gets into it. It is refused, and changes
+nothing, where the user has changed one of those files, staged or not: give them the patch with the report instead. Ask
+the user not to switch branches or commit there while it runs. If that happens all the same, the commit is on `$B` or
+not made, never on another branch, and the patch is taken back from the files.
 
 ```sh
+set -- scripts/x.mjs  # the same files again: this may be another shell
 co() { git -C "$CHECKOUT" -c core.hooksPath=/dev/null "$@"; }  # the user's hooks can build, reformat or stash there
-owned && [ "$(co symbolic-ref -q HEAD)" = "refs/heads/$B" ] && old=$(co rev-parse HEAD) &&
-  co diff --quiet --no-ext-diff --no-textconv HEAD -- "$@" &&
+on_b() { [ "$(co symbolic-ref -q HEAD)" = "refs/heads/$B" ]; }
+if owned && on_b && old=$(co rev-parse HEAD) && co diff --quiet --no-ext-diff --no-textconv HEAD -- "$@" &&
   new=$(export GIT_INDEX_FILE="$S/fix.index"; co read-tree "$old" && co apply --cached --whitespace=nowarn "$S/fix.patch" &&
     tree=$(co write-tree) && co commit-tree -p "$old" -F "$S/msg.txt" "$tree") &&
-  co apply --index --whitespace=nowarn "$S/fix.patch" &&
-  { co update-ref -m "commit: break-test fix" HEAD "$new" "$old" || { co apply -R --index "$S/fix.patch"; false; }; } &&
-  echo "committed $new" || { echo "NOT APPLIED: not your checkout, not on $B, or the user has changed one of these files" >&2; false; }
+  co apply --index --whitespace=nowarn "$S/fix.patch"
+then
+  if co update-ref -m "commit: break-test fix" "refs/heads/$B" "$new" "$old"; then echo "committed $new on $B"; on_b
+  else echo "NOT COMMITTED: $B has moved" >&2; false; fi ||
+    { co apply -R --index "$S/fix.patch" && echo "TAKEN BACK from the files: another branch is out, or $B has moved" >&2; false; }
+else echo "NOT APPLIED: not your checkout, not on $B, or the user has changed one of these files" >&2; false; fi
 ```
 
 Commit the fix in the clone too, so that the next patch holds the next fix alone: `git -C "$S/clone-probe" -c
 core.hooksPath=/dev/null -c user.name=probe -c user.email=probe@localhost commit -q -F "$S/msg.txt" -- "$@"`. To undo a
 fix, make its reverse the patch, `git -C "$CHECKOUT" diff-tree -p -R --binary --no-ext-diff COMMIT^ COMMIT >
-"$S/fix.patch"`, with its files as `"$@"` and a message of its own, and run the second block again. Say in the report that
-the user's hooks did not run on these commits, and that they are not signed.
+"$S/fix.patch"`, with its files in the `set` line and a message of its own, and run the second block again; undo it in
+the clone too, with `git -C "$S/clone-probe" -c core.hooksPath=/dev/null -c user.name=probe -c
+user.email=probe@localhost revert --no-edit` of its commit there, so that the next fix is verified on what the branch
+has. Say in the report that the user's hooks did not run on these commits, and that they are not signed.
 
 Never run `git checkout -- <file>`, `stash`, `reset` or `clean` with the checkout as the working directory during the run. In the first run, one such command aimed at a clone ran in the checkout and reverted an uncommitted fix; it was restored from the clone's verified copy.
 
