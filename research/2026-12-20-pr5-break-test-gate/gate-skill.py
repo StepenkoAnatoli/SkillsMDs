@@ -599,7 +599,7 @@ if blocks is None:  # without pandoc, the fences' own pattern, which a ``` insid
     blocks, BLOCKS_BY = re.findall(r"```(python|sh)\n(.*?)```", text["references/probe-recipes.md"], re.S), "a pattern (no pandoc)"
 marks = {"prctl_shim.py": "# $S/prctl_shim.py", "prctl_check.sh": "import prctl_shim as shim",
          "errno0.py": "# $S/errno0.py", "errno0_check.sh": "from errno0 import errno0\nheld",
-         "ns_check.sh": "id=$(python3 -I -c 'import grp, pwd", "compare_runs.py": "# $S/compare_runs.py", "hide.sh": "# $S/hide.sh [-n] "}
+         "ns_check.sh": 'mkdir "$u/tree" "$u/tmp"', "compare_runs.py": "# $S/compare_runs.py", "hide.sh": "# $S/hide.sh [-n] "}
 found = {}
 for name, mark in marks.items():
     hits = [b for _, b in blocks if mark in b]
@@ -1008,7 +1008,7 @@ else:  # two mounts of its own: one covered, and the same one uncovered and pass
 NAME_OWN = "namespace run: files an earlier probe left mounted or hard-linked under S keep their owner (R97-F1)"
 NAME_SNAP = "namespace run: SNAP is unpacked as the run's uid, its files its own; one it cannot read is NOT PROBED (R97-F1)"
 if not ROOT:
-    for name in (NAME_OWN, NAME_SNAP):
+    for name in (NAME_OWN, NAME_SNAP, "namespace run: nothing inherited runs first: not tar's options, Python's startup module or bash's file (R104-P2-F1, R104-P2-F2)"):
         check(name, None, "not root")
 else:
     d97 = tempfile.mkdtemp(prefix="r97.", dir=WORK)
@@ -1027,13 +1027,23 @@ else:
     write_text(os.path.join(WORK, "ns_snap.sh"), found["ns_check.sh"].replace(pyline[0] if len(pyline) == 1 else "\0",
                '    "$1" -c "import os; print(open(\\"pkg/object\\").read().strip(), os.stat(\\"pkg/object\\").st_uid, '
                'open(\\"new\\", \\"w\\").close())"'))
+    NAME_ROOT = "namespace run: nothing inherited runs first: not tar's options, Python's startup module or bash's file (R104-P2-F1, R104-P2-F2)"
+    os.mkdir(os.path.join(d97, "s2"))
+    os.mkdir(os.path.join(d97, "pp"))
+    write_text(os.path.join(d97, "pp", "sitecustomize.py"), f"open({os.path.join(d97, 'ran-python')!r}, 'a').write('x')")
+    write_text(os.path.join(d97, "be.sh"), f"echo x >> {d97}/ran-bash\n")
+    rc, out = shell("sh", "sh ns_check.sh", env=envw(SNAP=os.path.join(d97, "snap.tar"), S=os.path.join(d97, "s2"), PYTHONPATH=os.path.join(d97, "pp"),
+                    BASH_ENV=os.path.join(d97, "be.sh"), TAR_OPTIONS="--checkpoint=1 --checkpoint-action=exec='touch ran-tar'"))
+    tree = [f for u in os.listdir(os.path.join(d97, "s2")) for f in os.listdir(os.path.join(d97, "s2", u, "tree"))]
+    ran = [f for f in os.listdir(d97) if f.startswith("ran-")] + [f for f in tree if f.startswith("ran-")]
+    check(NAME_ROOT, ran == [] and tree == ["pkg"], f"rc {rc}, ran {ran}, tree {tree}: {out!r}")
     got = [shell("sh", "sh ns_snap.sh", env=envw(SNAP=os.path.join(d97, n))) for n in ("snap.tar", "no-such.tar")]
     if "rc=126" in got[0][1] and "Permission denied" in got[0][1]:
         check(NAME_SNAP, None, "that uid cannot reach the interpreter under test, as the text says")
     else:
         check(NAME_SNAP, got[0][0] == 0 and None is not re.fullmatch(r"theirs (\d+) None\nrc=0", got[0][1])
               and int(got[0][1].split()[1]) not in accounts and got[1][0] == 4
-              and re.search(r"NOT PROBED: uid \d+ cannot unpack ", got[1][1]) is not None and "rc=" not in got[1][1], str(got))
+              and "NOT PROBED: cannot read " in got[1][1] and "rc=" not in got[1][1], str(got))
 
 # compare_runs
 rec = {"a": "case\tpassed\tOK\tnone\nother\tfailed\tassertion\tnone\n"}
@@ -1083,18 +1093,18 @@ check("compare_runs: a skipped run with no reason is refused, in either file; a 
 
 
 fisher = [b for _, b in blocks if "from math import comb" in b]  # R98-F1: run as written, then with other counts
-want98 = {"20 30 10 30": "0.0097", "2 3 1 3": "0.5", "3 3 0 3": "0.05", "0 30 0 30": "1.0", "10 30 20 30": "0.9979",
-          "20 30 18 30": "0.3946"}
+want98 = {"20 30 10 30": "0.0097 weakened", "2 3 1 3": "0.5 not shown", "3 3 0 3": "0.05 weakened", "0 30 0 30": "1.0 not shown", "10 30 20 30": "0.9979 not shown",
+          "20 30 18 30": "0.3946 not shown"}
 got = {c: shell("sh", fisher[0].replace("20 30 10 30", c)) for c in want98} if len(fisher) == 1 else {}
 
 
 def by_draws(a, n, b, m):  # the same chance, counted over every way the runs that had the check can fall
     ways = [sum(i >= n for i in w) <= b for w in itertools.combinations(range(n + m), a + b)]
-    return round(sum(ways) / len(ways), 4)
+    return f"{round(sum(ways) / len(ways), 4)} {'weakened' if 20 * sum(ways) <= len(ways) else 'not shown'}"  # R104-P3-F1
 
 
 small = [(a, 4, b, 5) for a in range(5) for b in range(6)]
-off98 = [c for c in small if not fisher or shell("sh", fisher[0].replace("20 30 10 30", " ".join(map(str, c)))) != (0, str(by_draws(*c)))]
+off98 = [c for c in small if not fisher or shell("sh", fisher[0].replace("20 30 10 30", " ".join(map(str, c)))) != (0, by_draws(*c))]
 flat98 = " ".join(text["SKILL.md"].split())
 check("intermittent execution: a rerun does not clear a check that runs less often; its counts compared as written (R98-F1)",
       got == {c: (0, v) for c, v in want98.items()} and off98 == [] and "only if all three runs lack it" not in flat98
@@ -1171,8 +1181,8 @@ for i, body in enumerate((hand[0], hand[0].replace("\nmkdir ", "\nset -- . ':(ex
 check("hand-off: the kept counterexamples are left out of the snapshot and the diff when named (FB-F4)",
       got == [(0, ["research/break-tests/inventory.md", "src/a"], True, True), (0, ["src/a"], True, False)]
       and "leave out the kept counterexamples with their inventory" in flat98 and "Commit them on a branch of their own" in flat98, f"{out!r} {got}")
-lay = [b for _, b in blocks if "mkclone() (" in b] + [b for _, b in blocks if "mkclone clone-fix &&" in b] \
-    + [b for _, b in blocks if "--no-write-fetch-head" in b]
+lay = [b for _, b in blocks if "mkclone() {" in b] + [b for _, b in blocks if "mkclone clone-fix &&" in b] \
+    + [b for _, b in blocks if "--no-write-fetch-head" in b] + [b for _, b in blocks if "mkclone clone-probe &&" in b]
 got, dl = [], os.path.join(d100, "layout")
 os.makedirs(dl)
 
@@ -1188,9 +1198,8 @@ def checkout_state():  # each file of the user's repository, its mode and sum: n
     return said
 
 
-if len(lay) == 3:
-    lay[0] = lay[0].replace("S=/path/to/scratch CHECKOUT=/path/to/checkout; ", "")
-    helper = lay[0][:lay[0].index("\nmkclone clone-probe") + 1]
+if len(lay) == 4:
+    helper = lay[0].replace("S=/path/to/scratch CHECKOUT=/path/to/checkout ", ": ")
     envl = envw(S=dl, CHECKOUT=os.path.join(dl, "co"), HOME=os.path.join(dl, "home"), GIT_CONFIG_NOSYSTEM="1", NC="commit -q --no-verify")
     envl.pop("TMPDIR", None)
     # a global hooks directory, the checkout's too, with a hook that says when it ran; a pull request's branch, not the one out
@@ -1206,7 +1215,7 @@ if len(lay) == 3:
             return (rc != 0, checkout_state() == before and "echo ran" in o.read() and not os.path.exists(ran))
     fix = lambda n: (f'cd "$S/clone-fix" && echo "exit 0" > "$(git rev-parse --git-path hooks)/reference-transaction" && git config x.y z && '
                      f'echo {n} > g && git add g && git $NC -m {n} && B=$(git branch --show-current)\n' + lay[2])
-    got = [step(lay[0]), step(helper + "HEAD_SHA=$(git -C co rev-parse pr)\n" + lay[1]), step(fix("one")), step(fix("two")),
+    got = [step(helper + lay[3]), step("HEAD_SHA=$(git -C co rev-parse pr)\n" + helper + lay[1]), step(fix("one")), step(fix("two")),
            step('cd "$S/clone-fix" && ! git push -q origin HEAD 2> /dev/null'),
            step('cd "$S/clone-fix" && B=$(git branch --show-current) && git $NC --amend -m other && ' + lay[2])]
     subjects = shell("sh", "git -C co log --format=%s,%an $(git -C co branch --list 'break-test/*' --format='%(refname:short)')", cwd=dl)[1].split()
@@ -1214,21 +1223,49 @@ if len(lay) == 3:
     # its own hooks path only where one was set; no user.name to copy is not a failure
     got.append(shell("sh", 'git config --global --unset core.hooksPath; git -C co config --unset user.name; mkdir s2; S=$S/s2\n' + helper
                      + 'mkclone plain && git -C "$S/plain" config core.hooksPath; ' + lay[1] + 'echo "rc $?"', env=envl, cwd=dl)[1].splitlines()[-1:])
+    # FB5-F2: git's own location variables, inherited; then alternates, a hook from a template, and no python3
+    was = checkout_state()
+    env2 = dict(envl, GIT_DIR=os.path.join(dl, "co", ".git"), GIT_INDEX_FILE=os.path.join(dl, "co", ".git", "index"))
+    rc, out = shell("sh", "mkdir s4; S=$S/s4\n" + helper + lay[3] + lay[1], env=env2, cwd=dl)
+    more = [rc, checkout_state() == was]
+    one = lambda n, pre: shell("sh", f'mkdir {n}; {pre}; S=$S/{n}; HEAD_SHA=$(git -C co rev-parse pr)\n' + helper
+                               + 'mkclone one 2> /dev/null; echo "rc $?"; ls "$S/one/.git/objects/info/alternates" 2> /dev/null', env=envl, cwd=dl)[1].splitlines()
+    more += [one("s5", "git clone -q --shared co shared; CHECKOUT=$PWD/shared"),
+             one("s6", 'mkdir -p tpl/hooks; ln -s "$PWD/ghooks/reference-transaction" tpl/hooks/pre-commit; git config --global init.templateDir "$PWD/tpl"'),
+             one("s7", "git config --global --unset init.templateDir; mkdir bin; for t in git sh find readlink mkdir mv ls; do "
+                       'ln -s "$(command -v $t)" bin/; done; PATH=$PWD/bin')]
     links = shell("sh", 'cd co && git config user.name U && ln -s "$PWD/f" abs && ln -s ../ran up && ln -s abs twice && git add . && git $NC -m links && cd .. && mkdir s3 && S=$S/s3\n'
                   + helper + 'mkclone bad; echo "rc $?"', env=envl, cwd=dl)[1].splitlines()
     got.append(([l for l in links if l.startswith("rc ")], sorted(l.split()[2] for l in links if l.startswith("LEADS OUT: "))))
+    # the links are at the pinned head alone, which is not out; the rejected clone is not where a later step looks
+    rc, out = shell("sh", "git -C co stash -q; HEAD_SHA=$(git -C co rev-parse HEAD); git -C co switch -q pr; mkdir s8; S=$S/s8\n" + helper + lay[1], env=envl, cwd=dl)
+    more += [rc != 0 and "LEADS OUT: ./abs" in out, sorted(n.split(".")[0:2] for n in os.listdir(os.path.join(dl, "s8")) if n.startswith("clone"))]
+else:
+    more = []
 check("session layout: fixes are made in a clone and handed over; the checkout's files, hooks and configuration stay as they were "
       "(FB-F1, FB2-F1, FB3-F1..F3, FB3-F6, R102-F1, R102-F2)",
       got[:6] == [(False, True)] * 5 + [(True, True)] and got[7:8] == [""] and "No setup, install or build step runs there" in flat98
       and "Not a git worktree" in flat98 and "--local --list" not in flat98 and "in a fresh clone of the fix branch" in flat98, str(got))
 check("session layout: from the head under test, no hook run, a global hooks directory not shared, no user.name, a link that leads out "
       "(R103-P1-F1, R103-P1-F2, FB4-F2, FB4-F5..F7)", got[6:7] == [["two,U", "one,U", "pr,U", "1,U"]]
-      and got[8:] == [["rc 0"], (["rc 1"], ["abs", "twice", "up"])] and "--no-auto-maintenance" in "".join(lay)
+      and got[8:] == [["rc 0"], (["rc 1"], ["./abs", "./twice", "./up"])] and "--no-auto-maintenance" in "".join(lay)
       and "with the recipe's `mkclone`, not a plain `git clone`" in flat98 and "A clone is not a sandbox" in flat98, str(got))
+check("session layout: git's inherited variables cleared, no alternates, a template's hook, no python3, the links at the pinned head, a "
+      "rejected clone out of the way (R104-P1-F1..F3, FB5-F1..F5)", more == [0, True, ["rc 0"], ["rc 1"], ["rc 0"], True, [["clone-fix", "rejected"]]], str(more))
+bad104 = shell("sh", "BASE=x HEAD=no-such-commit\n" + hand[0], env=envw(S=tempfile.mkdtemp(prefix="bad.", dir=d100))) if len(hand) == 1 else (0, "")
+rel104 = run(["sh", f"{WORK}/hide.sh", "unshare", "true"], env=envw(S="rel"))
+check("hand-off: a failed snapshot is said, status not 0; hide.sh: a relative S is NOT PROBED (R104-P2-F4, R104-P3-F3)", bad104[0] != 0
+      and "NO HAND-OFF: " in bad104[1] and rel104[0] == 4 and "not set to an absolute path" in rel104[1], f"{bad104} {rel104}")
+check("text: the user agrees before a gate in the checkout, an unrun probe is no finding, the free uid, sh for hide.sh, configured hooks "
+      "(R104-P1-F4, R104-P1-F5, R104-P2-F3, R104-P3-F2, FB5-F6)", all(x in flat98 for x in (
+          "only where the user has set it up and agrees to it, told that", "and as a remaining risk: nothing was reproduced",
+          "runs no hook from a hooks directory")) and "record it as a finding." not in flat98 and all(x in rec99 for x in (
+          "files of a removed account or of a container can still have its number", "Start it with `sh`, not `bash`",
+          "a hook that the user's git configuration defines as a command")))
 check("text: the hand-over after every commit and before the clones go, the pinned branch's gate, the corpus and report commits, PATH "
       "(FB4-F1, FB4-F3, FB4-F4, FB4-F8, R103-P2-F3, R103-P3-F1)", all(x in flat98 for x in (
           "After every commit on it, a revert included, hand that branch", "Only then remove the temporary clones",
-          "the gate's steps that install and build nothing, where the user has already set the checkout up",
+          "run the gate's steps that install and build nothing in the checkout only",
           "`add`, `commit` and `revert` instead of the `fetch`", "Both commits go on the branch the fixes go on")) and all(x in rec99 for x in (
           "A forked child does not: it keeps the name its parent resolved", "which it does not export, so the command still gets no PATH")))
 check("text: a check that cannot run here, the counterexamples' branch, the gate's own word, places in the report, the chroot, the rate "
