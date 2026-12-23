@@ -1121,8 +1121,16 @@ unshare -pf --mount-proc --kill-child=SIGKILL bash -c '
   while read -r _ _ _ _ point opts _; do  # every other mount read-only, its other options kept: a mount namespace
     printf -v point %b "$point"           # alone leaves the whole filesystem writable (mountinfo writes a space \040)
     case $point in "$3" | "$3"/* | /proc | /proc/*) continue ;; esac  # the run'"'"'s own two, and what they cover
-    mount -o "remount,bind,ro${opts#r[ow]}" none "$point" || fail "cannot make $point read-only"
+    mount -o "remount,bind,ro${opts#r[ow]}" none "$point" 2> /dev/null  # fails for one another mount covers: judged below
   done < <(cat /proc/self/mountinfo)
+  python3 -I -c "if 1:  # what counts is the result: no mount that a path still leads to can be written
+    import os, re, sys
+    for line in open(\"/proc/self/mountinfo\", \"rb\"):
+        point = re.sub(rb\"\\\\([0-7]{3})\", lambda m: bytes([int(m[1], 8)]), line.split()[4])
+        if any(point == own or point.startswith(own + b\"/\") for own in (os.fsencode(sys.argv[1]), b\"/proc\")): continue
+        try: flags = os.statvfs(point).f_flag
+        except (FileNotFoundError, NotADirectoryError): continue  # covered by another mount
+        if not flags & os.ST_RDONLY: sys.exit(f\"{point} can still be written\")" "$3" || fail "not every other mount is read-only"
   [ ! -d /dev/shm ] || mount -t tmpfs -o nosuid,nodev,mode=1777 none /dev/shm || fail "cannot mount /dev/shm"
   setpriv --reuid="$2" --regid="$2" --clear-groups env -i PATH=/usr/bin:/bin HOME=/mnt/tmp TMPDIR=/mnt/tmp \
     "$1" -c "import os; print(\"uid\", os.getuid(), \"pid\", os.getpid(), \"cwd\", repr(os.getcwd()))"
@@ -1141,7 +1149,8 @@ These are NOT PROBED, never a pass:
 
 - exit 4: an interpreter under `/mnt`, or under where `/mnt` leads when it is a link, by its path or by where its links
   lead, since the run mounts over it; as are an empty path and a setup that failed (the directory not made, or not given
-  to that uid, or `SNAP` not unpacked), no unused uid, or a mount that could not be made read-only;
+  to that uid, or `SNAP` not unpacked), no unused uid, or a mount that
+  can still be written;
 - rc 126, `Permission denied`: an interpreter that uid cannot reach;
 - `Operation not permitted`: the run was started by an ordinary user. It needs root where it starts (creating the PID and
   mount namespaces, and the bind mount, take `CAP_SYS_ADMIN`). `unshare` says so, or `chown`, or `setpriv` for `SNAP`,
