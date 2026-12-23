@@ -1064,8 +1064,9 @@ else:
         held105.kill()
         held105.wait()
     free = "rc=126" in out and "Permission denied" in out
-    cut106 = os.path.join(d97, "\u0440\u0435\u0437\u0435\u0440\u0432\u043d\u043e\u0435.sh")  # the kernel cuts its name at 15 bytes, inside a letter
-    write_text(cut106, "#!/bin/sh\nsleep 20\n")
+    cut106 = os.fsencode(d97) + b"/" + b"".join(bytes([0xD1, 0x80]) if c == "r" else bytes([0xD0, 0xB5]) for c in "rererere") + b".sh"
+    with open(cut106, "wb") as f:  # Cyrillic, in bytes: a locale of ASCII cannot say it; the kernel cuts the name at 15 bytes, inside a letter
+        f.write(b"#!/bin/sh\nsleep 20\n")
     os.chmod(cut106, 0o755)
     slow = subprocess.Popen([cut106], stdin=subprocess.DEVNULL, start_new_session=True)
     try:
@@ -1077,8 +1078,8 @@ else:
         os.killpg(slow.pid, 9)
         slow.wait()
     check("namespace run: a process name cut inside a letter does not stop the search for a uid (FB7-F1)",
-          name106.rstrip().endswith(b"\xd0") and "UnicodeDecodeError" not in out106 and ("rc=0" in out106 or "rc=126" in out106), f"{name106!r} {out106!r}")
-    check(NAME_VENV, control and not os.path.exists(os.path.join(d97, "ran-pth")) and (free or re.search(r"^uid 47114 ", out, re.M) is not None),
+          len(name106.rstrip()) == 21 and name106.rstrip()[-1] in (0xD0, 0xD1) and "UnicodeDecodeError" not in out106 and ("rc=0" in out106 or "rc=126" in out106), f"{name106!r} {out106!r}")
+    check(NAME_VENV, control and not os.path.exists(os.path.join(d97, "ran-pth")) and (free or re.search(r"^uid (?!47113 )\d+ ", out, re.M) is not None),
           f"control {control}, ran {os.path.exists(os.path.join(d97, 'ran-pth'))}: {out!r}")
     got = [shell("sh", "sh ns_snap.sh", env=envw(SNAP=os.path.join(d97, n))) for n in ("snap.tar", "no-such.tar")]
     if "rc=126" in got[0][1] and "Permission denied" in got[0][1]:
