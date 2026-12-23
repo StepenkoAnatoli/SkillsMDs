@@ -1008,7 +1008,8 @@ else:  # two mounts of its own: one covered, and the same one uncovered and pass
 NAME_OWN = "namespace run: files an earlier probe left mounted or hard-linked under S keep their owner (R97-F1)"
 NAME_SNAP = "namespace run: SNAP is unpacked as the run's uid, its files its own; one it cannot read is NOT PROBED (R97-F1)"
 if not ROOT:
-    for name in (NAME_OWN, NAME_SNAP, "namespace run: nothing inherited runs first: not tar's options, Python's startup module or bash's file (R104-P2-F1, R104-P2-F2)"):
+    for name in (NAME_OWN, NAME_SNAP, "namespace run: nothing inherited runs first: not tar's options, Python's startup module or bash's file (R104-P2-F1, R104-P2-F2)",
+                 "namespace run: a venv's startup code does not run as root, and a uid in use as a real one alone is not taken (R105-P2-F1, R105-P2-F3)"):
         check(name, None, "not root")
 else:
     d97 = tempfile.mkdtemp(prefix="r97.", dir=WORK)
@@ -1037,6 +1038,33 @@ else:
     tree = [f for u in os.listdir(os.path.join(d97, "s2")) for f in os.listdir(os.path.join(d97, "s2", u, "tree"))]
     ran = [f for f in os.listdir(d97) if f.startswith("ran-")] + [f for f in tree if f.startswith("ran-")]
     check(NAME_ROOT, ran == [] and tree == ["pkg"], f"rc {rc}, ran {ran}, tree {tree}: {out!r}")
+    NAME_VENV = "namespace run: a venv's startup code does not run as root, and a uid in use as a real one alone is not taken (R105-P2-F1, R105-P2-F3)"
+    v105 = os.path.join(d97, "venv")
+    real = run(["python3", "-I", "-c", "import os, sys; print(os.path.realpath(sys.executable), *sys.version_info[:2])"])[1].split()
+    sp = f"lib/python{real[1]}.{real[2]}/site-packages"
+    os.makedirs(os.path.join(v105, sp))
+    os.mkdir(os.path.join(v105, "bin"))
+    os.symlink(real[0], os.path.join(v105, "bin", "python3"))
+    write_text(os.path.join(v105, "pyvenv.cfg"), f"home = {os.path.dirname(real[0])}\n")
+    write_text(os.path.join(v105, sp, "zz.pth"), f"import os; os.getuid() or open({os.path.join(d97, 'ran-pth')!r}, 'a').write('x')\n")
+    run([os.path.join(v105, "bin", "python3"), "-I", "-c", "pass"])  # the control: with -I alone it runs, as root
+    control = os.path.exists(os.path.join(d97, "ran-pth"))
+    if control:
+        os.remove(os.path.join(d97, "ran-pth"))
+    shell("sh", "sh ns_check.sh", env=envw(PATH=os.path.join(v105, "bin") + ":" + (os.environ.get("PATH") or "/usr/bin:/bin")))
+    held105 = subprocess.Popen(["setpriv", "--ruid=47113", "--euid=0", "sleep", "20"], stdin=subprocess.DEVNULL)
+    try:
+        for _ in range(50):
+            if "\nUid:\t47113\t0" in read_text(f"/proc/{held105.pid}/status"):
+                break
+            time.sleep(0.1)
+        rc, out = shell("sh", "sh ns_check.sh", env=envw())
+    finally:
+        held105.kill()
+        held105.wait()
+    free = "rc=126" in out and "Permission denied" in out
+    check(NAME_VENV, control and not os.path.exists(os.path.join(d97, "ran-pth")) and (free or re.search(r"^uid 47114 ", out, re.M) is not None),
+          f"control {control}, ran {os.path.exists(os.path.join(d97, 'ran-pth'))}: {out!r}")
     got = [shell("sh", "sh ns_snap.sh", env=envw(SNAP=os.path.join(d97, n))) for n in ("snap.tar", "no-such.tar")]
     if "rc=126" in got[0][1] and "Permission denied" in got[0][1]:
         check(NAME_SNAP, None, "that uid cannot reach the interpreter under test, as the text says")
@@ -1180,7 +1208,7 @@ for i, body in enumerate((hand[0], hand[0].replace("\nmkdir ", "\nset -- . ':(ex
     got.append((h_rc, tree, "src/a" in diff, "inventory" in diff))
 check("hand-off: the kept counterexamples are left out of the snapshot and the diff when named (FB-F4)",
       got == [(0, ["research/break-tests/inventory.md", "src/a"], True, True), (0, ["src/a"], True, False)]
-      and "leave out the kept counterexamples with their inventory" in flat98 and "Commit them on a branch of their own" in flat98, f"{out!r} {got}")
+      and "the kept counterexamples with their inventory (step 5) and earlier break-test reports, and name the directories left out" in flat98 and "Commit them on a branch of their own" in flat98, f"{out!r} {got}")
 lay = [b for _, b in blocks if "mkclone() {" in b] + [b for _, b in blocks if "mkclone clone-fix &&" in b] \
     + [b for _, b in blocks if "--no-write-fetch-head" in b] + [b for _, b in blocks if "mkclone clone-probe &&" in b]
 got, dl = [], os.path.join(d100, "layout")
@@ -1199,7 +1227,8 @@ def checkout_state():  # each file of the user's repository, its mode and sum: n
 
 
 if len(lay) == 4:
-    helper = lay[0].replace("S=/path/to/scratch CHECKOUT=/path/to/checkout ", ": ")
+    helper = lay[0].replace("S=/path/to/scratch CHECKOUT=/path/to/checkout ", ": ").replace(
+        "HEAD_SHA=FULL_COMMIT_ID B=break-test/YYYY-MM-DD ", 'HEAD_SHA=${HEAD_SHA:-$(git -C "$CHECKOUT" rev-parse HEAD)} B=break-test/gate ')
     envl = envw(S=dl, CHECKOUT=os.path.join(dl, "co"), HOME=os.path.join(dl, "home"), GIT_CONFIG_NOSYSTEM="1", NC="commit -q --no-verify")
     envl.pop("TMPDIR", None)
     # a global hooks directory, the checkout's too, with a hook that says when it ran; a pull request's branch, not the one out
@@ -1234,6 +1263,13 @@ if len(lay) == 4:
              one("s6", 'mkdir -p tpl/hooks; ln -s "$PWD/ghooks/reference-transaction" tpl/hooks/pre-commit; git config --global init.templateDir "$PWD/tpl"'),
              one("s7", "git config --global --unset init.templateDir; mkdir bin; for t in git sh find readlink mkdir mv ls; do "
                        'ln -s "$(command -v $t)" bin/; done; PATH=$PWD/bin')]
+    # FB6: a link to what is not built yet, a loop, another name for origin; a failed clone's status; no branch name to hand over
+    rc, out = shell("sh", "git clone -q --no-hardlinks co dang; cd dang; git switch -q -c d; mkdir inc; ln -s ../build/gen/x.h inc/x.h; ln -s l1 l2; ln -s l2 l1; "
+                    "git add .; git -c user.name=U $NC -m d; cd ..; git config --global clone.defaultRemoteName up; mkdir s9; S=$S/s9 CHECKOUT=$PWD/dang\n" + helper
+                    + 'mkclone one; echo "one $?"; git config --global --unset clone.defaultRemoteName\n' + lay[3] + 'echo "all $?"\n' + lay[3] + 'echo "again $?"', env=envl, cwd=dl)
+    six = [[l for l in out.splitlines() if re.fullmatch(r"(one|all|again) \d", l)]]
+    rc, out = shell("sh", "unset B\n" + lay[2], env=envl, cwd=dl)
+    six.append(rc != 0 and "B" in out)
     links = shell("sh", 'cd co && git config user.name U && ln -s "$PWD/f" abs && ln -s ../ran up && ln -s abs twice && git add . && git $NC -m links && cd .. && mkdir s3 && S=$S/s3\n'
                   + helper + 'mkclone bad; echo "rc $?"', env=envl, cwd=dl)[1].splitlines()
     got.append(([l for l in links if l.startswith("rc ")], sorted(l.split()[2] for l in links if l.startswith("LEADS OUT: "))))
@@ -1241,7 +1277,9 @@ if len(lay) == 4:
     rc, out = shell("sh", "git -C co stash -q; HEAD_SHA=$(git -C co rev-parse HEAD); git -C co switch -q pr; mkdir s8; S=$S/s8\n" + helper + lay[1], env=envl, cwd=dl)
     more += [rc != 0 and "LEADS OUT: ./abs" in out, sorted(n.split(".")[0:2] for n in os.listdir(os.path.join(dl, "s8")) if n.startswith("clone"))]
 else:
-    more = []
+    more, six = [], []
+check("session layout: a link to what is not built yet, another name for origin, STOP's status, no branch name (R105-P1-F1, FB6-F1, FB6-F2, "
+      "FB6-F4, FB6-F5)", six == [["one 0", "all 0", "again 1"], True] and "HEAD_SHA=FULL_COMMIT_ID B=break-test/YYYY-MM-DD " in "".join(lay), str(six))
 check("session layout: fixes are made in a clone and handed over; the checkout's files, hooks and configuration stay as they were "
       "(FB-F1, FB2-F1, FB3-F1..F3, FB3-F6, R102-F1, R102-F2)",
       got[:6] == [(False, True)] * 5 + [(True, True)] and got[7:8] == [""] and "No setup, install or build step runs there" in flat98
@@ -1252,6 +1290,20 @@ check("session layout: from the head under test, no hook run, a global hooks dir
       and "with the recipe's `mkclone`, not a plain `git clone`" in flat98 and "A clone is not a sandbox" in flat98, str(got))
 check("session layout: git's inherited variables cleared, no alternates, a template's hook, no python3, the links at the pinned head, a "
       "rejected clone out of the way (R104-P1-F1..F3, FB5-F1..F5)", more == [0, True, ["rc 0"], ["rc 1"], ["rc 0"], True, [["clone-fix", "rejected"]]], str(more))
+few = shell("sh", fisher[0].replace("20 30 10 30", "31 30 0 30")) if len(fisher) == 1 else (0, "")
+os.makedirs(os.path.join(WORK, "allow"), exist_ok=True)
+write_text(os.path.join(WORK, "allow", "errno0.py"), found["errno0.py"].replace("0x00050000", "0x7FFF0000"))  # it answers nothing
+allow = [shell("sh", "sh errno0_check.sh", env=envw(S=d)) for d in (os.path.join(WORK, "allow"), WORK)]
+check("errno0 check: a filter that does not answer is exit 1; the count comparison: impossible counts are refused (R105-P2-F4, R105-P3-F3)",
+      few[0] == 1 and "not counts" in few[1] and "weakened" not in few[1] and allow[0][0] == 1
+      and "the filter did not answer as it should" in allow[0][1] and allow[1][0] == 0, f"{few} {allow}")
+check("text: a clone half made, global filters, the first run here, a whole comparison's length, the diff, a descriptor, other bytes "
+      "(R105-P1-F2..F5, R105-P2-F5, R105-P3-F1, R105-P3-F4, FB6-F3, FB6-F6)", all(x in flat98 for x in (
+          "The first run on this machine of a project the user has not run here before", "or comparison of counts taken as a whole (section 2)",
+          "leaves the check unresolved (step 4)", "leave out, of the files and of the diff alike,")) and all(x in rec99 for x in (
+          "is there already, checked or not: remove it first", "A filter that the user's global git configuration names", "env -u TAR_OPTIONS tar",
+          "through a descriptor of its directory opened before hide.sh started", "Bytes that are not UTF-8 are kept and compared as they are"))
+      and "`setpriv` for `SNAP`" not in rec99)
 bad104 = shell("sh", "BASE=x HEAD=no-such-commit\n" + hand[0], env=envw(S=tempfile.mkdtemp(prefix="bad.", dir=d100))) if len(hand) == 1 else (0, "")
 rel104 = run(["sh", f"{WORK}/hide.sh", "unshare", "true"], env=envw(S="rel"))
 check("hand-off: a failed snapshot is said, status not 0; hide.sh: a relative S is NOT PROBED (R104-P2-F4, R104-P3-F3)", bad104[0] != 0
