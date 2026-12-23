@@ -1009,7 +1009,8 @@ NAME_OWN = "namespace run: files an earlier probe left mounted or hard-linked un
 NAME_SNAP = "namespace run: SNAP is unpacked as the run's uid, its files its own; one it cannot read is NOT PROBED (R97-F1)"
 if not ROOT:
     for name in (NAME_OWN, NAME_SNAP, "namespace run: nothing inherited runs first: not tar's options, Python's startup module or bash's file (R104-P2-F1, R104-P2-F2)",
-                 "namespace run: a venv's startup code does not run as root, and a uid in use as a real one alone is not taken (R105-P2-F1, R105-P2-F3)"):
+                 "namespace run: a venv's startup code does not run as root, and a uid in use as a real one alone is not taken (R105-P2-F1, R105-P2-F3)",
+                 "namespace run: a process name cut inside a letter does not stop the search for a uid (FB7-F1)"):
         check(name, None, "not root")
 else:
     d97 = tempfile.mkdtemp(prefix="r97.", dir=WORK)
@@ -1063,6 +1064,20 @@ else:
         held105.kill()
         held105.wait()
     free = "rc=126" in out and "Permission denied" in out
+    cut106 = os.path.join(d97, "\u0440\u0435\u0437\u0435\u0440\u0432\u043d\u043e\u0435.sh")  # the kernel cuts its name at 15 bytes, inside a letter
+    write_text(cut106, "#!/bin/sh\nsleep 20\n")
+    os.chmod(cut106, 0o755)
+    slow = subprocess.Popen([cut106], stdin=subprocess.DEVNULL, start_new_session=True)
+    try:
+        time.sleep(0.3)
+        with open(f"/proc/{slow.pid}/status", "rb") as f:
+            name106 = f.readline()
+        rc106, out106 = shell("sh", "sh ns_check.sh", env=envw())
+    finally:
+        os.killpg(slow.pid, 9)
+        slow.wait()
+    check("namespace run: a process name cut inside a letter does not stop the search for a uid (FB7-F1)",
+          name106.rstrip().endswith(b"\xd0") and "UnicodeDecodeError" not in out106 and ("rc=0" in out106 or "rc=126" in out106), f"{name106!r} {out106!r}")
     check(NAME_VENV, control and not os.path.exists(os.path.join(d97, "ran-pth")) and (free or re.search(r"^uid 47114 ", out, re.M) is not None),
           f"control {control}, ran {os.path.exists(os.path.join(d97, 'ran-pth'))}: {out!r}")
     got = [shell("sh", "sh ns_snap.sh", env=envw(SNAP=os.path.join(d97, n))) for n in ("snap.tar", "no-such.tar")]
@@ -1270,6 +1285,12 @@ if len(lay) == 4:
     six = [[l for l in out.splitlines() if re.fullmatch(r"(one|all|again) \d", l)]]
     rc, out = shell("sh", "unset B\n" + lay[2], env=envl, cwd=dl)
     six.append(rc != 0 and "B" in out)
+    # FB7-F2: the final clone's line, from the text, and a clone made after it in the same shell; then with no such branch
+    line = re.search(r"`(\(HEAD_SHA=.*? && mkclone clone-final\))`", rec99)
+    rc, out = shell("sh", "mkdir s10; git -C co branch -q break-test/fin pr; S=$S/s10\n" + helper + "B=break-test/fin\n" + (line[1] if line else "false")
+                    + '\nmkclone later; echo "$(git -C "$S/clone-final" log -1 --format=%s) $(git -C "$S/later" log -1 --format=%s)"; B=none; rm -rf "$S/clone-final"\n'
+                    + (line[1] if line else "true") + '; echo "none $?"; ls "$S"; git -C co branch -q -D break-test/fin', env=envl, cwd=dl)
+    six.append([l for l in out.splitlines() if l in ("pr 1", "none 1", "clone-final")])
     links = shell("sh", 'cd co && git config user.name U && ln -s "$PWD/f" abs && ln -s ../ran up && ln -s abs twice && git add . && git $NC -m links && cd .. && mkdir s3 && S=$S/s3\n'
                   + helper + 'mkclone bad; echo "rc $?"', env=envl, cwd=dl)[1].splitlines()
     got.append(([l for l in links if l.startswith("rc ")], sorted(l.split()[2] for l in links if l.startswith("LEADS OUT: "))))
@@ -1279,7 +1300,7 @@ if len(lay) == 4:
 else:
     more, six = [], []
 check("session layout: a link to what is not built yet, another name for origin, STOP's status, no branch name (R105-P1-F1, FB6-F1, FB6-F2, "
-      "FB6-F4, FB6-F5)", six == [["one 0", "all 0", "again 1"], True] and "HEAD_SHA=FULL_COMMIT_ID B=break-test/YYYY-MM-DD " in "".join(lay), str(six))
+      "FB6-F4, FB6-F5)", six[:2] == [["one 0", "all 0", "again 1"], True] and "HEAD_SHA=FULL_COMMIT_ID B=break-test/YYYY-MM-DD " in "".join(lay), str(six))
 check("session layout: fixes are made in a clone and handed over; the checkout's files, hooks and configuration stay as they were "
       "(FB-F1, FB2-F1, FB3-F1..F3, FB3-F6, R102-F1, R102-F2)",
       got[:6] == [(False, True)] * 5 + [(True, True)] and got[7:8] == [""] and "No setup, install or build step runs there" in flat98
@@ -1290,6 +1311,8 @@ check("session layout: from the head under test, no hook run, a global hooks dir
       and "with the recipe's `mkclone`, not a plain `git clone`" in flat98 and "A clone is not a sandbox" in flat98, str(got))
 check("session layout: git's inherited variables cleared, no alternates, a template's hook, no python3, the links at the pinned head, a "
       "rejected clone out of the way (R104-P1-F1..F3, FB5-F1..F5)", more == [0, True, ["rc 0"], ["rc 1"], ["rc 0"], True, [["clone-fix", "rejected"]]], str(more))
+check("session layout: the final gate's clone is of the fix branch, and later ones still of the head under test (FB7-F2)",
+      six[2:] == [["pr 1", "none 1"]], str(six[2:]))
 few = shell("sh", fisher[0].replace("20 30 10 30", "31 30 0 30")) if len(fisher) == 1 else (0, "")
 os.makedirs(os.path.join(WORK, "allow"), exist_ok=True)
 write_text(os.path.join(WORK, "allow", "errno0.py"), found["errno0.py"].replace("0x00050000", "0x7FFF0000"))  # it answers nothing
@@ -1304,6 +1327,18 @@ check("text: a clone half made, global filters, the first run here, a whole comp
           "is there already, checked or not: remove it first", "A filter that the user's global git configuration names", "env -u TAR_OPTIONS tar",
           "through a descriptor of its directory opened before hide.sh started", "Bytes that are not UTF-8 are kept and compared as they are"))
       and "`setpriv` for `SNAP`" not in rec99)
+sub106 = tempfile.mkdtemp(prefix="subst.", dir=d100)
+rc, out = shell("sh", "git init -q clone && cd clone && mkdir d && printf 'v export-subst\\nq export-ignore\\n' > .gitattributes && echo '$Format:%s$' | tee v > d/v && "
+                f"echo q | tee q > d/q && git add . && {GC} -m base && echo x > y && git add y && {GC} -m title-of-the-fix", cwd=sub106)
+rc, out = shell("sh", "BASE=HEAD~1 HEAD=HEAD\n" + (hand[0] if len(hand) == 1 else "false"), env=envw(S=sub106))
+got106 = {os.path.relpath(os.path.join(p, f), os.path.join(sub106, "review")): read_text(os.path.join(p, f))
+          for p, _, fs in os.walk(os.path.join(sub106, "review")) for f in fs}
+check("hand-off: every file as committed, whatever its export attributes say (R106-P2-F3)", rc == 0 and {k: v for k, v in got106.items() if k != ".gitattributes"}
+      == {"v": "$Format:%s$\n", "d/v": "$Format:%s$\n", "q": "q\n", "d/q": "q\n", "y": "x\n"}, f"rc {rc}: {out!r} {got106}")
+check("text: the user asked before changed scripts run, links looked at again, what root runs, a clone that holds commits "
+      "(R106-P1-F1, R106-P1-F2, R106-P2-F1, FB7-F3)", "So too the first run of a change to those scripts, or to what they run, that the user has not seen" in flat98
+      and all(x in rec99 for x in ("or turn a directory that a link leads to into a link of its own", "not a wrapper from the project under test",
+                                   "remove it first, unless it holds commits not handed over", "goes back to that clone with `cd`, not with `mkclone`")))
 bad104 = shell("sh", "BASE=x HEAD=no-such-commit\n" + hand[0], env=envw(S=tempfile.mkdtemp(prefix="bad.", dir=d100))) if len(hand) == 1 else (0, "")
 rel104 = run(["sh", f"{WORK}/hide.sh", "unshare", "true"], env=envw(S="rel"))
 check("hand-off: a failed snapshot is said, status not 0; hide.sh: a relative S is NOT PROBED (R104-P2-F4, R104-P3-F3)", bad104[0] != 0
@@ -2016,11 +2051,20 @@ else:
 # --- round 52
 fs52 = " ".join(text["SKILL.md"].split())
 check("SKILL.md: an unresolved cause comes before the newly exposed finding (R52-F2)",
-      0 < fs52.find("cannot be reproduced there, the cause is unresolved: say so in the report, and treat the failure as new. "
-                    "Otherwise, if it fails there too, for the same cause") < fs52.find("it is a finding of its own and does not"))
+      0 < fs52.find("cannot be reproduced there, the cause is unresolved: say so in the report, and treat the failure as new.")
+      < fs52.find("the fix's failure is new. If the run executed less"))
 check("SKILL.md: a newly exposed check is given the state the earlier one leaves under the fix, by one rule (FB-F5)",
-      "also give the untouched code the state that check leaves under the fix" in fs52
+      "and with the state it leaves under the fix" in fs52
       and "until it is shown that the earlier check's" not in fs52)
+gen106 = {"old": "echo good > config; exit 1", "fix": "echo bad > config; exit 0"}  # the fix mends the status, and writes a wrong file
+chk106 = 'grep -q good config || { echo "config is wrong"; exit 1; }'
+with tempfile.TemporaryDirectory(dir=WORK) as d106:
+    own106 = shell("sh", f"( {gen106['old']} ); {chk106}", cwd=d106)
+    fix106 = shell("sh", f"( {gen106['fix']} ); {chk106}", cwd=d106)  # the state the fix leaves, met by the same check
+check("SKILL.md: a newly exposed failure is judged with the untouched code's own state as well as the fix's (R106-P1-F3)",
+      own106[0] == 0 and fix106 == (1, "config is wrong") and "run it there twice: with the state that check leaves on the untouched code" in fs52
+      and "If it fails there each time, for the same cause" in fs52 and "If it fails only with the fix's state, what the fix writes is in question" in fs52,
+      f"{own106} {fix106}")
 if not ROOT:
     check("hide.sh: a tool whose name starts with a hyphen is hidden, not read as an option (R52-F1)", None, "not root")
 else:
