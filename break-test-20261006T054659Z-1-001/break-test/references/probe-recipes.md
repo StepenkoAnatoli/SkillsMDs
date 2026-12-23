@@ -50,8 +50,8 @@ leadsout() (  # leadsout DIR: names each link in a clone, its hooks included, th
 settle() (  # settle DIR: a clone, at the commit it is for, made safe to set up: status 0 only if every step held
   cd "$1" && { ! git config core.hooksPath > /dev/null ||  # a global hooks directory is the checkout's too: its own instead
     git config core.hooksPath "$(git rev-parse --absolute-git-dir)/hooks"; } &&
-  git remote set-url --push origin no-push &&  # a push from here must not reach the checkout, or the host
-  [ ! -e "$(git rev-parse --git-path objects/info/alternates)" ] && leadsout .
+  [ ! -e "$(git rev-parse --git-path objects/info/alternates)" ] && leadsout . &&
+  git remote set-url --push origin no-push  # a push from here must not reach the checkout, or the host; the gate asks for it
 )
 mkclone() {  # mkclone NAME [git clone's options]: a clone of $FROM at $S/NAME, at $HEAD_SHA, sharing no git state
   mk_n=$1; shift
@@ -92,7 +92,8 @@ Do not work on a checkout that another user owns (you are root, say): git refuse
 where it does not, even a `git status` can leave a file there that its owner cannot use. Work from a copy that you own:
 the host's clone, or one that the user makes for you. `CHECKOUT` is that copy then, and the fixes go to the user as a
 bundle (below). The end of the run then looks at the copy: look at the user's own checkout too, `find /their/checkout/
--name .git -prune -o -cnewer "$S/started" -print`, or say in the report that it was not looked at.
+-name .git -prune -o -cnewer "$S/started" -print` (a deleted file shows as its directory), or say in the report that it
+was not looked at.
 
 A clone's `origin/main` is the checkout's own `main`, which can be behind the host's or ahead of it. Where a step of the
 gate compares with it (changed files, affected packages), give each clone the host's first: `git -C "$S/clone-probe" fetch
@@ -119,10 +120,10 @@ It fails, and changes nothing, where the user's repository has a branch of that 
 another name, never `+` or `--force`. So it does where the user has that branch out: give them the file described next.
 Where `owned` stops it, or the checkout is a copy made for you, give the user a file instead, kept with the report, not
 under `$S`: `git -C "$S/clone-fix" bundle create /path/to/fixes.bundle "$B"`, and the command that takes it, `git fetch
-/path/to/fixes.bundle BRANCH:BRANCH` (in the pinned-branch setup, whose fixes are in the copy: `git -C "$CHECKOUT"
-bundle create`, and with that branch out, `git pull --ff-only /path/to/fixes.bundle BRANCH`). The final gate's fresh
-clone is of the branch as handed over, or of `clone-fix` where a bundle was (where no fix was kept, there is none:
-`mkclone clone-final` gives the head under test):
+/path/to/fixes.bundle BRANCH:BRANCH`, or with that branch out, `git pull --ff-only /path/to/fixes.bundle BRANCH` (in the
+pinned-branch setup, the fixes are in the copy: `git -C "$CHECKOUT" bundle create`). The final gate's fresh clone is of
+the branch as handed over, or of `clone-fix` where a bundle was (where no fix was kept, there is none: `mkclone
+clone-final` gives the head under test):
 
 ```sh
 final() (  # final REPO: a clone of REPO's branch $B; in ( ), so that later clones are still of the head under test
@@ -165,7 +166,7 @@ One script runs the gate and leaves a per-step log and exit code, so the same co
 ```sh
 [ "$(git remote get-url --push origin 2> /dev/null)" = no-push ] ||  # as mkclone, or settle, leaves each clone
   { echo "NOT IN A CLONE of this run: nothing was run" >&2; exit 2; }
-: "${L:?set it to a directory under $S/logs that is not there yet}"
+: "${L:?set it to a directory under \$S/logs that is not there yet}"
 mkdir "$L" || exit 2                   # new: no earlier run's log in it
 GATE=0
 say() {  # in a ( ), so that a reader that stops reading does not stop the gate; a run without its record is not green
@@ -217,7 +218,8 @@ as well, since the exit status is the same.
 ```sh
 npx vitest run --sequence.shuffle --sequence.seed=1
 npx vitest run --sequence.shuffle --sequence.seed=20261003
-for i in $(seq 1 10); do  # --retry=0: a configured retry would hide the failures counted here
+# --retry=0: a configured retry would hide the failures counted here; so does one written on a test itself: look for those
+for i in $(seq 1 10); do
   npx vitest run tests/a.test.ts tests/b.test.ts --retry=0 --reporter=json --outputFile="$L/t$i.json"; done
 cat "$L"/fail*.txt | sort | uniq -c | sort -rn      # how many of the runs each failure appeared in
 ```
@@ -252,11 +254,12 @@ unresolved. No fall in the counts is therefore no proof that there is none: repo
 ## Timezone, locale, bare environment, limits
 
 ```sh
-for z in Pacific/Kiritimati America/St_Johns; do TZ=$z date +%z; done  # +1400, and -0330 or -0230: +0000 is a missing zone
+# +1400, then -0330 or -0230: +0000 is a zone that is missing here, but for programs with zones of their own (Node)
+for z in Pacific/Kiritimati America/St_Johns; do TZ=$z date +%z; done
 locale -a | grep -iE '^de_DE\.utf-?8$' || echo "no de_DE here: NOT PROBED, but for programs with locales of their own (Node)"
 TZ=Pacific/Kiritimati LANG=C LC_ALL=C npx vitest run
 TZ=America/St_Johns LANG=de_DE.UTF-8 LC_ALL=de_DE.UTF-8 npx vitest run
-env -i PATH="$PATH" HOME=/nonexistent npx vitest run
+env -i PATH="$PATH" HOME="${S:?}/layout.sh/none" npx vitest run  # below a file: not even root can make this one
 ( ulimit -n 256; NODE_OPTIONS=--max-old-space-size=512 npx vitest run )
 ```
 
@@ -314,12 +317,13 @@ git -C "$S/clone-probe" update-index --add --remove -- "$@" &&
 
 This commits that patch on the branch `$B`, and applies it to the files of the checkout. The commit is made from the
 patch, in an index of its own, so nothing the user has staged, or saves meanwhile, gets into it. It is refused, and
-changes nothing, where the user has changed one of those files, staged or not: give them the patch with the report
-instead, and take the fix out of the clone before the next one (`git -C "$S/clone-probe" reset -q --hard`). Where git
-stops halfway (a file that cannot be written), what it wrote is removed, what it deleted is put back, and what is still
-different is shown (a directory it made can stay). Ask the user not to switch branches or commit there while it runs. If
-that happens all the same, the commit is on `$B` or not made, never on another branch, and the patch is taken back from
-the files, unless the branch that is out has it. The status says whether the fix was committed.
+changes nothing, where the user has changed one of those files, staged or not: give them a copy of the patch with the
+report instead, and take the fix out of the clone before the next one (`git -C "$S/clone-probe" reset -q --hard && git
+-C "$S/clone-probe" clean -fdq`). Where git stops halfway (a file that cannot be written), what it wrote is removed,
+what it deleted is put back, and what is still different is shown (a directory it made can stay). Ask the user not to
+switch branches or commit there while it runs. If that happens all the same, the commit is on `$B` or not made, never on
+another branch, and the patch is taken back from the files, unless the branch that is out has it. The status says
+whether the fix was committed.
 
 ```sh
 set -- scripts/x.mjs  # the same files again: this may be another shell
@@ -441,8 +445,9 @@ with open(os.environ.get("SHIM_LOG") or open(os.path.join(sys.prefix, "LOGPATH")
 shim_venv() {
   python3 -m venv --without-pip --system-site-packages "$S/venv-$1" || return 1
   SP=$("$S/venv-$1/bin/python" -c 'import sysconfig; print(sysconfig.get_path("purelib"))') || return 1
-  { echo 'import _bt_shim'; python3 -I -c 'import site  # where python3 is a venv itself: what that one has, .pth files too
-for d in site.getsitepackages(): print(f"import site; site.addsitedir({d!r})")'; } > "$SP/_bt_shim.pth" || return 1
+  { echo 'import _bt_shim'; python3 -I -c 'import site, sys  # where python3 is a venv itself: what it has, .pth files too
+for d in site.getsitepackages() if sys.prefix != sys.base_prefix else ():
+    print(f"import site; site.addsitedir({d!r})")'; } > "$SP/_bt_shim.pth" || return 1
   cp "$2" "$SP/_bt_shim.py" && echo "$SP/_bt_shim.py"
 }
 SHIM=$(shim_venv no_waitid "$S/no_waitid.py")
@@ -687,7 +692,7 @@ REC=$(shim_venv recorder "$S/recorder.py")                     # once per sessio
 if D=$(mktemp -d "$S/$RUN.XXXXXX"); then                       # a fresh directory: no earlier evidence in it
   echo "$D/signals" > "$S/venv-recorder/LOGPATH"                # for a start whose environment was cleared
   RESULT=0
-  SIGNAL_LOG="$D/signals" timeout 600 "$S/venv-recorder/bin/python" -m pytest tests/test_process_supervisor.py || RESULT=$?
+  SIGNAL_LOG="$D/signals" timeout -k 10 600 "$S/venv-recorder/bin/python" -m pytest tests/test_process_supervisor.py || RESULT=$?
   CHECK=0; python3 -I "$S/startup_check.py" "$D/signals" "$REC" "$ROLES" || CHECK=$?
   [ "$CHECK" = 0 ] && echo "$RUN: recorded in $D/signals for the starts listed; tests exit $RESULT" \
     || echo "$RUN: NOT PERFORMED (a role without the recorder, or a line reported lost)"
