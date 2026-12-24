@@ -2,7 +2,7 @@
 
 <!-- Modified by Fetchproof on 2026-10-20: the kit's old name, Research-Kit, is Fetchproof here, as are the paths and variables that spelled it (ADR-0186). Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
 
-Shell recipes. Those before "Pinning the commit under test" were run, as written here, during the skill's first complete run (MoonAliza, Linux container, 2026-10-03), except three parts changed on 2026-12-02 after a review: the session layout's install line; the gate script, which now runs every step and exits nonzero when any step fails (and, since 2026-12-23, when its log cannot be written); and the offline probe's control, which now stops the run when the network is reachable; and except `layout.sh` and the fix branch's commands under "Session layout", the count comparison under "Order and flakiness", `summarize.py`'s names for files and the pinned-branch setup's fix commands, added on 2026-12-22 and -23 and run as written then. The three after it are generalized from the second run's scripts (Holdshort, 2026-12-01 and -02); each was run as written in a Linux container on 2026-12-02, as a smoke test, not against every edge case: the pinning recipe against a live pull request and with its API answers made to fail or differ; the shim and its check with tests started directly and through `make`, a worker started with `-S`, two roles one start fits, too few starts for a role's count, a console script, a failing test under `set -e`, the neutral shim, a shim that kept an API and no fresh directory; the recorder with a test that signals a child, a missing pid, signal 0, an object whose integer value changes between conversions and an argument that is not an integer, from a forked child, from a signal handler during its own calls, and with its log unopenable. Adapt names and runners to the project; keep the shape. `$S` is one absolute scratch directory outside the checkout that holds every throwaway clone, cache and log.
+Shell recipes. Those before "Pinning the commit under test" were run, as written here, during the skill's first complete run (MoonAliza, Linux container, 2026-10-03), except three parts changed on 2026-12-02 after a review: the session layout's install line; the gate script, which now runs every step and exits nonzero when any step fails (and, since 2026-12-23, when its log cannot be written); and the offline probe's control, which now stops the run when the network is reachable; and except `layout.sh` and the fix branch's commands under "Session layout", the count comparison under "Order and flakiness", `summarize.py`'s names for files and the pinned-branch setup's fix commands, added on 2026-12-22 and -23 and run as written then, and what break test 12 of this skill's own pull request changed, on 2026-12-24 (a temporary directory for each run, the order and flakiness loop, the other toolchain's line, the recorder's time limit). The three after it are generalized from the second run's scripts (Holdshort, 2026-12-01 and -02); each was run as written in a Linux container on 2026-12-02, as a smoke test, not against every edge case: the pinning recipe against a live pull request and with its API answers made to fail or differ; the shim and its check with tests started directly and through `make`, a worker started with `-S`, two roles one start fits, too few starts for a role's count, a console script, a failing test under `set -e`, the neutral shim, a shim that kept an API and no fresh directory; the recorder with a test that signals a child, a missing pid, signal 0, an object whose integer value changes between conversions and an argument that is not an integer, from a forked child, from a signal handler during its own calls, and with its log unopenable. Adapt names and runners to the project; keep the shape. `$S` is one absolute scratch directory outside the checkout that holds every throwaway clone, cache and log.
 
 ## Session layout
 
@@ -18,7 +18,8 @@ HEAD_SHA=FULL_COMMIT_ID B=break-test/YYYY-MM-DD  # the head under test (the pinn
 case $S,$CHECKOUT in /?*,/?*) [ -d "$CHECKOUT" ] ;; *) false ;; esac ||  # an unquoted space leaves both empty
   { echo "NO LAYOUT: S and CHECKOUT must be absolute paths, and CHECKOUT there: nothing was done" >&2; return 1 2> /dev/null || exit 1; }
 FROM=$CHECKOUT  # what clones are made from: "$S/clone", the host's clone, instead where the checkout lacks that head
-mkdir -p "$S/tmp" "$S/logs"; export TMPDIR="$S/tmp"  # tests that use the OS temp dir stay inside the scratch area
+mkdir -p "$S/tmp" "$S/logs"; TMPDIR=$(mktemp -d "$S/tmp/XXXXXX"); export TMPDIR  # tests that use the OS temp dir stay inside
+# the scratch area. New at each reading: read this file again before each run, or a file one run left lets the next pass
 gitown() (  # the checkout's hooks and configuration, a line each: name, a link's target, mode, owner, group, sum, size
   cd "$CHECKOUT" && w=$(git rev-parse --absolute-git-dir) && CDPATH= cd "$(git rev-parse --git-common-dir)" || exit 1
   set --; for p in hooks config "$w/config.worktree"; do { [ ! -e "$p" ] && [ ! -L "$p" ]; } || set -- "$@" "$p"; done
@@ -168,13 +169,15 @@ One script runs the gate and leaves a per-step log and exit code, so the same co
   { echo "NOT IN A CLONE of this run: nothing was run" >&2; exit 2; }
 : "${L:?set it to a directory under \$S/logs that is not there yet}"
 mkdir "$L" || exit 2                   # new: no earlier run's log in it
+TMPDIR=$(mktemp -d "${TMPDIR:-/tmp}/XXXXXX") || exit 2; export TMPDIR  # new too: no earlier run's files
 GATE=0
 say() {  # in a ( ), so that a reader that stops reading does not stop the gate; a run without its record is not green
   (printf '%s\n' "$1") 2> /dev/null; printf '%s\n' "$1" >> "$L/gate.log" || { GATE=1; echo "gate.log NOT WRITTEN" >&2; }; }
 step() { name=$1; shift; say "### $name: $*"
   rc=0; "$@" > "$L/$name.log" 2>&1 || rc=$?; say "### $name rc=$rc"
   [ "$rc" = 0 ] || GATE=1; }           # every step runs and is logged; any failure fails the gate
-step install   npm ci
+say "### commit $(git rev-parse HEAD), $(git status --porcelain | wc -l) files changed, in $PWD"
+step install   npm ci --cache "$L/../npm-cache"   # not the user's cache, which can have what the registry no longer gives
 step prepare   node scripts/prepare-fetchproof.mjs
 step typecheck npm run typecheck
 step lint      npm run lint
@@ -216,12 +219,14 @@ as well, since the exit status is the same.
 ## Order and flakiness
 
 ```sh
-npx vitest run --sequence.shuffle --sequence.seed=1
-npx vitest run --sequence.shuffle --sequence.seed=20261003
-# --retry=0: a configured retry would hide the failures counted here; so does one written on a test itself: look for those
-for i in $(seq 1 10); do
-  npx vitest run tests/a.test.ts tests/b.test.ts --retry=0 --reporter=json --outputFile="$L/t$i.json"; done
-cat "$L"/fail*.txt | sort | uniq -c | sort -rn      # how many of the runs each failure appeared in
+# --retry=0: a configured retry would hide the failures looked for here; so does one written on a test itself: switch it
+# off in the clone too, or say that it was on
+npx vitest run --retry=0 --sequence.shuffle --sequence.seed=1
+npx vitest run --retry=0 --sequence.shuffle --sequence.seed=20261003
+mkdir "$L" && for i in $(seq 1 10); do  # L: a new directory under $S/logs; summarize.py: the one above
+  npx vitest run tests/a.test.ts tests/b.test.ts --retry=0 --reporter=json --outputFile="$L/t$i.json"
+  python3 -I "$S/summarize.py" "$L/t$i.json" "$L/flaky$i.txt"; done
+cat "$L"/flaky*.txt | sort | uniq -c | sort -rn     # how many of the runs each failure appeared in
 ```
 
 Run one suite at a time on the machine. If two must overlap, any new failure is reproduced alone before it counts.
@@ -259,7 +264,9 @@ for z in Pacific/Kiritimati America/St_Johns; do TZ=$z date +%z; done
 locale -a | grep -iE '^de_DE\.utf-?8$' || echo "no de_DE here: NOT PROBED, but for programs with locales of their own (Node)"
 TZ=Pacific/Kiritimati LANG=C LC_ALL=C npx vitest run
 TZ=America/St_Johns LANG=de_DE.UTF-8 LC_ALL=de_DE.UTF-8 npx vitest run
-env -i PATH="$PATH" HOME="${S:?}/layout.sh/none" npx vitest run  # below a file: not even root can make this one
+# HOME below a file: not even root can make it. A read there answers ENOTDIR, where a missing home answers ENOENT: a
+# failure that a HOME which is only absent does not give is this probe's own
+env -i PATH="$PATH" HOME="${S:?}/layout.sh/none" npx vitest run
 ( ulimit -n 256; NODE_OPTIONS=--max-old-space-size=512 npx vitest run )
 ```
 
@@ -288,7 +295,8 @@ The `curl` line is the control that the probe is actually offline: if it reaches
 ## Another toolchain
 
 ```sh
-(export PATH="/opt/node22/bin:$PATH"; node --version; npm ci && ... full gate ...)  # a version outside package.json#engines
+# a version outside package.json#engines; the clone is named, since npm ci anywhere else replaces the node_modules there
+(cd "${S:?}/clone-node22" && export PATH="/opt/node22/bin:$PATH" && node --version && npm ci && ... full gate ...)
 ```
 
 Success here is a finding (the constraint is not enforced). The fix, `engine-strict=true` in a repository `.npmrc`, is verified both ways: the unsupported version must now fail at install with `EBADENGINE`, and the declared version must still install, twice.
@@ -407,7 +415,8 @@ For a branch without a pull request, read the head at both ends with `git ls-rem
 refs/heads/BRANCH`: a `git fetch` in a clone that `mkclone` made reads the checkout's copy of the branch, not the
 host's. Where the checkout's branch has commits that the host's lacks, or there is no host, ask the user which head is
 meant, and without an answer test the checkout's: read it with `git -C "$CHECKOUT" rev-parse refs/heads/BRANCH` at both
-ends, and say in the report that the host does not have it.
+ends, and say in the report that the host does not have it. Where the run's own fixes went on that branch, the end is
+VERIFIED when `git -C "$CHECKOUT" log --format=%H HEAD_SHA..BRANCH` lists the recorded fix commits and nothing else.
 
 ## Platforms CI runs and you cannot: removing the session's APIs
 
@@ -528,9 +537,11 @@ because a function reference taken before the wrapper was loaded, a child that d
 program can still send. A nonzero signal is not sent and the call returns as if it had succeeded, even for a pid that no
 longer exists: the record shows what was targeted and when, and nothing about how the code behaves after a real signal
 or a real error. Code that then waits for the process to end can wait for ever, and what it meant to end goes on: so the
-run has a time limit, in a containment (SKILL.md, section 2), and its record is read all the same. Behaviour under real
-signals is checked only inside an isolation that already exists and is verified for the purpose (a disposable virtual
-machine or container whose only workload is the run), never by making this recorder send.
+run has a time limit, in a containment (SKILL.md, section 2). A run that the limit cut short is not rerun from the
+start, where it would wait again: its record is read for the tests it reached, and each test after the one that waited
+is run alone, or is NOT PROBED. Behaviour under real signals is checked only inside an isolation that already exists and
+is verified for the purpose (a disposable virtual machine or container whose only workload is the run), never by making
+this recorder send.
 
 Signal 0 sends nothing (it asks whether the process exists), so it goes to the real function and the code sees the true
 answer. The recorder converts the target and the signal to integers once and passes on only those integers; a call
@@ -696,6 +707,7 @@ if D=$(mktemp -d "$S/$RUN.XXXXXX"); then                       # a fresh directo
   CHECK=0; python3 -I "$S/startup_check.py" "$D/signals" "$REC" "$ROLES" || CHECK=$?
   [ "$CHECK" = 0 ] && echo "$RUN: recorded in $D/signals for the starts listed; tests exit $RESULT" \
     || echo "$RUN: NOT PERFORMED (a role without the recorder, or a line reported lost)"
+  case $RESULT in 124 | 137) echo "$RUN: CUT SHORT by the time limit: no test after the one that waited has run" ;; esac
 else
   echo "$RUN: NOT PERFORMED (no fresh directory)"
 fi
@@ -1162,7 +1174,7 @@ The neutral control is the same shim with `MATCH = None`, under
 which every call is made and the state changes:
 
 ```sh
-cd "$S" && : > prctl.log && BT_PRCTL_LOG="$S/prctl.log" python3 -I -c '
+cd "${S:?}" && : > prctl.log && BT_PRCTL_LOG="$S/prctl.log" python3 -I -c '
 import ctypes, sys; sys.path.insert(0, sys.argv[1]); import prctl_shim as shim
 shim.MATCH = None if sys.argv[2] == "None" else int(sys.argv[2])
 libc = ctypes.CDLL(None, use_errno=True)
@@ -1249,7 +1261,7 @@ def errno0(nr, minimum=0):
 ```
 
 ```sh
-cd "$S" && python3 -I -c '
+cd "${S:?}" && python3 -I -c '
 import ctypes, os, sys; sys.path.insert(0, sys.argv[1]); from errno0 import errno0
 held = [os.open("/", os.O_RDONLY) for _ in range(3)]  # the three lowest free (a parent, or ctypes, can hold some)
 low, minimum = held[0], held[-1] + 1                  # every descriptor below MINIMUM is now taken
