@@ -1359,7 +1359,7 @@ check("text: the user agrees before a gate in the checkout, an unrun probe is no
           "a hook that the user's git configuration defines as a command")))
 check("text: the hand-over after every commit and before the clones go, the pinned branch's gate, the corpus and report commits, PATH "
       "(FB4-F1, FB4-F3, FB4-F4, FB4-F8, R103-P2-F3, R103-P3-F1)", all(x in flat98 for x in (
-          "and every revert, hand that branch", "Only then remove the temporary clones",
+          "and every revert, corpus or report commit, hand that branch", "Only then remove the temporary clones",
           "run the gate's steps that install and build nothing in the checkout only",
           "the recipe's commands that commit a fix, or undo one, instead of the `fetch`", "Both commits go on the branch the fixes go on")) and all(x in rec99 for x in (
           "A forked child does not: it keeps the name its parent resolved", "which it does not export, so the command still gets no PATH")))
@@ -1669,7 +1669,7 @@ check("text: what did not run is no pass: caches, retries, a zone or a locale th
     "the run's own recorded fix commits are no such move", "in the clone the fixes go on, or in one made for it, not in the user's checkout",
     "with the retries that the project configures for its tests switched off", "a missing one is replaced without a word, and its run is NOT PROBED")) and all(x in rec99 for x in (
     "--retry=0 --reporter=json", "look at the user's own checkout too, `find /their/checkout/", 'timeout -k 10 600 "$S/venv-recorder/bin/python"', "So it does where the user has that branch out")), str(z))
-FRESH = (re.findall("(?ms)^export CI=.*?^}\n", lay[0]) + re.findall("(?m)^fresh[(][)] .*\n", lay[0]) + [""])[0] if lay else ""  # layout.sh's own
+FRESH = (re.findall("(?ms)^export CI=.*?^fresh[(][)].*?^}\n", lay[0]) + re.findall("(?m)^fresh[(][)] .*\n", lay[0]) + [""])[0] if lay else ""  # layout.sh's own
 OWNGIT = {"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "LC_ALL": "C"}  # not the user's: a signing key can need a network
 RUNCLONE = os.path.join(d108, "runclone")  # as mkclone leaves one
 shell("sh", "git init -q runclone && cd runclone && git remote add origin x && git remote set-url --push origin no-push && git rev-parse --show-toplevel > .git/break-test-clone", env=dict(os.environ, **OWNGIT), cwd=d108)
@@ -1791,7 +1791,7 @@ write_text(os.path.join(d108, "npxbin", "unshare"), '#!/bin/sh\necho "$HOME" "$(
 os.chmod(os.path.join(d108, "npxbin", "unshare"), 0o755)
 out29 = shell("sh", FRESH + (off[0] if off else ""), env=dict(s28, HOME=d108, XDG_CACHE_HOME=d108), cwd=RUNCLONE)[1].splitlines()
 os.remove(os.path.join(d108, "npxbin", "unshare"))
-check("offline: the run has an empty home directory (BT13-H2)", len(off) == 1 and any(re.fullmatch(re.escape(s28["S"]) + "/tmp/\\S+ 0", l) for l in out29) and "cache /.cache" in out29, str(out29))
+check("offline: the run has an empty home directory (BT13-H2)", len(off) == 1 and any(re.fullmatch(re.escape(s28["S"]) + "/tmp/home[.]\\S+ 0", l) for l in out29) and "cache /.cache" in out29, str(out29))
 out30 = shell("sh", FRESH + flaky[0] if flaky else "false", env=dict(env23, L=os.path.join(d108, "L30"), TWIN="1"), cwd=RUNCLONE)[1].splitlines()
 check("order and flakiness: two tests of one name count once for each run, and the summary says how many runs are on record (BT13-H6, R120-P1-F2)", "3 a.test.ts::flaky" in [l.strip() for l in out30] and any(l.startswith("10 of 10 runs are on record") for l in out30), str(out30[-4:]))
 check("text: CI's environment, an empty home for two probes, what errno0 cannot give, a run not to rerun, the kit's folder (BT13-H1, BT13-H2, BT13-H8, BT13-H9)", all(x in flat98 for x in (
@@ -1876,9 +1876,9 @@ out45 = shell("sh", help108 + 'cd "$S/clone-fix" && echo more > uncommitted; cd 
 check("session layout: a fix that is not committed is not taken for one in the clone it is tried in again (FB25-F2)", [l for l in out45.splitlines() if l.startswith("rc ")] == ["rc 1"] * 2 and "?? uncommitted" in out45 and "\nrecheck-" not in "\n" + out45, out45)
 out46 = shell("sh", help108 + """for c in side1 side2 side3/clone; do mkclone $c > /dev/null && (cd "$S/$c" && [ ! -e ../bt15 ] && echo new || echo seen; true > ../bt15); done; rm bt15""", env=s31, cwd=s31["S"])[1].split() if len(lay) == 4 else []
 check("session layout: a clone alone in its directory does not see what a run left beside another clone (BT15-H1)", out46 == ["new", "seen", "new"] and "alone in a directory of its own (`mkclone clean/clone`)" in flat98, str(out46))
-out47 = shell("sh", FRESH + """cd "$S/one" && fresh 2> /dev/null && (newhome; echo "$HOME $(ls -A "$HOME" | wc -l)" "${XDG_CACHE_HOME#"$HOME"}" "${XDG_CONFIG_HOME-}${XDG_DATA_HOME-}${XDG_STATE_HOME-}"); echo "$HOME" """,
+out47 = shell("sh", FRESH + """cd "$S/one" && fresh 2> /dev/null && (newhome && echo "$HOME $(ls -A "$HOME" | wc -l)" "${XDG_CACHE_HOME#"$HOME"}" "${XDG_CONFIG_HOME-}${XDG_DATA_HOME-}${XDG_STATE_HOME-}"); echo "$HOME" """,
               env=dict(s31, HOME=d108, XDG_CACHE_HOME=d108, XDG_CONFIG_HOME=d108, XDG_DATA_HOME=d108, XDG_STATE_HOME=d108), cwd=d108)[1].splitlines()
-check("session layout: with newhome a run has a home of its own, no directory of the user's (BT15-H2)", len(out47) == 2 and re.fullmatch(re.escape(s31["S"]) + "/tmp/\\S+ 0 /.cache ?", out47[0]) is not None and out47[1] == d108, str(out47))
+check("session layout: with newhome a run has a home of its own, no directory of the user's (BT15-H2)", len(out47) == 2 and re.fullmatch(re.escape(s31["S"]) + "/tmp/home[.]\\S+ 0 /.cache ?", out47[0]) is not None and out47[1] == d108, str(out47))
 out48 = shell("sh", "mkdir s48; git -C co31 branch -q main 2> /dev/null; " + help108 + """mkclone clone-fix && cd "$S/clone-fix" && git switch -q -c "$B" && git config user.name U && git config user.email u@u && for i in 1 2; do
 git commit -q --allow-empty -m "fix $i"; recheck "$S/clone-fix" > /dev/null; echo "rc $?"; done; git -C "$CHECKOUT" fetch -q "$S/clone-fix" "$B:$B"; mv "$S"/recheck-"$(git rev-parse --short HEAD)" "$S/was"; recheck "$CHECKOUT" > /dev/null; echo "rc $?"
 for c in "$S"/recheck-*/clone; do git -C "$c" log -1 --format=%s; git -C "$c" rev-parse -q --verify origin/main > /dev/null && echo main; done | sort; git -C "$CHECKOUT" branch -q -D "$B" """,
@@ -1903,8 +1903,26 @@ out50 = [shell("sh", b, env=dict(s31, L=os.path.join(d108, "L50" + x)), cwd=RUNC
 shell("sh", "rm -f kept.txt .git/break-test-ran*", cwd=RUNCLONE)
 check("the gate script: after a gate that was cut short before its tests, it says that the clone is not new (BT15-H12)", out50[0][0] != 0 and ["NOT A NEW CLONE" in o for _, o in out50] == [False, True] and "### gate rc=0" in out50[1][1], str(out50))
 check("text: what fresh and outside do not see, a fix verified and handed over only after its recheck (BT15-H1, BT15-H2, BT15-H4, BT15-H9, BT15-H10, BT15-H11)", all(x in flat98 for x in ("alone in a directory of its own (`mkclone NAME/clone`), since a run can leave files beside its clone as well. `fresh` does not look there, nor in the clone's `.git`",
-    "The fix is verified, and in the default setup handed over, only once it passes there too", "After every commit on it that passed the recheck of section 4, step 6, and every revert, hand that branch", "as it can on what was there before the run, which `outside` does not list"))
-      and all(x in rec99.replace("# ", "") for x in ("It does not see an ignored file that is gone, what is in the clone's .git (a tag, a hook), or what is beside the clone", "`fresh && (newhome; REPRO)`", "a fixed place that the search of the tests found goes in the report")), "")
+    "The fix is verified, and in the default setup handed over, only once it passes there too", "After every commit on it that passed the recheck of section 4, step 6, and every revert, corpus or report commit, hand that branch", "as it can on what was there before the run, which `outside` does not list"))
+      and all(x in rec99.replace("# ", "") for x in ("It does not see an ignored file that is gone, what is in the clone's .git (a tag, a hook), or what is beside the clone", "`fresh && (newhome && REPRO)`", "a fixed place that the search of the tests found goes in the report")), "")
+java51 = """newhome && echo "$JAVA_TOOL_OPTIONS" | sed "s#$HOME#HOME#"; ! command -v java > /dev/null || java -XshowSettings:properties -version 2>&1 | sed -n "s#^ *user.home = $HOME#user.home = HOME#p" """
+os.makedirs(os.path.join(d108, "s 51", "tmp"), exist_ok=True)
+out51 = shell("sh", FRESH + java51, env=dict(s31, S=os.path.join(d108, "s 51"), JAVA_TOOL_OPTIONS="-Dbt=1"), cwd=d108)[1].splitlines()
+check("session layout: newhome tells a JVM the empty home too, one with a space in its name, and keeps the options it had (FB27-F1)", out51 == ["-Dbt=1 -Duser.home='HOME'"] + (["user.home = HOME"] if shutil_which("java") else []), str(out51))
+shell("sh", """git init -q co52 && cd co52 && git config user.name U && git config user.email u@u && echo 'mkdir -p "$HOME/.cache" && echo lib > "$HOME/.cache/made"' > build.sh && echo 'grep -q lib "$HOME/.cache/made"' > test.sh && git add . && git commit -q -m 1 && mkdir ../s52 ../home52""", env=s31, cwd=d108)
+write_text(os.path.join(d108, "s52", "gate.sh"), re.sub("(?m)^step (install|prepare|typecheck|lint) .*\\n", "", [b for _, b in blocks if "step install   npm ci" in b][0]).replace("npm run build", "sh build.sh").replace("npx vitest run", "sh test.sh"))
+line52 = re.search(r'`[(](newhome && L="[$]S/logs/final" sh "[$]S/gate.sh")[)]`', rec99)
+out52 = shell("sh", help108 + """mkclone clone-probe && (cd "$S/clone-probe" && L="$S/logs/a" sh "$S/gate.sh"); """ + lay[1] + "\ntrue > build.sh; git config user.name U; git config user.email u@u; git commit -q -a -m fix; " + (final[0] if final else "").replace('\nfinal "$CHECKOUT"', '\nfinal "$S/clone-fix"')
+              + '\ncd "$S/clone-final/clone" && L="$S/logs/own" sh "$S/gate.sh"; git -C "$S/clone-final/clone" status > /dev/null; rm -f .git/break-test-ran*; echo EMPTY; (' + (line52[1] if line52 else "true") + ")",
+              env=dict(s31, HOME=os.path.join(d108, "home52"), S=os.path.join(d108, "s52"), CHECKOUT=os.path.join(d108, "co52"), B="break-test/r", HEAD_SHA=shell("sh", "git rev-parse HEAD", cwd=os.path.join(d108, "co52"))[1].strip(), FROM=os.path.join(d108, "co52")), cwd=d108)[1] if len(lay) == 4 else ""
+check("the final gate: with the empty home a fix that breaks a build step does not pass on what an earlier run built at home, and the clone is new to it (R126-P1-F1)", re.findall("(?m)^(?:### gate rc=.|EMPTY|### NOT A NEW CLONE)", out52) == ["### gate rc=0", "### gate rc=0", "EMPTY", "### gate rc=1"], out52)
+os.makedirs(os.path.join(d108, "tpl53", "info"), exist_ok=True)
+write_text(os.path.join(d108, "tpl53", "info", "exclude"), "*.gen\n")
+out53 = shell("sh", help108 + """mkdir "$S/used" && true > "$S/used/left"; mkclone used/clone; echo "rc $?"; ls "$S/used"; mkclone unused/clone; echo "rc $?"; true > "$S/unused/clone/x.gen"; git -C "$S/unused/clone" status --porcelain""",
+              env=dict(s31, GIT_TEMPLATE_DIR=os.path.join(d108, "tpl53")), cwd=s31["S"])[1].splitlines() if len(lay) == 4 else []
+check("session layout: a clone to be alone in its directory is not made in one that is there already, and has no ignore rules of the user's git template (R126-P1-F2, R126-P3-F1)", [l for l in out53 if not l.startswith(("NO CLONE", "mkdir"))] == ["rc 1", "left", "rc 0", "?? x.gen"], str(out53))
+check("text: the final gate is run as the clean-checkout probe was, and compared with it; what an empty home does not reach (R126-P1-F1, FB27-F1)", all(x in flat98 for x in ("as probe 1 ran it, the clone alone in its directory and the home directory empty", "since the final gate is run the same way and compared with it", "the recheck of a fix (section 4, step 6) and the final gate take an empty one",
+      "say in the report that a pass can rest on what is there")) and line52 is not None and "a program that asks the account for its home (ssh, for one; not a JVM" in rec99 and "`CARGO_HOME`, `GRADLE_USER_HOME`" in rec99, "")
 rec23 = re.findall(r"(?ms)^```bash\n(RUN=baseline.*?)^```", text["references/probe-recipes.md"])
 os.makedirs(os.path.join(d108, "s25", "venv-recorder", "bin"))
 write_text(os.path.join(d108, "s25", "startup_check.py"), "")
