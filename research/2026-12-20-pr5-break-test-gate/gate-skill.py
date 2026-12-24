@@ -1314,7 +1314,7 @@ check("session layout: from the head under test, no hook run, a global hooks dir
       and got[8:] == [["rc 0"], (["rc 1"], ["./abs", "./twice", "./up"])] and "--no-auto-maintenance" in "".join(lay)
       and "with the recipe's `mkclone`, not a plain `git clone`" in flat98 and "A clone is not a sandbox" in flat98, str(got))
 check("session layout: git's inherited variables cleared, no alternates, a template's hook, no python3, the links at the pinned head, a "
-      "rejected clone out of the way (R104-P1-F1..F3, FB5-F1..F5)", more == [0, True, ["rc 0"], ["rc 1"], ["rc 0"], True, [["clone-fix", "rejected"]]], str(more))
+      "rejected clone out of the way (R104-P1-F1..F3, FB5-F1..F5)", more == [0, True, ["rc 0"], ["rc 0"], ["rc 0"], True, [["clone-fix", "rejected"]]], str(more))
 check("session layout: the final gate's clone is of the fix branch, and later ones still of the head under test (FB7-F2)",
       six[2:] == [["pr 1", "none 1"]], str(six[2:]))
 few = shell("sh", fisher[0].replace("20 30 10 30", "31 30 0 30")) if len(fisher) == 1 else (0, "")
@@ -1911,7 +1911,7 @@ out51 = shell("sh", FRESH + java51, env=dict(s31, S=os.path.join(d108, "s 51"), 
 check("session layout: newhome tells a JVM the empty home too, one with a space in its name, and keeps the options it had (FB27-F1)", out51 == ["-Dbt=1 -Duser.home='HOME'"] + (["user.home = HOME"] if shutil_which("java") else []), str(out51))
 shell("sh", """git init -q co52 && cd co52 && git config user.name U && git config user.email u@u && echo 'mkdir -p "$HOME/.cache" && echo lib > "$HOME/.cache/made"' > build.sh && echo 'grep -q lib "$HOME/.cache/made"' > test.sh && git add . && git commit -q -m 1 && mkdir ../s52 ../home52""", env=s31, cwd=d108)
 write_text(os.path.join(d108, "s52", "gate.sh"), re.sub("(?m)^step (install|prepare|typecheck|lint) .*\\n", "", [b for _, b in blocks if "step install   npm ci" in b][0]).replace("npm run build", "sh build.sh").replace("npx vitest run", "sh test.sh"))
-line52 = re.search(r'`[(](newhome && L="[$]S/logs/final" sh "[$]S/gate.sh")[)]`', rec99)
+line52 = re.search(r'`[(](newhome && L="[$]S/logs/clean" sh "[$]S/gate.sh")[)]`', rec99)
 out52 = shell("sh", help108 + """mkclone clone-probe && (cd "$S/clone-probe" && L="$S/logs/a" sh "$S/gate.sh"); """ + lay[1] + "\ntrue > build.sh; git config user.name U; git config user.email u@u; git commit -q -a -m fix; " + (final[0] if final else "").replace('\nfinal "$CHECKOUT"', '\nfinal "$S/clone-fix"')
               + '\ncd "$S/clone-final/clone" && L="$S/logs/own" sh "$S/gate.sh"; git -C "$S/clone-final/clone" status > /dev/null; rm -f .git/break-test-ran*; echo EMPTY; (' + (line52[1] if line52 else "true") + ")",
               env=dict(s31, HOME=os.path.join(d108, "home52"), S=os.path.join(d108, "s52"), CHECKOUT=os.path.join(d108, "co52"), B="break-test/r", HEAD_SHA=shell("sh", "git rev-parse HEAD", cwd=os.path.join(d108, "co52"))[1].strip(), FROM=os.path.join(d108, "co52")), cwd=d108)[1] if len(lay) == 4 else ""
@@ -1922,7 +1922,23 @@ out53 = shell("sh", help108 + """mkdir "$S/used" && true > "$S/used/left"; mkclo
               env=dict(s31, GIT_TEMPLATE_DIR=os.path.join(d108, "tpl53")), cwd=s31["S"])[1].splitlines() if len(lay) == 4 else []
 check("session layout: a clone to be alone in its directory is not made in one that is there already, and has no ignore rules of the user's git template (R126-P1-F2, R126-P3-F1)", [l for l in out53 if not l.startswith(("NO CLONE", "mkdir"))] == ["rc 1", "left", "rc 0", "?? x.gen"], str(out53))
 check("text: the final gate is run as the clean-checkout probe was, and compared with it; what an empty home does not reach (R126-P1-F1, FB27-F1)", all(x in flat98 for x in ("as probe 1 ran it, the clone alone in its directory and the home directory empty", "since the final gate is run the same way and compared with it", "the recheck of a fix (section 4, step 6) and the final gate take an empty one",
-      "say in the report that a pass can rest on what is there")) and line52 is not None and "a program that asks the account for its home (ssh, for one; not a JVM" in rec99 and "`CARGO_HOME`, `GRADLE_USER_HOME`" in rec99, "")
+      "say in the report that a pass can rest on what is there")) and line52 is not None and "a program that asks the account for its home (ssh, for one; not a JVM" in rec99 and "`CARGO_HOME`, `GOPATH`, `GRADLE_USER_HOME`" in rec99, "")
+hand54 = [b for _, b in blocks if "NO HAND-OFF" in b]
+out54 = []
+for x in ("file", "dir", "hook"):
+    t54 = os.path.join(d108, "tpl54" + x)
+    os.makedirs(os.path.join(t54, "mine"))
+    for f in ("exclude", "attributes", "post-commit"):
+        write_text(os.path.join(t54, "mine", f), "KEEP\n")
+    shell("sh", {"file": 'mkdir t; mkdir t/info; for f in exclude attributes; do ln -s "$PWD/mine/$f" t/info/$f; done', "dir": 'mkdir t; ln -s "$PWD/mine" t/info', "hook": 'mkdir -p t/hooks; ln -s "$PWD/mine/post-commit" t/hooks/post-commit'}[x], cwd=t54)
+    got54 = shell("sh", "mkdir s54" + x + "; " + help108 + 'mkclone clone; echo "rc $?"; HEAD=$HEAD_SHA BASE=$HEAD_SHA; ' + (hand54[0] if hand54 else "false") + '\necho "rc $?"',
+                env=dict(s31, S=os.path.join(d108, "s54" + x), CHECKOUT=os.path.join(d108, "co52"), FROM=os.path.join(d108, "co52"), HEAD_SHA=shell("sh", "git rev-parse HEAD", cwd=os.path.join(d108, "co52"))[1].strip(), GIT_TEMPLATE_DIR=os.path.join(t54, "t")), cwd=d108)[1] if len(lay) == 4 else ""
+    out54.append(([l for l in got54.splitlines() if l.startswith("rc ")], [read_text(os.path.join(t54, "mine", f)) for f in ("exclude", "attributes", "post-commit")]))
+check("clones and the hand-off: a file or a directory of the user's that their git template links to is not written, and a linked hook of it does not reject a clone (R127-P1-F1, R127-P2-F1, R127-P3-F1, FB28-F1)", len(hand54) == 1 and out54 == [(["rc 0"] * 2, ["KEEP\n"] * 3)] * 3 and "--template=" in [b for b in every if "gh api repos/OWNER/REPO/pulls/N" in b][0].split("git clone -q ")[1], str(out54))
+opts55 = """newhome && for v in "${JDK_JAVA_OPTIONS-unset}" "${_JAVA_OPTIONS-unset}"; do echo "$v" | sed "s#$HOME#HOME#"; done; ! command -v java > /dev/null || java -XshowSettings:properties -version 2>&1 | sed -n "s#^ *user.home = $HOME#user.home = HOME#p" """
+out55 = [shell("sh", FRESH + opts55, env=dict({k: v for k, v in s31.items() if k not in ("JDK_JAVA_OPTIONS", "_JAVA_OPTIONS")}, **e), cwd=d108)[1].splitlines() for e in ({}, {"JDK_JAVA_OPTIONS": "-Duser.home=/x", "_JAVA_OPTIONS": "-Duser.home=/y"})]
+check("session layout: newhome holds against options of the user's that win over JAVA_TOOL_OPTIONS, and sets none that was not set (R127-P1-F2, R127-P2-F2)", out55 == [a + (["user.home = HOME"] if shutil_which("java") else []) for a in (["unset"] * 2, ["-Duser.home=/x -Duser.home='HOME'", "-Duser.home=/y -Duser.home='HOME'"])], str(out55))
+check("text: a log directory for each run, set-up that keeps things at home after newhome, a check that an empty home stops run with the user's too, what still leads to the user's home (R127-P1-F3)", '`L="$S/logs/final"` for the final gate' in rec99 and "goes in there too, after `newhome`" in rec99 and "`env | grep '=/'` shows them" in rec99 and "run such a check with the user's home as well" in flat98, "")
 rec23 = re.findall(r"(?ms)^```bash\n(RUN=baseline.*?)^```", text["references/probe-recipes.md"])
 os.makedirs(os.path.join(d108, "s25", "venv-recorder", "bin"))
 write_text(os.path.join(d108, "s25", "startup_check.py"), "")
