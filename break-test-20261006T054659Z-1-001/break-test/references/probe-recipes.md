@@ -18,8 +18,10 @@ HEAD_SHA=FULL_COMMIT_ID B=break-test/YYYY-MM-DD  # the head under test (the pinn
 case $S,$CHECKOUT in /?*,/?*) [ -d "$CHECKOUT" ] ;; *) false ;; esac ||  # an unquoted space leaves both empty
   { echo "NO LAYOUT: S and CHECKOUT must be absolute paths, and CHECKOUT there: nothing was done" >&2; return 1 2> /dev/null || exit 1; }
 FROM=$CHECKOUT  # what clones are made from: "$S/clone", the host's clone, instead where the checkout lacks that head
-mkdir -p "$S/tmp" "$S/logs"; TMPDIR=$(mktemp -d "$S/tmp/XXXXXX"); export TMPDIR  # tests that use the OS temp dir stay inside
-# the scratch area. New at each reading: read this file again before each run, or a file one run left lets the next pass
+fresh() { TMPDIR=$(mktemp -d "${S:?}/tmp/XXXXXX") && export TMPDIR; }  # call it before each run of tests: a new temporary
+# directory in the scratch area, since a file that one run left there can let the next pass
+mkdir -p "$S/tmp" "$S/logs" && fresh ||
+  { echo "NO LAYOUT: no temporary directory in $S/tmp" >&2; return 1 2> /dev/null || exit 1; }
 gitown() (  # the checkout's hooks and configuration, a line each: name, a link's target, mode, owner, group, sum, size
   cd "$CHECKOUT" && w=$(git rev-parse --absolute-git-dir) && CDPATH= cd "$(git rev-parse --git-common-dir)" || exit 1
   set --; for p in hooks config "$w/config.worktree"; do { [ ! -e "$p" ] && [ ! -L "$p" ]; } || set -- "$@" "$p"; done
@@ -169,7 +171,7 @@ One script runs the gate and leaves a per-step log and exit code, so the same co
   { echo "NOT IN A CLONE of this run: nothing was run" >&2; exit 2; }
 : "${L:?set it to a directory under \$S/logs that is not there yet}"
 mkdir "$L" || exit 2                   # new: no earlier run's log in it
-TMPDIR=$(mktemp -d "${TMPDIR:-/tmp}/XXXXXX") || exit 2; export TMPDIR  # new too: no earlier run's files
+mkdir "$L/tmp" && TMPDIR=$(cd "$L/tmp" && pwd) || exit 2; export TMPDIR  # new too: no earlier run's files
 GATE=0
 say() {  # in a ( ), so that a reader that stops reading does not stop the gate; a run without its record is not green
   (printf '%s\n' "$1") 2> /dev/null; printf '%s\n' "$1" >> "$L/gate.log" || { GATE=1; echo "gate.log NOT WRITTEN" >&2; }; }
@@ -221,12 +223,14 @@ as well, since the exit status is the same.
 ```sh
 # --retry=0: a configured retry would hide the failures looked for here; so does one written on a test itself: switch it
 # off in the clone too, or say that it was on
-npx vitest run --retry=0 --sequence.shuffle --sequence.seed=1
-npx vitest run --retry=0 --sequence.shuffle --sequence.seed=20261003
-mkdir "$L" && for i in $(seq 1 10); do  # L: a new directory under $S/logs; summarize.py: the one above
-  npx vitest run tests/a.test.ts tests/b.test.ts --retry=0 --reporter=json --outputFile="$L/t$i.json"
-  python3 -I "$S/summarize.py" "$L/t$i.json" "$L/flaky$i.txt"; done
-cat "$L"/flaky*.txt | sort | uniq -c | sort -rn     # how many of the runs each failure appeared in
+fresh && npx vitest run --retry=0 --sequence.shuffle --sequence.seed=1
+fresh && npx vitest run --retry=0 --sequence.shuffle --sequence.seed=20261003
+mkdir "$L" && {  # L: a new directory under $S/logs, or nothing is run or counted; summarize.py: the one above
+  for i in $(seq 1 10); do rc=0
+    fresh && npx vitest run tests/a.test.ts tests/b.test.ts --retry=0 --reporter=json --outputFile="$L/t$i.json" || rc=$?
+    python3 -I "$S/summarize.py" "$L/t$i.json" "$L/flaky$i.txt" || rc="$rc, no report"
+    [ "$rc" = 0 ] || [ -s "$L/flaky$i.txt" ] || echo "(the run itself: exit $rc)" > "$L/flaky$i.txt"; done
+  echo "10 runs; how many of them each failure appeared in:"; cat "$L"/flaky*.txt | sort | uniq -c | sort -rn; }
 ```
 
 Run one suite at a time on the machine. If two must overlap, any new failure is reproduced alone before it counts.
@@ -262,12 +266,12 @@ unresolved. No fall in the counts is therefore no proof that there is none: repo
 # +1400, then -0330 or -0230: +0000 is a zone that is missing here, but for programs with zones of their own (Node)
 for z in Pacific/Kiritimati America/St_Johns; do TZ=$z date +%z; done
 locale -a | grep -iE '^de_DE\.utf-?8$' || echo "no de_DE here: NOT PROBED, but for programs with locales of their own (Node)"
-TZ=Pacific/Kiritimati LANG=C LC_ALL=C npx vitest run
-TZ=America/St_Johns LANG=de_DE.UTF-8 LC_ALL=de_DE.UTF-8 npx vitest run
+fresh && TZ=Pacific/Kiritimati LANG=C LC_ALL=C npx vitest run
+fresh && TZ=America/St_Johns LANG=de_DE.UTF-8 LC_ALL=de_DE.UTF-8 npx vitest run
 # HOME below a file: not even root can make it. A read there answers ENOTDIR, where a missing home answers ENOENT: a
-# failure that a HOME which is only absent does not give is this probe's own
-env -i PATH="$PATH" HOME="${S:?}/layout.sh/none" npx vitest run
-( ulimit -n 256; NODE_OPTIONS=--max-old-space-size=512 npx vitest run )
+# failure that a HOME which is only absent does not give is this probe's own. TMPDIR stays, or the tests write in /tmp
+fresh && env -i PATH="$PATH" TMPDIR="$TMPDIR" HOME="${S:?}/layout.sh/none" npx vitest run
+fresh && ( ulimit -n 256; NODE_OPTIONS=--max-old-space-size=512 npx vitest run )
 ```
 
 ## No network, loopback up
@@ -296,7 +300,7 @@ The `curl` line is the control that the probe is actually offline: if it reaches
 
 ```sh
 # a version outside package.json#engines; the clone is named, since npm ci anywhere else replaces the node_modules there
-(cd "${S:?}/clone-node22" && export PATH="/opt/node22/bin:$PATH" && node --version && npm ci && ... full gate ...)
+(cd "${S:?}/clone-node22" && export PATH="/opt/node22/bin:$PATH" && node --version && npm ci --cache "$S/npm-cache" && ... full gate ...)
 ```
 
 Success here is a finding (the constraint is not enforced). The fix, `engine-strict=true` in a repository `.npmrc`, is verified both ways: the unsupported version must now fail at install with `EBADENGINE`, and the declared version must still install, twice.
@@ -416,7 +420,8 @@ refs/heads/BRANCH`: a `git fetch` in a clone that `mkclone` made reads the check
 host's. Where the checkout's branch has commits that the host's lacks, or there is no host, ask the user which head is
 meant, and without an answer test the checkout's: read it with `git -C "$CHECKOUT" rev-parse refs/heads/BRANCH` at both
 ends, and say in the report that the host does not have it. Where the run's own fixes went on that branch, the end is
-VERIFIED when `git -C "$CHECKOUT" log --format=%H HEAD_SHA..BRANCH` lists the recorded fix commits and nothing else.
+VERIFIED when `git -C "$CHECKOUT" log --format=%H HEAD_SHA..BRANCH` lists the recorded fix commits and nothing else, and
+`git -C "$CHECKOUT" merge-base --is-ancestor HEAD_SHA BRANCH` holds: a branch that was set back has lost that head.
 
 ## Platforms CI runs and you cannot: removing the session's APIs
 
@@ -707,7 +712,7 @@ if D=$(mktemp -d "$S/$RUN.XXXXXX"); then                       # a fresh directo
   CHECK=0; python3 -I "$S/startup_check.py" "$D/signals" "$REC" "$ROLES" || CHECK=$?
   [ "$CHECK" = 0 ] && echo "$RUN: recorded in $D/signals for the starts listed; tests exit $RESULT" \
     || echo "$RUN: NOT PERFORMED (a role without the recorder, or a line reported lost)"
-  case $RESULT in 124 | 137) echo "$RUN: CUT SHORT by the time limit: no test after the one that waited has run" ;; esac
+  case $RESULT in 124 | 137) echo "$RUN: CUT SHORT by the time limit (pytest's own exits are 0 to 5): the tests after that one did not run" ;; esac
 else
   echo "$RUN: NOT PERFORMED (no fresh directory)"
 fi
