@@ -1785,7 +1785,7 @@ shell("sh", FRESH + (made[0].splitlines(True)[0] + "".join(made[0].splitlines(Tr
 mine = read_text(os.path.join(d108, "co3", "a"))
 left28 = [l for l in out28 if "LEFT IN THE CLONE" in l]
 check("fresh: outside a clone of the run it stops and nothing is run; in one it names what the runs so far left, in an ignored directory too, and nothing else; every block that runs tests or generators calls it (BT13-H3, BT13-H4, BT13-H5)", "RAN" not in out28 and [l for l in out28 if re.match("first|second|third", l)] == ["first 0", "second 0", "third 0"] and "NOT IN A CLONE of this run: nothing was run" in out28
-      and len(left28) == 2 and [l.split() for l in out28 if re.match(" +[0-9]", l)] == [["1", "."], ["1", "./build"]] * 2 and loose28 == [] and "generated" not in mine, f"{out28} {loose28} {mine!r}")
+      and len(left28) == 2 and [l.split() for l in out28 if re.match(" +[0-9]", l)] == [["1", "./build"], ["1", "./seen"], ["1", "."], ["1", "./build"]] * 2 and loose28 == [] and "generated" not in mine, f"{out28} {loose28} {mine!r}")
 off = [b for b in every if "unshare -rn bash -c" in b]
 write_text(os.path.join(d108, "npxbin", "unshare"), '#!/bin/sh\necho "$HOME" "$(ls -A "$HOME" | wc -l)"; echo "cache ${XDG_CACHE_HOME#"$HOME"}"\n')
 os.chmod(os.path.join(d108, "npxbin", "unshare"), 0o755)
@@ -1808,22 +1808,35 @@ check("fresh and the gate script: a clone is known by the mark that mkclone leav
 one31 = os.path.join(s31["S"], "one") if os.path.isdir(os.path.join(s31["S"], "one")) else RUNCLONE
 out32 = shell("sh", FRESH + "fresh 2> /dev/null; sleep 0.05; for d in a b c d e f; do mkdir -p $d/deep; for i in 1 2 3 4; do echo x > $d/deep/$i; done; done; fresh", env=s31, cwd=one31)[1].splitlines()
 list32 = os.path.join(one31, ".git", "break-test-ran.left")
-check("fresh: every directory in which the last run left a file is named, and every file is in a list, however many (FB22-F1)", [l.split() for l in out32 if re.match(" +[0-9]", l)] == [["4", f"./{d}/deep"] for d in "abcdef"]
+check("fresh: every directory in which the last run left a file is named, and every file is in a list, however many (FB22-F1)", [l.split() for l in out32 if re.match(" +[0-9]", l)] == [["4", f"./{d}"] for d in "abcdef"] + [["4", f"./{d}/deep"] for d in "abcdef"]
       and os.path.isfile(list32) and len(read_text(list32).splitlines()) == 24, str(out32))
 write_text(os.path.join(d108, "npxbin", "find"), "#!/bin/sh\necho ./some; exit 1\n")
 os.chmod(os.path.join(d108, "npxbin", "find"), 0o755)
 out33 = [shell("sh", FRESH + "fresh && echo RAN; echo \"$? $TMPDIR\"", env=dict(s31, TMPDIR="/kept"), cwd=one31)[1].splitlines()]
 os.remove(os.path.join(d108, "npxbin", "find"))
-out33.append(shell("sh", FRESH + "rm -f .git/break-test-ran; mkdir .git/break-test-ran; fresh && echo RAN; echo \"$? $TMPDIR\"; rmdir .git/break-test-ran", env=dict(s31, TMPDIR="/kept"), cwd=one31)[1].splitlines())
+out33.append(shell("sh", FRESH + "rm -f .git/break-test-ran; ln -s /nonexistent-dir/x .git/break-test-ran; fresh && echo RAN; echo \"$? $TMPDIR\"; rm .git/break-test-ran", env=dict(s31, TMPDIR="/kept"), cwd=one31)[1].splitlines())
 check("fresh: a clone that cannot be searched, or marked, stops the run, and TMPDIR stays as it was (R121-P1-F2, R121-P1-F3, R121-P2-F2, R121-P2-F3)", all(any(re.fullmatch("[12] /kept", l) for l in o) and "RAN" not in o for o in out33) and any("could not be searched" in l for l in out33[0]), str(out33))
 again = re.sub("(?m)^step (prepare|typecheck|lint|build) .*\\n", "", [b for _, b in blocks if "step install   npm ci" in b][0]).replace("npm ci", "true").replace("npx vitest run", "sh -c 'sleep 0.05; echo x > kept.txt'")
 shell("sh", "rm -f .git/break-test-ran*", cwd=RUNCLONE)
 out34 = [shell("sh", again, env=dict(s31, L=os.path.join(d108, "L34" + x)), cwd=RUNCLONE)[1].splitlines() for x in "ab"]
 out35 = shell("sh", FRESH + "fresh 2> /dev/null; sleep 0.05; mkdir -p later; echo x > later/one; fresh", env=s31, cwd=RUNCLONE)[1].splitlines()
 shell("sh", "rm -f kept.txt later/one .git/break-test-ran*", cwd=RUNCLONE)
-check("the gate script: run again in a clone, it says that the clone is not new; what it left is still named two runs later (R121-P3-F2)", len(out34[1]) > 1 and ["NOT A NEW CLONE" in "".join(o) for o in out34] == [False, True] and [l.split() for l in out35 if re.match(" +[0-9]", l)] == [["1", "."], ["1", "./later"]], f"{out34} {out35}")
+check("the gate script: run again in a clone, it says that the clone is not new; what it left is still named two runs later (R121-P3-F2)", len(out34[1]) > 1 and ["NOT A NEW CLONE" in "".join(o) for o in out34] == [False, True] and [l.split() for l in out35 if re.match(" +[0-9]", l)] == [["1", "./kept.txt"], ["1", "./later"], ["1", "."], ["1", "./later"]], f"{out34} {out35}")
 check("text: what a project does only where CI is set, CI in the bare environment, an install that keeps things at home, the cache directory's own variable (R121-P1-F4)", "Read first what the project does only where `CI` is set" in flat98 and "but for what the install step itself keeps there" in flat98 and len(bare18) == 1 and 'CI="$CI"' in bare18[0]
       and "Where the install step keeps things at home (Go, Cargo, Maven, a browser for the tests), run it again at this line" in rec99.replace("# ", ""), "")
+shell("sh", "git init -q many && cd many && git remote add origin x && git remote set-url --push origin no-push && git rev-parse --show-toplevel > .git/break-test-clone", env=s31, cwd=d108)
+out36 = shell("sh", FRESH + "fresh 2> /dev/null; sleep 0.05; mkdir var 'odd'; echo 1 > var/fixture; echo 1 > \"odd/a\nb\"; fresh 2> /dev/null; sleep 0.05; "
+              "for i in $(seq 100 160); do mkdir -p .venv/lib/p$i/__pycache__; echo x > .venv/lib/p$i/__pycache__/a; done; fresh", env=s31, cwd=os.path.join(d108, "many"))[1].splitlines()
+rows36 = [l.split() for l in out36 if re.match(" +[0-9]", l)]
+check("fresh: a leftover is seen beside a tree of more than forty directories, after a second install, and with a newline in its name (FB23-F1, R122-P1-F1, R122-P2-F1)", rows36[:3] == [["61", "./.venv"], ["1", "./odd"], ["1", "./var"]] and ["1", "./var"] in rows36[3:6] and out36[-1:] == ["23 more directories: read the file"]
+      and "./odd/a?b" in read_text(os.path.join(d108, "many", ".git", "break-test-ran.left")).splitlines(), str(out36[:8] + out36[-2:]))
+got37 = []
+for x in "ab":
+    shell("sh", "rm -f .git/break-test-ran" + ("; ln -s /nonexistent-dir/x .git/break-test-ran" if x == "b" else ""), env=s31, cwd=os.path.join(d108, "many"))
+    got37.append(shell("sh", again.replace("echo x > kept.txt", "true"), env=dict(s31, L=os.path.join(d108, "L37" + x)), cwd=os.path.join(d108, "many"))[1].splitlines())
+check("the gate script: a mark that cannot be made fails the gate (R122-P3-F1)", ["### gate rc=0" in got37[0], "### gate rc=1" in got37[1], "### test1 rc=0" in got37[1]] == [True] * 3, str(got37))
+check("text: what the list of leftovers shows and where it is whole, a clone with its install alone for the offline probe (FB23-F1)", "it prints the number of files under each top entry, then the directories, and the name of the file that lists them all, to be read where the print was cut" in flat98
+      and "Use a clone that has had its install and nothing else" in rec99, "")
 rec23 = re.findall(r"(?ms)^```bash\n(RUN=baseline.*?)^```", text["references/probe-recipes.md"])
 os.makedirs(os.path.join(d108, "s25", "venv-recorder", "bin"))
 write_text(os.path.join(d108, "s25", "startup_check.py"), "")
