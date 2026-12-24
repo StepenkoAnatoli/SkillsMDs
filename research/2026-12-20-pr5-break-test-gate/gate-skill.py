@@ -1662,21 +1662,22 @@ def h8():
 said8 = h8()
 check("the pinned branch: a refused fix is taken out of the clone, and the next one is recorded alone (BT11-H8)", said8 is True, str(said8))
 zones = [b for _, b in blocks if "date +%z" in b]
-z = shell("sh", zones[0].split("TZ=Pacific/Kiritimati LANG=C")[0], env={k: v for k, v in os.environ.items() if k != "S"})[1].splitlines() if zones else []
+z = shell("sh", re.split("(?:fresh && )?TZ=Pacific/Kiritimati LANG=C", zones[0])[0], env={k: v for k, v in os.environ.items() if k != "S"})[1].splitlines() if zones else []
 check("text: what did not run is no pass: caches, retries, a zone or a locale the machine lacks; a full restore; the run's own fixes; the user's own checkout; the kit in a clone; a time limit (BT11-H2..H5, BT11-H7, BT11-H10..H12)", z[:1] == ["+1400"] and z[1:2] in (["-0330"], ["-0230"]) and len(z) == 3 and all(x in flat98 for x in (
     "A result replayed from a cache did not run: switch result caches off for every run, probes included", '`git -C "$S/CLONE" reset --hard && git -C "$S/CLONE" clean -ffdx`',
     "the run's own recorded fix commits are no such move", "in the clone the fixes go on, or in one made for it, not in the user's checkout",
     "with the retries that the project configures for its tests switched off", "a missing one is replaced without a word, and its run is NOT PROBED")) and all(x in rec99 for x in (
     "--retry=0 --reporter=json", "look at the user's own checkout too, `find /their/checkout/", 'timeout -k 10 600 "$S/venv-recorder/bin/python"', "So it does where the user has that branch out")), str(z))
-bare18 = [l for l in (zones[0] if zones else "").splitlines() if l.startswith("env -i ")]
+FRESH = ([l for l in lay[0].splitlines() if l.startswith("fresh() {")] + [""])[0] + "\n" if lay else ""  # layout.sh's own
+bare18 = [l for l in (zones[0] if zones else "").splitlines() if re.match("(fresh && )?env -i ", l)]
 os.makedirs(os.path.join(d108, "npxbin"))
-write_text(os.path.join(d108, "npxbin", "npx"), '#!/bin/sh\necho "HOME=$HOME"; mkdir -p "$HOME/.made" 2> /dev/null && echo MADE || echo REFUSED\n')
+write_text(os.path.join(d108, "npxbin", "npx"), '#!/bin/sh\necho "HOME=$HOME"; mkdir -p "$HOME/.made" 2> /dev/null && echo MADE || echo REFUSED; echo x > "${TMPDIR:?}/x"\n')
 os.chmod(os.path.join(d108, "npxbin", "npx"), 0o755)
 s18 = os.path.join(d108, "s18")
-os.makedirs(s18)
+os.makedirs(os.path.join(s18, "tmp"))
 write_text(os.path.join(s18, "layout.sh"), "")
-out = shell("sh", bare18[0], env=dict(os.environ, S=s18, PATH=os.path.join(d108, "npxbin") + ":" + os.environ.get("PATH", os.defpath)))[1] if len(bare18) == 1 and "/nonexistent" not in bare18[0] else "not run: it would write in /"
-check("bare environment: HOME is a directory that not even root can make, and nothing is left (FB18-F1)", out.splitlines() == [f"HOME={s18}/layout.sh/none", "REFUSED"] and os.listdir(s18) == ["layout.sh"], out)
+out = shell("sh", FRESH + bare18[0], env=dict(os.environ, S=s18, PATH=os.path.join(d108, "npxbin") + ":" + os.environ.get("PATH", os.defpath)))[1] if len(bare18) == 1 and "/nonexistent" not in bare18[0] else "not run: it would write in /"
+check("bare environment: HOME is a directory that not even root can make, and nothing is left (FB18-F1)", out.splitlines() == [f"HOME={s18}/layout.sh/none", "REFUSED"] and sorted(os.listdir(s18)) == ["layout.sh", "tmp"] and len(os.listdir(os.path.join(s18, "tmp"))) == 1, out)
 summ = [b for _, b in blocks if b.startswith("# summarize.py")]
 write_text(os.path.join(d108, "summarize.py"), summ[0] if summ else "")
 write_text(os.path.join(d108, "r.json"), json.dumps({"numTotalTests": 3, "numPassedTests": 2, "numFailedTests": 1, "testResults": [
@@ -1729,22 +1730,38 @@ out = shell("sh", "{ " + (restore[1].replace("CLONE", "probe") if restore else "
 check("a restore names the clone: run in the user's checkout it takes nothing there (BT12-H3)", out.split() == [".env", ".git", ".gitignore", "a", "new", "a", "edit", "--", ".git", ".gitignore", "a", "a"], out)
 flaky = [b for _, b in blocks if "--sequence.shuffle" in b]
 write_text(os.path.join(d108, "npxbin", "npx"), """#!/bin/sh
-echo "$*" >> "$SEEN"; out=; for a; do case $a in --outputFile=*) out=${a#*=} ;; esac; done
+echo "$*" >> "$SEEN"; echo "$TMPDIR $(ls -A "$TMPDIR" | wc -l)" >> "$SEEN.tmp"; : > "$TMPDIR/left"; out=; for a; do case $a in --outputFile=*) out=${a#*=} ;; esac; done
 [ -n "$out" ] || exit 0
+case $out in *"$CRASH".json) exit 7 ;; esac
 s=passed r=0; case $out in *3.json|*6.json|*9.json) s=failed r=1 ;; esac
 printf '{"numTotalTests":1,"numPassedTests":0,"numFailedTests":%s,"testResults":[{"name":"%s/a.test.ts","status":"%s","assertionResults":[{"fullName":"flaky","status":"%s"}]}]}' "$r" "$PWD" "$s" "$s" > "$out"
 exit $r
 """)
-os.makedirs(os.path.join(d108, "s23"))
+os.makedirs(os.path.join(d108, "s23", "tmp"))
 write_text(os.path.join(d108, "s23", "summarize.py"), summ[0] if summ else "")
-env23 = dict(os.environ, S=os.path.join(d108, "s23"), L=os.path.join(d108, "L23"), SEEN=os.path.join(d108, "seen"), PATH=os.path.join(d108, "npxbin") + ":" + os.environ.get("PATH", os.defpath))
-out = [shell("sh", flaky[0] if flaky else "false", env=env23, cwd=d108)[1]]
+env23 = dict(os.environ, S=os.path.join(d108, "s23"), L=os.path.join(d108, "L23"), SEEN=os.path.join(d108, "seen"), CRASH="none", PATH=os.path.join(d108, "npxbin") + ":" + os.environ.get("PATH", os.defpath))
+out = [shell("sh", FRESH + flaky[0] if flaky else "false", env=env23, cwd=d108)[1]]
 os.makedirs(os.path.join(d108, "L24"))
-write_text(os.path.join(d108, "L24", "fail1.txt"), "b::old\n")
-out.append(shell("sh", flaky[0] if flaky else "false", env=dict(env23, L=os.path.join(d108, "L24")), cwd=d108)[1])
+for f in ("fail1.txt", "flaky1.txt"):
+    write_text(os.path.join(d108, "L24", f), "b::old\n")
+out.append(shell("sh", FRESH + flaky[0] if flaky else "false", env=dict(env23, L=os.path.join(d108, "L24")), cwd=d108)[1])
 seen = read_text(os.path.join(d108, "seen")).splitlines() if os.path.isfile(os.path.join(d108, "seen")) else []
 check("order and flakiness: no configured retry, each failure counted in as many runs as it was in, and no count from another run's files (BT12-H5, BT12-H6)", "3 a.test.ts::flaky" in [l.strip() for l in out[0].splitlines()] and "b::old" not in out[1]
       and len(seen) >= 12 and all("--retry=0" in l for l in seen), f"{out} {seen}")
+if os.path.isfile(os.path.join(d108, "seen.tmp")):
+    os.remove(os.path.join(d108, "seen.tmp"))
+out = shell("sh", FRESH + flaky[0] if flaky else "false", env=dict(env23, L=os.path.join(d108, "L25"), CRASH="t5"), cwd=d108)[1]
+dirs25 = [l.rsplit(" ", 1) for l in read_text(os.path.join(d108, "seen.tmp")).splitlines()] if os.path.isfile(os.path.join(d108, "seen.tmp")) else []
+check("order and flakiness: each of the twelve runs has an empty temporary directory of its own, and a run that failed as a whole, with no report, is counted (R119-P3-F1, R119-P3-F2, FB20-F1)", len({d for d, _ in dirs25}) == 12 and all(d.startswith(env23["S"] + "/tmp/") and k == "0" for d, k in dirs25)
+      and {"3 a.test.ts::flaky", "1 (the run itself: exit 7, no report)"} <= {l.strip() for l in out.splitlines()}, f"{out[-300:]!r} {dirs25}")
+os.makedirs(os.path.join(d108, "s26"))
+write_text(os.path.join(d108, "s26", "tmp"), "")
+out = shell("sh", help108 + "echo READ-ON", env=dict(envp, S=os.path.join(d108, "s26"), CHECKOUT=os.path.join(d108, "co"), HEAD_SHA="x"), cwd=d108) if len(lay) == 4 else (0, "not in the text")
+check("session layout: with no temporary directory to be made, reading it stops there, with status 1 (R119-P2-F1)", out[0] == 1 and "NO LAYOUT: no temporary directory" in out[1] and "READ-ON" not in out[1], str(out))
+plain = [l for b in (flaky + zones) for l in b.splitlines() if "npx vitest run" in l and not re.match(r"\s*(#|fresh && )", l)]
+check("text: a fresh directory before each run of the recipes, what a run writes in the clone, a branch that was set back, the restore in a shell that read the layout (R119-P3-F3, FB20-F1)", len(flaky) == 1 and len(zones) == 1 and plain == []
+      and "(`git status --porcelain --ignored`): remove it before the next run, or say in the report that it was there" in flat98 and "in a shell that has read the recipe's `layout.sh`" in flat98
+      and "merge-base --is-ancestor HEAD_SHA BRANCH` holds" in rec99 and "(pytest's own exits are 0 to 5)" in rec99, str(plain))
 rec23 = re.findall(r"(?ms)^```bash\n(RUN=baseline.*?)^```", text["references/probe-recipes.md"])
 os.makedirs(os.path.join(d108, "s25", "venv-recorder", "bin"))
 write_text(os.path.join(d108, "s25", "startup_check.py"), "")
