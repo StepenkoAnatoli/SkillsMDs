@@ -18,9 +18,18 @@ HEAD_SHA=FULL_COMMIT_ID B=break-test/YYYY-MM-DD  # the head under test (the pinn
 case $S,$CHECKOUT in /?*,/?*) [ -d "$CHECKOUT" ] ;; *) false ;; esac ||  # an unquoted space leaves both empty
   { echo "NO LAYOUT: S and CHECKOUT must be absolute paths, and CHECKOUT there: nothing was done" >&2; return 1 2> /dev/null || exit 1; }
 FROM=$CHECKOUT  # what clones are made from: "$S/clone", the host's clone, instead where the checkout lacks that head
-fresh() { TMPDIR=$(mktemp -d "${S:?}/tmp/XXXXXX") && export TMPDIR; }  # call it before each run of tests: a new temporary
-# directory in the scratch area, since a file that one run left there can let the next pass
-mkdir -p "$S/tmp" "$S/logs" && fresh ||
+export CI="${CI:-true}"  # as CI has it: without it vitest, for one, writes a missing snapshot and passes
+newtmp() { nt_d=$(mktemp -d "${S:?}/tmp/XXXXXX") && TMPDIR=$nt_d && export TMPDIR; }
+fresh() {  # fresh && RUN, before each run of tests or generators: what one run left can let the next pass. It stops outside
+  # a clone of this run, makes a new temporary directory, and names what was written in the clone since it was last called
+  [ "$(git remote get-url --push origin 2> /dev/null)" = no-push ] ||
+    { echo "NOT IN A CLONE of this run: nothing was run" >&2; return 1; }
+  fr_m=$(git rev-parse --absolute-git-dir)/break-test-ran
+  [ ! -e "$fr_m" ] || (cd "$(git rev-parse --show-toplevel)" && find . -name .git -prune -o ! -type d -cnewer "$fr_m" -print |
+    awk 'NR < 4 { f = f " " $0 } END { if (NR) print "LEFT IN THE CLONE by the last run: " NR " files:" f }' >&2)
+  newtmp && : > "$fr_m"
+}
+mkdir -p "$S/tmp" "$S/logs" && newtmp ||
   { echo "NO LAYOUT: no temporary directory in $S/tmp" >&2; return 1 2> /dev/null || exit 1; }
 gitown() (  # the checkout's hooks and configuration, a line each: name, a link's target, mode, owner, group, sum, size
   cd "$CHECKOUT" && w=$(git rev-parse --absolute-git-dir) && CDPATH= cd "$(git rev-parse --git-common-dir)" || exit 1
@@ -171,7 +180,8 @@ One script runs the gate and leaves a per-step log and exit code, so the same co
   { echo "NOT IN A CLONE of this run: nothing was run" >&2; exit 2; }
 : "${L:?set it to a directory under \$S/logs that is not there yet}"
 mkdir "$L" || exit 2                   # new: no earlier run's log in it
-mkdir "$L/tmp" && TMPDIR=$(cd "$L/tmp" && pwd) || exit 2; export TMPDIR  # new too: no earlier run's files
+mkdir "$L/tmp" && TMPDIR=$(CDPATH= cd "$L/tmp" && pwd) || exit 2; export TMPDIR  # new too: no earlier run's files
+export CI="${CI:-true}"                # as in layout.sh
 GATE=0
 say() {  # in a ( ), so that a reader that stops reading does not stop the gate; a run without its record is not green
   (printf '%s\n' "$1") 2> /dev/null; printf '%s\n' "$1" >> "$L/gate.log" || { GATE=1; echo "gate.log NOT WRITTEN" >&2; }; }
@@ -184,6 +194,7 @@ step prepare   node scripts/prepare-fetchproof.mjs
 step typecheck npm run typecheck
 step lint      npm run lint
 step build     npm run build
+: > "$(git rev-parse --git-dir)/break-test-ran"  # `fresh` names what is written in the clone from here on
 step test1     npx vitest run --reporter=json --outputFile="$L/tests1.json" --reporter=default
 say "### gate rc=$GATE"
 exit "$GATE"                           # the script's own exit status is the gate's
@@ -230,7 +241,8 @@ mkdir "$L" && {  # L: a new directory under $S/logs, or nothing is run or counte
     fresh && npx vitest run tests/a.test.ts tests/b.test.ts --retry=0 --reporter=json --outputFile="$L/t$i.json" || rc=$?
     python3 -I "$S/summarize.py" "$L/t$i.json" "$L/flaky$i.txt" || rc="$rc, no report"
     [ "$rc" = 0 ] || [ -s "$L/flaky$i.txt" ] || echo "(the run itself: exit $rc)" > "$L/flaky$i.txt"; done
-  echo "10 runs; how many of them each failure appeared in:"; cat "$L"/flaky*.txt | sort | uniq -c | sort -rn; }
+  echo "$(ls "$L" | grep -c '^flaky') of 10 runs are on record; how many of them each failure appeared in:"
+  for f in "$L"/flaky*.txt; do sort -u "$f"; done | sort | uniq -c | sort -rn; }
 ```
 
 Run one suite at a time on the machine. If two must overlap, any new failure is reproduced alone before it counts.
@@ -288,7 +300,9 @@ fcntl.ioctl(s, SIOCSIFFLAGS, struct.pack('16sh', b'lo', flags | IFF_UP))
 ```
 
 ```sh
-unshare -rn bash -c "python3 $S/lo-up.py || exit 2
+# an empty home directory: a download that an earlier run kept in ~/.cache would hide here. A tool of yours that lives in
+# your home directory then fails for the probe's reason
+fresh && HOME="$TMPDIR" unshare -rn bash -c "python3 $S/lo-up.py || exit 2
   command -v curl >/dev/null || { echo 'NOT PERFORMED: no curl for the control'; exit 2; }
   if curl -sS --max-time 5 https://registry.npmjs.org/ >/dev/null 2>&1; then echo 'NOT PERFORMED: the network is reachable'; exit 2; fi
   echo offline; node scripts/prepare-fetchproof.mjs && npx vitest run --reporter=json --outputFile=$OUT"
@@ -308,8 +322,8 @@ Success here is a finding (the constraint is not enforced). The fix, `engine-str
 ## Generated files and line endings
 
 ```sh
-node scripts/generate-research-fixtures.mjs --inventory-only; node --import tsx scripts/capture-collector-golden.ts
-git status --porcelain && git diff --exit-code                 # in the throwaway clone
+fresh && { node scripts/generate-research-fixtures.mjs --inventory-only; node --import tsx scripts/capture-collector-golden.ts
+  git status --porcelain && git diff --exit-code; }            # in the throwaway clone, or nothing is run
 git -C "$S/clone-autocrlf" ls-files --eol | awk '{print $2}' | sort | uniq -c   # how many files became CRLF
 ```
 
@@ -479,7 +493,7 @@ if a role lacks starts of its own, or any start kept an API or came from another
 
 ```bash
 ROLES='{"runner": {"argv": {"1": "-m", "2": "pytest"}}, "worker": {"argv": {"2": ".*/worker[.]py"}, "count": 1}}'
-if D=$(mktemp -d "$S/shim.XXXXXX"); then                       # a fresh directory: no earlier evidence in it
+if fresh && D=$(mktemp -d "$S/shim.XXXXXX"); then              # a fresh directory: no earlier evidence in it
   echo "$D/shim.log" > "$S/venv-no_waitid/LOGPATH"             # for a start whose environment was cleared
   RESULT=0
   SHIM_LOG="$D/shim.log" "$S/venv-no_waitid/bin/python" -m pytest tests/test_process_supervisor.py || RESULT=$?
@@ -487,7 +501,7 @@ if D=$(mktemp -d "$S/shim.XXXXXX"); then                       # a fresh directo
   [ "$CHECK" = 0 ] && echo "the shim took effect in the starts listed (no others are known to); tests exit $RESULT" \
     || echo "NOT PERFORMED: a role has no start of its own, or a start kept an API (the tests' result says nothing)"
 else
-  echo "NOT PERFORMED: no fresh directory"
+  echo "NOT PERFORMED: not in a clone of this run, or no fresh directory"
 fi
 ```
 
@@ -705,16 +719,16 @@ wrappers, and change its start line to list what is still present.
 RUN=baseline    # a new name for each invocation: the baseline, the repro, each control, the run after a fix
 ROLES='{"runner": {"argv": {"1": "-m", "2": "pytest"}}}'        # every interpreter start that must record
 REC=$(shim_venv recorder "$S/recorder.py")                     # once per session
-if D=$(mktemp -d "$S/$RUN.XXXXXX"); then                       # a fresh directory: no earlier evidence in it
+if fresh && D=$(mktemp -d "$S/$RUN.XXXXXX"); then              # a fresh directory: no earlier evidence in it
   echo "$D/signals" > "$S/venv-recorder/LOGPATH"                # for a start whose environment was cleared
   RESULT=0
   SIGNAL_LOG="$D/signals" timeout -k 10 600 "$S/venv-recorder/bin/python" -m pytest tests/test_process_supervisor.py || RESULT=$?
   CHECK=0; python3 -I "$S/startup_check.py" "$D/signals" "$REC" "$ROLES" || CHECK=$?
   [ "$CHECK" = 0 ] && echo "$RUN: recorded in $D/signals for the starts listed; tests exit $RESULT" \
     || echo "$RUN: NOT PERFORMED (a role without the recorder, or a line reported lost)"
-  case $RESULT in 124 | 137) echo "$RUN: CUT SHORT by the time limit (pytest's own exits are 0 to 5): the tests after that one did not run" ;; esac
+  case $RESULT in 124 | 137) echo "$RUN: CUT SHORT by the time limit or a kill (pytest's own exits are single digits): the tests after that one did not run" ;; esac
 else
-  echo "$RUN: NOT PERFORMED (no fresh directory)"
+  echo "$RUN: NOT PERFORMED (not in a clone of this run, or no fresh directory)"
 fi
 ```
 
@@ -1291,7 +1305,8 @@ them, so 7 and 4 on a Python whose `import ctypes` keeps a descriptor open, as u
 negative descriptor is let through; under `setpriv --no-new-privs` the last line ends `no_new_privs: True set here:
 False`. Started with the descriptor after those three already open (a parent can leave one so), it stops with `NOT
 PROBED: descriptor N, the next after [...], was open already`, exit 1, before the filter. Each such answer is worth a
-hypothesis wherever code observes its own state through a call: a readback, its own pid, a directory listing, its uid.
+hypothesis wherever code observes its own state through a call: a readback, its own pid, a directory listing, its uid (`errno0` cannot give those that take no argument, a pid or a uid: it looks at
+the first argument).
 Look for an observation the kernel makes without an answer the policy picks, such as a path through `/proc/self`, or an
 entry the code knows must be listed.
 
