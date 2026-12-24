@@ -1754,7 +1754,7 @@ for body in ("exec sleep 30", "exit 1"):
     os.chmod(os.path.join(d108, "s25", "venv-recorder", "bin", "python"), 0o755)
     got25.append(shell("bash", "shim_venv() { echo rec; }\n" + (rec23[0].replace("timeout -k 10 600", "timeout -k 1 1") if rec23 else ""), env=dict(os.environ, S=os.path.join(d108, "s25")), cwd=d108)[1])
 check("recorder: a run that the time limit cut short says so, and one that failed does not (BT12-H2)", len(rec23) == 1 and "tests exit 124" in got25[0] and "CUT SHORT by the time limit" in got25[0] and got25[1].endswith("tests exit 1") and "CUT SHORT" not in got25[1], str(got25))
-kit = [b for _, b in md_code(text["references/fetchproof.md"])]
+kit = re.findall(r"(?ms)^```sh\n(.*?)^```", text["references/fetchproof.md"])  # without pandoc too
 write_text(os.path.join(d108, "npxbin", "node"), """#!/bin/sh
 case $1 in */new-project.mjs) mkdir -p "$2/research/raw" ;; */decompose.mjs) echo m > research/MAP.md; echo l > research/raw/.fetches.jsonl ;; esac
 """)
