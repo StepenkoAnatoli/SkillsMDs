@@ -21,10 +21,13 @@ FIX= FROM=$CHECKOUT  # what clones are made from: "$S/clone", the host's clone, 
 export CI="${CI:-true}"  # as CI has it: without it vitest, for one, writes a missing snapshot and passes
 newtmp() { nt_d=$(mktemp -d "${S:?}/tmp/XXXXXX") && TMPDIR=$nt_d && export TMPDIR; }
 newhome() {  # (newhome && RUN), in ( ): an empty home, for a JVM too, which asks the account for its home, not HOME.
-  # XDG_RUNTIME_DIR stays: it leads to services of yours (a rootless Docker), which a run can need
+  # XDG_RUNTIME_DIR stays: it leads to services of yours (a rootless Docker), which a run can need. The two options
+  # variables after JAVA_TOOL_OPTIONS are told too where you set them, since they win over it
   nh_d=$(mktemp -d "${S:?}/tmp/home.XXXXXX") && unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME &&
-    export HOME="$nh_d" XDG_CACHE_HOME="$nh_d/.cache" &&
-    export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }-Duser.home='$nh_d'"
+    export HOME="$nh_d" XDG_CACHE_HOME="$nh_d/.cache" && nh_j="-Duser.home='$nh_d'" &&
+    export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }$nh_j" &&
+    { [ -z "${JDK_JAVA_OPTIONS-}" ] || export JDK_JAVA_OPTIONS="$JDK_JAVA_OPTIONS $nh_j"; } &&
+    { [ -z "${_JAVA_OPTIONS-}" ] || export _JAVA_OPTIONS="$_JAVA_OPTIONS $nh_j"; }
 }
 fresh() {  # fresh && RUN, before each run of tests or generators but the gate script's: what one run left can let the next
   # pass. It stops outside a clone of the run, names what changed there since the first run, and makes a new TMPDIR.
@@ -49,7 +52,7 @@ outside() (  # what is new or changed since the run began, by anyone, at places 
   [ -e "$S/started" ] || { echo "NOT LOOKED AT: $S/started is not there" >&2; exit 1; }
   find /tmp/ /var/tmp/ /dev/shm/ -mindepth 1 -maxdepth 3 \( -path "$S" -o -path "$CHECKOUT" \) -prune -o -cnewer "$S/started" -print
 )
-mkdir -p "$S/tmp" "$S/logs" && newtmp ||
+mkdir -p "$S/tmp" "$S/logs" "$S/git-template/hooks" "$S/git-template/info" && newtmp ||
   { echo "NO LAYOUT: no temporary directory in $S/tmp" >&2; return 1 2> /dev/null || exit 1; }
 gitown() (  # the checkout's hooks and configuration, a line each: name, a link's target, mode, owner, group, sum, size
   cd "$CHECKOUT" && w=$(git rev-parse --absolute-git-dir) && CDPATH= cd "$(git rev-parse --git-common-dir)" || exit 1
@@ -89,13 +92,12 @@ settle() (  # settle DIR: a clone, at the commit it is for, made safe to set up:
 mkclone() {  # mkclone NAME [git clone's options]: a clone of $FROM at $S/NAME, at $HEAD_SHA, sharing no git state. NAME/clone
   # is one alone in its directory, as a new checkout is: what a run writes to ../ is there for every clone directly in $S
   mk_n=$1; shift
-  [ ! -e "$S/$mk_n" ] || { echo "NO CLONE: $S/$mk_n is there already, checked or not: remove it first, unless it holds commits not handed over" >&2; return 1; }
-  case $mk_n in */*) mkdir "$S/${mk_n%/*}" ||  # what is there already is no empty directory for it to be alone in
-    { echo "NO CLONE: $S/${mk_n%/*} must be a new directory: take another name" >&2; return 1; } ;; esac
-  git -c core.hooksPath=/dev/null clone -q --origin origin --no-checkout --no-hardlinks --dissociate "$@" "$FROM" "$S/$mk_n" &&
+  mk_d=$S/${mk_n%/clone}  # what must not be there yet: the clone, or the directory for it to be alone in
+  [ ! -e "$mk_d" ] || { echo "NO CLONE: $mk_d is there already, checked or not: remove it first, unless it holds commits not handed over" >&2; return 1; }
+  git -c core.hooksPath=/dev/null clone -q --origin origin --no-checkout --no-hardlinks --dissociate \
+    --template="$S/git-template" "$@" "$FROM" "$S/$mk_n" &&  # not your template: CI has none, and a link in it leads to you
     { git -C "$S/$mk_n" cat-file -e "$HEAD_SHA^{commit}" 2> /dev/null ||  # a head no branch there leads to
       git -C "$S/$mk_n" -c core.hooksPath=/dev/null fetch -q --no-tags "${FIX:-$FROM}" "$HEAD_SHA"; } &&
-    { mk_x=$S/$mk_n/.git/info/exclude; [ ! -e "$mk_x" ] || true > "$mk_x"; } &&  # your git template's ignore rules: CI has none
     git -C "$S/$mk_n" -c core.hooksPath=/dev/null switch -q --detach "$HEAD_SHA" && settle "$S/$mk_n" && return
   [ ! -e "$S/$mk_n" ] || mv "$S/$mk_n" "$S/$mk_n.rejected.$$"  # out of the way of every later step
   echo "NO CLONE: $S/$mk_n was not made, or was rejected: run nothing in it" >&2; return 1
@@ -155,9 +157,11 @@ mkclone clone-fix && cd "$S/clone-fix" && git switch -q -c "$B" && git log -1 --
 A later shell goes back to that clone with `cd`, not with `mkclone`. What earlier runs left can let a fix's repro
 pass: in the clone, beside it, or in your home directory. So once the fix is committed there, `recheck "$S/clone-fix"`
 (in the pinned-branch setup, `recheck "$CHECKOUT"`), set up the clone that it names, and run the repro in it with an
-empty home: `fresh && (newhome && REPRO)` (a finding of the autocrlf clone: `recheck "$S/clone-fix" -c core.autocrlf=true`).
-Where the repro fails there, and not for want of something of yours (see after `final`, below), revert the fix. After each commit
-on that branch that passed so, and each revert, corpus or report commit, hand it over. This adds or fast-forwards that
+empty home: `fresh && (newhome && REPRO)`. A set-up step that keeps things at home (Maven's `install`, a browser for the
+tests) goes in there too, after `newhome`. For a finding of the autocrlf clone, `recheck "$S/clone-fix" -c
+core.autocrlf=true`. Where the repro fails there, and not for want of such a step or of something of yours (see after
+`final`, below), revert the fix. After each commit on that branch that passed so, and each revert, corpus or report
+commit, hand it over. This adds or fast-forwards that
 one branch, runs no hook from a hooks directory, and leaves the checkout's files, index, current branch, hooks and
 configuration as they were (a hook that the user's git configuration defines as a command, where their git has such
 hooks, may still run):
@@ -186,14 +190,16 @@ final() (  # final REPO: a clone of REPO's branch $B; in ( ), so that later clon
 final "$CHECKOUT"  # after a bundle: final "$S/clone-fix"
 ```
 
-The clean-checkout probe and the final gate are the gate script (below, saved as `$S/gate.sh`) with an empty home, each in a clone
-alone in its directory, set up as every clone: `(newhome && L="$S/logs/final" sh "$S/gate.sh")`. What a run needs of yours from your
-home, a tool or a git identity, give by a variable of its own, set before `newhome` (`RUSTUP_HOME`; `GIT_AUTHOR_NAME` and
-its like). Two things still lead to your own: a program that asks the account for its home (ssh, for one; not a JVM,
-which is told the new home by `JAVA_TOOL_OPTIONS`, and says so on its standard error, `Picked up ...`: a test that fails on
-that line fails for the probe's reason), and a variable that names a place for downloads or builds (`CARGO_HOME`,
-`GRADLE_USER_HOME`; look with `env | grep -iE 'home|cache|repo'`). Unset such a variable in the ( ), or say in the report
-that a pass can rest on what is there.
+The clean-checkout probe and the final gate are the gate script (below, saved as `$S/gate.sh`) with an empty home, each in
+a clone alone in its directory, set up as every clone, but for the steps that keep things at home, which go after
+`newhome`: `(newhome && L="$S/logs/clean" sh "$S/gate.sh")`, and `L="$S/logs/final"` for the final gate. What a run needs
+of yours from your home, a tool or a git identity, give by a variable of its own, set before `newhome` (`RUSTUP_HOME`;
+`GIT_AUTHOR_NAME` and its like). Three things still lead to your own: a program that asks the account for its home (ssh,
+for one; not a JVM, which is told the new home by `JAVA_TOOL_OPTIONS`, and says so on its standard error, `Picked up ...`:
+a test that fails on that line fails for the probe's reason); an option of the project's own that names a home or a
+repository (`-Duser.home` or `-Dmaven.repo.local` in `.mvn/`, `MAVEN_OPTS` or a command); and a variable that names a place
+for downloads or builds (`CARGO_HOME`, `GOPATH`, `GRADLE_USER_HOME`; `env | grep '=/'` shows them). Unset such a variable
+or option in the ( ), or say in the report that a pass can rest on what is there.
 
 Before the clean-checkout probe and the final gate, see what is new at fixed places since the run began, and move away what
 the project's runs made there (not what was there before, nor a running service's files): a pass can rest on it, new clone
@@ -483,7 +489,8 @@ anything is fetched, so an interrupted run leaves that status:
   status() { printf 'head %s\nbase %s\nstatus %s\n' "$HEAD_SHA" "$BASE_SHA" "$1" > "$S/provenance.tmp" \
     && mv -f "$S/provenance.tmp" "$S/provenance.txt"; }               # replaced whole, never left half-written
   status "UNVERIFIED: the run has not ended" || exit 2
-  git clone -q https://github.com/OWNER/REPO "$S/clone" || exit 2
+  mkdir -p "$S/git-template/hooks" "$S/git-template/info" || exit 2  # not the user's git template, as in mkclone
+  git clone -q --template="$S/git-template" https://github.com/OWNER/REPO "$S/clone" || exit 2
   cd "$S/clone" || exit 2
   [ "$(git rev-parse --show-toplevel)" = "$(pwd -P)" ] || exit 2    # git works in this clone and nowhere else
   git fetch -q origin "refs/pull/N/head" || exit 2                   # works for a pull request from a fork too
@@ -827,7 +834,7 @@ the history, so later commit messages (which can name the very defects the revie
 ```sh
 set -- .  # then one ':(exclude)DIR' for each directory that keeps counterexamples or earlier break-test reports, as in
 # set -- . ':(exclude)research/break-tests'
-git -c core.hooksPath=/dev/null clone -q --bare --no-hardlinks "$S/clone" "$S/review.git" &&  # a copy of its own, for
+git -c core.hooksPath=/dev/null clone -q --bare --template= --no-hardlinks "$S/clone" "$S/review.git" &&  # a copy of its own, for
   mkdir -p "$S/review.git/info" &&  # attributes that give every file, and as committed: export-subst writes commit titles
   echo '* -export-ignore -export-subst' >> "$S/review.git/info/attributes" &&
   mkdir "$S/review" && git --git-dir="$S/review.git" archive --format=tar -o "$S/review.tar" "$HEAD" "$@" &&
