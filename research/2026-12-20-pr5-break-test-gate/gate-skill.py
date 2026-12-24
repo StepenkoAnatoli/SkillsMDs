@@ -1668,7 +1668,10 @@ check("text: what did not run is no pass: caches, retries, a zone or a locale th
     "the run's own recorded fix commits are no such move", "in the clone the fixes go on, or in one made for it, not in the user's checkout",
     "with the retries that the project configures for its tests switched off", "a missing one is replaced without a word, and its run is NOT PROBED")) and all(x in rec99 for x in (
     "--retry=0 --reporter=json", "look at the user's own checkout too, `find /their/checkout/", 'timeout -k 10 600 "$S/venv-recorder/bin/python"', "So it does where the user has that branch out")), str(z))
-FRESH = ([l for l in lay[0].splitlines() if l.startswith("fresh() {")] + [""])[0] + "\n" if lay else ""  # layout.sh's own
+FRESH = (re.findall("(?ms)^export CI=.*?^}\n", lay[0]) + re.findall("(?m)^fresh[(][)] .*\n", lay[0]) + [""])[0] if lay else ""  # layout.sh's own
+OWNGIT = {"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "LC_ALL": "C"}  # not the user's: a signing key can need a network
+RUNCLONE = os.path.join(d108, "runclone")  # as mkclone leaves one
+shell("sh", "git init -q runclone && cd runclone && git remote add origin x && git remote set-url --push origin no-push", env=dict(os.environ, **OWNGIT), cwd=d108)
 bare18 = [l for l in (zones[0] if zones else "").splitlines() if re.match("(fresh && )?env -i ", l)]
 os.makedirs(os.path.join(d108, "npxbin"))
 write_text(os.path.join(d108, "npxbin", "npx"), '#!/bin/sh\necho "HOME=$HOME"; mkdir -p "$HOME/.made" 2> /dev/null && echo MADE || echo REFUSED; echo x > "${TMPDIR:?}/x"\n')
@@ -1676,7 +1679,7 @@ os.chmod(os.path.join(d108, "npxbin", "npx"), 0o755)
 s18 = os.path.join(d108, "s18")
 os.makedirs(os.path.join(s18, "tmp"))
 write_text(os.path.join(s18, "layout.sh"), "")
-out = shell("sh", FRESH + bare18[0], env=dict(os.environ, S=s18, PATH=os.path.join(d108, "npxbin") + ":" + os.environ.get("PATH", os.defpath)))[1] if len(bare18) == 1 and "/nonexistent" not in bare18[0] else "not run: it would write in /"
+out = shell("sh", FRESH + bare18[0], env=dict(os.environ, S=s18, PATH=os.path.join(d108, "npxbin") + ":" + os.environ.get("PATH", os.defpath)), cwd=RUNCLONE)[1] if len(bare18) == 1 and "/nonexistent" not in bare18[0] else "not run: it would write in /"
 check("bare environment: HOME is a directory that not even root can make, and nothing is left (FB18-F1)", out.splitlines() == [f"HOME={s18}/layout.sh/none", "REFUSED"] and sorted(os.listdir(s18)) == ["layout.sh", "tmp"] and len(os.listdir(os.path.join(s18, "tmp"))) == 1, out)
 summ = [b for _, b in blocks if b.startswith("# summarize.py")]
 write_text(os.path.join(d108, "summarize.py"), summ[0] if summ else "")
@@ -1717,7 +1720,7 @@ def two_runs():
     return len(said) == 2 and said[0] != said[1] and all(x.startswith(e["S"] + "/tmp/") for x in said) and rcs == [0, 0] or f"{said} {rcs}"
 said21 = two_runs()
 check("runs: what one run leaves in the temporary directory is not there for the next, nor for a shell that reads the layout again (BT12-H1)", said21 is True, str(said21))
-shell("sh", "git init -q g7 && cd g7 && git config user.name U && git config user.email u@u && git commit -q --allow-empty -m 1 && git remote add origin x && git remote set-url --push origin no-push && echo x > new", cwd=d108)
+shell("sh", "git init -q g7 && cd g7 && git config user.name U && git config user.email u@u && git commit -q --allow-empty -m 1 && git remote add origin x && git remote set-url --push origin no-push && echo x > new", env=dict(os.environ, **OWNGIT), cwd=d108)
 top7 = shell("sh", gs[0].split("step prepare")[0].replace("npm ci", "echo ran ci") if gs else "false", env=dict(os.environ, L=os.path.join(d108, "L7")), cwd=os.path.join(d108, "g7"))[1].splitlines()
 head7 = shell("sh", "git rev-parse HEAD; cd -P . && pwd", cwd=os.path.join(d108, "g7"))[1].splitlines()
 log7 = os.path.join(d108, "L7", "install.log")
@@ -1725,8 +1728,8 @@ check("the gate script: its log names the commit, the changed files and the dire
       and os.path.isfile(log7) and read_text(log7).split() == ["ran", "ci", "--cache", os.path.join(d108, "L7") + "/../npm-cache"], f"{top7} {head7}")
 restore = re.search(r"or restore your clone with `([^`]*clean -ffdx)`", flat98)
 shell("sh", "git init -q co3 && cd co3 && git config user.name U && git config user.email u@u && echo .env > .gitignore && echo a > a && git add . && git commit -q -m 1 && mkdir ../s3 && git clone -q . ../s3/probe; "
-            "for d in . ../s3/probe; do echo s > $d/.env; echo edit >> $d/a; echo n > $d/new; done", cwd=d108)
-out = shell("sh", "{ " + (restore[1].replace("CLONE", "probe") if restore else "false") + "; } > /dev/null; ls -A; cat a; echo --; ls -A ../s3/probe; cat ../s3/probe/a", env=dict(os.environ, S=os.path.join(d108, "s3")), cwd=os.path.join(d108, "co3"))[1]
+            "for d in . ../s3/probe; do echo s > $d/.env; echo edit >> $d/a; echo n > $d/new; done", env=dict(os.environ, **OWNGIT), cwd=d108)
+out = shell("sh", "{ " + (restore[1].replace("CLONE", "probe") if restore else "false") + "; } > /dev/null; ls -A; cat a; echo --; ls -A ../s3/probe; cat ../s3/probe/a", env=dict(os.environ, S=os.path.join(d108, "s3"), **OWNGIT), cwd=os.path.join(d108, "co3"))[1]
 check("a restore names the clone: run in the user's checkout it takes nothing there (BT12-H3)", out.split() == [".env", ".git", ".gitignore", "a", "new", "a", "edit", "--", ".git", ".gitignore", "a", "a"], out)
 flaky = [b for _, b in blocks if "--sequence.shuffle" in b]
 write_text(os.path.join(d108, "npxbin", "npx"), """#!/bin/sh
@@ -1734,23 +1737,24 @@ echo "$*" >> "$SEEN"; echo "$TMPDIR $(ls -A "$TMPDIR" | wc -l)" >> "$SEEN.tmp"; 
 [ -n "$out" ] || exit 0
 case $out in *"$CRASH".json) exit 7 ;; esac
 s=passed r=0; case $out in *3.json|*6.json|*9.json) s=failed r=1 ;; esac
-printf '{"numTotalTests":1,"numPassedTests":0,"numFailedTests":%s,"testResults":[{"name":"%s/a.test.ts","status":"%s","assertionResults":[{"fullName":"flaky","status":"%s"}]}]}' "$r" "$PWD" "$s" "$s" > "$out"
+one='{"name":"'$PWD'/a.test.ts","status":"'$s'","assertionResults":[{"fullName":"flaky","status":"'$s'"}]}'; [ -z "$TWIN" ] || one=$one,$one
+printf '{"numTotalTests":1,"numPassedTests":0,"numFailedTests":%s,"testResults":[%s]}' "$r" "$one" > "$out"
 exit $r
 """)
 os.makedirs(os.path.join(d108, "s23", "tmp"))
 write_text(os.path.join(d108, "s23", "summarize.py"), summ[0] if summ else "")
-env23 = dict(os.environ, S=os.path.join(d108, "s23"), L=os.path.join(d108, "L23"), SEEN=os.path.join(d108, "seen"), CRASH="none", PATH=os.path.join(d108, "npxbin") + ":" + os.environ.get("PATH", os.defpath))
-out = [shell("sh", FRESH + flaky[0] if flaky else "false", env=env23, cwd=d108)[1]]
+env23 = dict(os.environ, **OWNGIT, TWIN="", S=os.path.join(d108, "s23"), L=os.path.join(d108, "L23"), SEEN=os.path.join(d108, "seen"), CRASH="none", PATH=os.path.join(d108, "npxbin") + ":" + os.environ.get("PATH", os.defpath))
+out = [shell("sh", FRESH + flaky[0] if flaky else "false", env=env23, cwd=RUNCLONE)[1]]
 os.makedirs(os.path.join(d108, "L24"))
 for f in ("fail1.txt", "flaky1.txt"):
     write_text(os.path.join(d108, "L24", f), "b::old\n")
-out.append(shell("sh", FRESH + flaky[0] if flaky else "false", env=dict(env23, L=os.path.join(d108, "L24")), cwd=d108)[1])
+out.append(shell("sh", FRESH + flaky[0] if flaky else "false", env=dict(env23, L=os.path.join(d108, "L24")), cwd=RUNCLONE)[1])
 seen = read_text(os.path.join(d108, "seen")).splitlines() if os.path.isfile(os.path.join(d108, "seen")) else []
 check("order and flakiness: no configured retry, each failure counted in as many runs as it was in, and no count from another run's files (BT12-H5, BT12-H6)", "3 a.test.ts::flaky" in [l.strip() for l in out[0].splitlines()] and "b::old" not in out[1]
       and len(seen) >= 12 and all("--retry=0" in l for l in seen), f"{out} {seen}")
 if os.path.isfile(os.path.join(d108, "seen.tmp")):
     os.remove(os.path.join(d108, "seen.tmp"))
-out = shell("sh", FRESH + flaky[0] if flaky else "false", env=dict(env23, L=os.path.join(d108, "L25"), CRASH="t5"), cwd=d108)[1]
+out = shell("sh", FRESH + flaky[0] if flaky else "false", env=dict(env23, L=os.path.join(d108, "L25"), CRASH="t5"), cwd=RUNCLONE)[1]
 dirs25 = [l.rsplit(" ", 1) for l in read_text(os.path.join(d108, "seen.tmp")).splitlines()] if os.path.isfile(os.path.join(d108, "seen.tmp")) else []
 check("order and flakiness: each of the twelve runs has an empty temporary directory of its own, and a run that failed as a whole, with no report, is counted (R119-P3-F1, R119-P3-F2, FB20-F1)", len({d for d, _ in dirs25}) == 12 and all(d.startswith(env23["S"] + "/tmp/") and k == "0" for d, k in dirs25)
       and {"3 a.test.ts::flaky", "1 (the run itself: exit 7, no report)"} <= {l.strip() for l in out.splitlines()}, f"{out[-300:]!r} {dirs25}")
@@ -1760,8 +1764,39 @@ out = shell("sh", help108 + "echo READ-ON", env=dict(envp, S=os.path.join(d108, 
 check("session layout: with no temporary directory to be made, reading it stops there, with status 1 (R119-P2-F1)", out[0] == 1 and "NO LAYOUT: no temporary directory" in out[1] and "READ-ON" not in out[1], str(out))
 plain = [l for b in (flaky + zones) for l in b.splitlines() if "npx vitest run" in l and not re.match(r"\s*(#|fresh && )", l)]
 check("text: a fresh directory before each run of the recipes, what a run writes in the clone, a branch that was set back, the restore in a shell that read the layout (R119-P3-F3, FB20-F1)", len(flaky) == 1 and len(zones) == 1 and plain == []
-      and "(`git status --porcelain --ignored`): remove it before the next run, or say in the report that it was there" in flat98 and "in a shell that has read the recipe's `layout.sh`" in flat98
-      and "merge-base --is-ancestor HEAD_SHA BRANCH` holds" in rec99 and "(pytest's own exits are 0 to 5)" in rec99, str(plain))
+      and "a pass of the next run counts only if a new clone gives it too" in flat98 and "in a shell that has read the recipe's `layout.sh`" in flat98
+      and "merge-base --is-ancestor HEAD_SHA BRANCH` holds" in rec99 and "(pytest's own exits are single digits)" in rec99, str(plain))
+envci = {k: v for k, v in dict(os.environ, **OWNGIT).items() if k != "CI"}
+got27 = [shell("sh", FRESH + 'echo "CI=$CI"; sh -c "echo $CI"', env=dict(envci, **e), cwd=d108)[1].split() for e in ({}, {"CI": "1"})]
+gate27 = re.sub(r"(?ms)^step install.*?(?=^(say|printf) .### gate)", "step one sh -c 'echo CI=$CI'\n", [b for _, b in blocks if "step install   npm ci" in b][0])
+shell("sh", gate27, env=dict(envci, L=os.path.join(d108, "L27")), cwd=RUNCLONE)
+log27 = os.path.join(d108, "L27", "one.log")
+check("runs: CI is set as CI sets it, by the layout and by the gate script, unless it has a value already (BT13-H1)", got27 == [["CI=true", "true"], ["CI=1", "1"]] and os.path.isfile(log27) and read_text(log27).split() == ["CI=true"], str(got27))
+s28 = dict(env23, S=os.path.join(d108, "s28"))
+os.makedirs(os.path.join(s28["S"], "tmp"))
+out28 = shell("sh", FRESH + """cd ../co3 && fresh && echo RAN; git init -q ../run28 && cd ../run28 && git remote add origin x && git remote set-url --push origin no-push && echo build/ > .gitignore && mkdir -p build && echo old > build/old && fresh; echo "first $?"
+sleep 0.05; echo x > build/left; echo y > seen; fresh; echo "second $?"; sleep 0.05; fresh; echo "third $?" """, env=s28, cwd=RUNCLONE)[1].splitlines()
+every = re.findall(r"(?ms)^```(?:sh|bash)\n(.*?)^```", text["references/probe-recipes.md"])
+loose28 = [b.splitlines()[0][:60] for b in every if re.search(r"npx vitest run|-m pytest tests|node scripts/gen", b) and "fresh &&" not in b and "step install" not in b and "... full gate ..." not in b]
+made = [b for b in every if "node scripts/generate-research-fixtures" in b]
+write_text(os.path.join(d108, "npxbin", "node"), "#!/bin/sh\necho generated > a\n")
+os.chmod(os.path.join(d108, "npxbin", "node"), 0o755)
+shell("sh", FRESH + (made[0].splitlines(True)[0] + "".join(made[0].splitlines(True)[1:2]) if made else ""), env=s28, cwd=os.path.join(d108, "co3"))
+mine = read_text(os.path.join(d108, "co3", "a"))
+left28 = [l for l in out28 if "LEFT IN THE CLONE" in l]
+check("fresh: outside a clone of the run it stops and nothing is run; in one it names what was written since, in an ignored directory too, and nothing else; every block that runs tests or generators calls it (BT13-H3, BT13-H4, BT13-H5)", "RAN" not in out28 and [l for l in out28 if re.match("first|second|third", l)] == ["first 0", "second 0", "third 0"] and "NOT IN A CLONE of this run: nothing was run" in out28
+      and len(left28) == 1 and "2 files:" in left28[0] and "./build/left" in left28[0] and "./seen" in left28[0] and loose28 == [] and "generated" not in mine, f"{out28} {loose28} {mine!r}")
+off = [b for b in every if "unshare -rn bash -c" in b]
+write_text(os.path.join(d108, "npxbin", "unshare"), '#!/bin/sh\necho "$HOME" "$(ls -A "$HOME" | wc -l)"\n')
+os.chmod(os.path.join(d108, "npxbin", "unshare"), 0o755)
+out29 = shell("sh", FRESH + (off[0] if off else ""), env=dict(s28, HOME=d108), cwd=RUNCLONE)[1].splitlines()
+os.remove(os.path.join(d108, "npxbin", "unshare"))
+check("offline: the run has an empty home directory (BT13-H2)", len(off) == 1 and any(re.fullmatch(re.escape(s28["S"]) + "/tmp/\\S+ 0", l) for l in out29), str(out29))
+out30 = shell("sh", FRESH + flaky[0] if flaky else "false", env=dict(env23, L=os.path.join(d108, "L30"), TWIN="1"), cwd=RUNCLONE)[1].splitlines()
+check("order and flakiness: two tests of one name count once for each run, and the summary says how many runs are on record (BT13-H6, R120-P1-F2)", "3 a.test.ts::flaky" in [l.strip() for l in out30] and any(l.startswith("10 of 10 runs are on record") for l in out30), str(out30[-4:]))
+check("text: CI's environment, an empty home for two probes, what errno0 cannot give, a run not to rerun, the kit's folder (BT13-H1, BT13-H2, BT13-H8, BT13-H9)", all(x in flat98 for x in (
+    "with the environment that CI gives them (`CI=true`, and what its configuration sets)", "empty caches and an empty home directory (`HOME` a new one)", "see the recipes) and an empty home directory",
+    "not where the test itself waits for what the probe took away", "Every kit command after that runs from inside that folder")) and "`errno0` cannot give those that take no argument" in rec99, "")
 rec23 = re.findall(r"(?ms)^```bash\n(RUN=baseline.*?)^```", text["references/probe-recipes.md"])
 os.makedirs(os.path.join(d108, "s25", "venv-recorder", "bin"))
 write_text(os.path.join(d108, "s25", "startup_check.py"), "")
@@ -1769,7 +1804,7 @@ got25 = []
 for body in ("exec sleep 30", "exit 1"):
     write_text(os.path.join(d108, "s25", "venv-recorder", "bin", "python"), "#!/bin/sh\n" + body + "\n")
     os.chmod(os.path.join(d108, "s25", "venv-recorder", "bin", "python"), 0o755)
-    got25.append(shell("bash", "shim_venv() { echo rec; }\n" + (rec23[0].replace("timeout -k 10 600", "timeout -k 1 1") if rec23 else ""), env=dict(os.environ, S=os.path.join(d108, "s25")), cwd=d108)[1])
+    got25.append(shell("bash", FRESH + "shim_venv() { echo rec; }\nmkdir -p \"$S/tmp\"\n" + (rec23[0].replace("timeout -k 10 600", "timeout -k 1 1") if rec23 else ""), env=dict(os.environ, S=os.path.join(d108, "s25")), cwd=RUNCLONE)[1])
 check("recorder: a run that the time limit cut short says so, and one that failed does not (BT12-H2)", len(rec23) == 1 and "tests exit 124" in got25[0] and "CUT SHORT by the time limit" in got25[0] and got25[1].endswith("tests exit 1") and "CUT SHORT" not in got25[1], str(got25))
 kit = re.findall(r"(?ms)^```sh\n(.*?)^```", text["references/fetchproof.md"])  # without pandoc too
 write_text(os.path.join(d108, "npxbin", "node"), """#!/bin/sh
@@ -1778,11 +1813,11 @@ case $1 in */new-project.mjs) mkdir -p "$2/research/raw" ;; */decompose.mjs) ech
 for c in ("npx", "node"):
     os.chmod(os.path.join(d108, "npxbin", c), 0o755)
 shell("sh", "git init -q co4 && cd co4 && git config user.name U && git config user.email u@u && git commit -q --allow-empty -m 1 && mkdir ../s4 && git clone -q . ../s4/clone-fix && cd ../s4/clone-fix && "
-            "git config user.name U && git config user.email u@u; cd ../../co4; echo half > wip; git add wip", cwd=d108)
+            "git config user.name U && git config user.email u@u; cd ../../co4; echo half > wip; git add wip", env=dict(os.environ, **OWNGIT), cwd=d108)
 for b in (b for b in kit if "FETCHPROOF_HOME" in b or "git add docs/research/" in b):  # a shell each, all started in the checkout
     shell("sh", "export FETCHPROOF_HOME=/k; " + b.replace("/path/to/Fetchproof/fetchproof", "/k").replace("docs/research/<project>", "docs/research/$(date +%F)-break-test-external-facts"),
           env=dict(env23, S=os.path.join(d108, "s4")), cwd=os.path.join(d108, "co4"))
-out = shell("sh", "git status --porcelain; git log --format=%s; cd ../s4/clone-fix; git log --format=%s --name-only", cwd=os.path.join(d108, "co4"))[1].splitlines()
+out = shell("sh", "git status --porcelain; git log --format=%s; cd ../s4/clone-fix; git log --format=%s --name-only", env=dict(os.environ, **OWNGIT), cwd=os.path.join(d108, "co4"))[1].splitlines()
 check("fetchproof.md: from the user's checkout, the kit's project and its commit go to the clone, and their staged file stays theirs (BT12-H12)", out[:4] == ["A  wip", "1", "research: <topic>", ""]
       and [l.rsplit("/", 1)[-1] for l in out[4:]] == ["MAP.md", ".fetches.jsonl", "1"], str(out))
 os.makedirs(os.path.join(d108, "bare"))
