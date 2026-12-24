@@ -2,7 +2,7 @@
 
 <!-- Modified by Fetchproof on 2026-10-20: the kit's old name, Research-Kit, is Fetchproof here, as are the paths and variables that spelled it (ADR-0186). Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
 
-Shell recipes. Those before "Pinning the commit under test" were run, as written here, during the skill's first complete run (MoonAliza, Linux container, 2026-10-03), except three parts changed on 2026-12-02 after a review: the session layout's install line; the gate script, which now runs every step and exits nonzero when any step fails (and, since 2026-12-23, when its log cannot be written); and the offline probe's control, which now stops the run when the network is reachable; and except `layout.sh` and the fix branch's commands under "Session layout", the count comparison under "Order and flakiness", `summarize.py`'s names for files and the pinned-branch setup's fix commands, added on 2026-12-22 and -23 and run as written then, and what break test 12 of this skill's own pull request changed, on 2026-12-24 (a temporary directory for each run, the order and flakiness loop, the other toolchain's line, the recorder's time limit), and what break test 13 and the reviews after it changed (`fresh`, the clone's mark, the CI lines, the offline block's home directory). The three after it are generalized from the second run's scripts (Holdshort, 2026-12-01 and -02); each was run as written in a Linux container on 2026-12-02, as a smoke test, not against every edge case: the pinning recipe against a live pull request and with its API answers made to fail or differ; the shim and its check with tests started directly and through `make`, a worker started with `-S`, two roles one start fits, too few starts for a role's count, a console script, a failing test under `set -e`, the neutral shim, a shim that kept an API and no fresh directory; the recorder with a test that signals a child, a missing pid, signal 0, an object whose integer value changes between conversions and an argument that is not an integer, from a forked child, from a signal handler during its own calls, and with its log unopenable. Adapt names and runners to the project; keep the shape. `$S` is one absolute scratch directory outside the checkout that holds every throwaway clone, cache and log.
+Shell recipes. Those before "Pinning the commit under test" were run, as written here, during the skill's first complete run (MoonAliza, Linux container, 2026-10-03), except three parts changed on 2026-12-02 after a review: the session layout's install line; the gate script, which now runs every step and exits nonzero when any step fails (and, since 2026-12-23, when its log cannot be written); and the offline probe's control, which now stops the run when the network is reachable; and except `layout.sh` and the fix branch's commands under "Session layout", the count comparison under "Order and flakiness", `summarize.py`'s names for files and the pinned-branch setup's fix commands, added on 2026-12-22 and -23 and run as written then, and what break test 12 of this skill's own pull request changed, on 2026-12-24 (a temporary directory for each run, the order and flakiness loop, the other toolchain's line, the recorder's time limit), and what break tests 13 and 14 and the reviews after them changed (`fresh`, `outside`, the clone's mark, the CI lines, the offline block's home directory). The three after it are generalized from the second run's scripts (Holdshort, 2026-12-01 and -02); each was run as written in a Linux container on 2026-12-02, as a smoke test, not against every edge case: the pinning recipe against a live pull request and with its API answers made to fail or differ; the shim and its check with tests started directly and through `make`, a worker started with `-S`, two roles one start fits, too few starts for a role's count, a console script, a failing test under `set -e`, the neutral shim, a shim that kept an API and no fresh directory; the recorder with a test that signals a child, a missing pid, signal 0, an object whose integer value changes between conversions and an argument that is not an integer, from a forked child, from a signal handler during its own calls, and with its log unopenable. Adapt names and runners to the project; keep the shape. `$S` is one absolute scratch directory outside the checkout that holds every throwaway clone, cache and log.
 
 ## Session layout
 
@@ -20,21 +20,26 @@ case $S,$CHECKOUT in /?*,/?*) [ -d "$CHECKOUT" ] ;; *) false ;; esac ||  # an un
 FROM=$CHECKOUT  # what clones are made from: "$S/clone", the host's clone, instead where the checkout lacks that head
 export CI="${CI:-true}"  # as CI has it: without it vitest, for one, writes a missing snapshot and passes
 newtmp() { nt_d=$(mktemp -d "${S:?}/tmp/XXXXXX") && TMPDIR=$nt_d && export TMPDIR; }
-fresh() {  # fresh && RUN, before each run of tests or generators: what one run left can let the next pass. It stops outside
-  # a clone of the run, names what the runs so far left in the clone, and makes a new temporary directory
+fresh() {  # fresh && RUN, before each run of tests or generators but the gate script's: what one run left can let the next
+  # pass. It stops outside a clone of the run, names what changed there since the first run, and makes a new TMPDIR
   fr_t=$(git rev-parse --show-toplevel 2> /dev/null) && [ "$(cat "$fr_t/.git/break-test-clone" 2> /dev/null)" = "$fr_t" ] ||
     { echo "NOT IN A CLONE of this run: nothing was run" >&2; return 1; }  # settle's mark: a clone's own path
   fr_m=$fr_t/.git/break-test-ran  # made before the first run in this clone, and never moved
   if [ -e "$fr_m" ]; then
-    (cd "$fr_t" && find . -name .git -prune -o ! -type d -cnewer "$fr_m" -print0) > "$fr_m.raw" &&
+    (cd "$fr_t" && find . -path ./.git -prune -o \( ! -type d -o -empty \) -cnewer "$fr_m" -print0 &&
+      git ls-files -z --deleted) > "$fr_m.raw" &&  # and the committed files that are gone
       tr '\n\000' '?\n' < "$fr_m.raw" > "$fr_m.left" ||
-      { echo "The clone could not be searched for what the runs so far left: nothing was run" >&2; return 1; }
-    [ ! -s "$fr_m.left" ] || { echo "LEFT IN THE CLONE by the runs so far (each file: $fr_m.left), files under each top entry:"
+      { echo "The clone could not be searched for what changed there: nothing was run" >&2; return 1; }
+    [ ! -s "$fr_m.left" ] || { echo "CHANGED IN THE CLONE since its first run, by a run, an install or you (each file: $fr_m.left)"
+      echo "files under each top entry:"
       cut -d/ -f1,2 "$fr_m.left" | sort | uniq -c; echo "and in each directory, the shallowest first:"
       sed 's#/[^/]*$##' "$fr_m.left" | sort | uniq -c | awk '{ print gsub("/", "/"), $0 }' | sort -s -n -k1,1 | cut -d' ' -f2- |
         awk 'NR <= 40; END { if (NR > 40) print NR - 40, "more directories: read the file" }'; } >&2
-  else true > "$fr_m"; fi && newtmp
+  else true > "$fr_m" && sleep 1; fi && newtmp  # the sleep: file times can be coarse, and only what is newer is named
 }
+outside() (  # what you wrote since the run began at places that no clone, TMPDIR or HOME replaces, three levels deep
+  find /tmp/ /var/tmp/ /dev/shm/ -maxdepth 3 -path "$S" -prune -o ! -type d -user "$(id -u)" -cnewer "$S/started" -print 2> /dev/null
+)
 mkdir -p "$S/tmp" "$S/logs" && newtmp ||
   { echo "NO LAYOUT: no temporary directory in $S/tmp" >&2; return 1 2> /dev/null || exit 1; }
 gitown() (  # the checkout's hooks and configuration, a line each: name, a link's target, mode, owner, group, sum, size
@@ -125,7 +130,9 @@ mkclone clone-fix && cd "$S/clone-fix" && git switch -q -c "$B" && git log -1 --
   for k in user.name user.email; do if v=$(git -C "$CHECKOUT" config "$k"); then git config "$k" "$v"; fi; done
 ```
 
-A later shell goes back to that clone with `cd`, not with `mkclone`. After each commit on that branch, a revert
+A later shell goes back to that clone with `cd`, not with `mkclone`. To see whether a fix's pass rests on what earlier runs
+left, clone the fix, not the head under test: `(FROM="$S/clone-fix" HEAD_SHA=$(git -C "$S/clone-fix" rev-parse HEAD);
+mkclone clone-recheck)`. After each commit on that branch, a revert
 included, hand it over. This adds or fast-forwards that one branch, runs no hook from a hooks directory, and leaves the
 checkout's files, index, current branch, hooks and configuration as they were (a hook that the user's git configuration
 defines as a command, where their git has such hooks, may still run):
@@ -152,6 +159,13 @@ final() (  # final REPO: a clone of REPO's branch $B; in ( ), so that later clon
     git -C "$S/clone-final" log -1 --format='the final gate runs on %H' || { echo "NO FINAL CLONE of $B" >&2; exit 1; }
 )
 final "$CHECKOUT"  # after a bundle: final "$S/clone-fix"
+```
+
+Before the clean-checkout probe and the final gate, see what you wrote at fixed places since the run began, and move away
+what is the project's: a pass can rest on it, new clone or not.
+
+```sh
+outside
 ```
 
 At the end of the run, this names each file and directory of the checkout that changed since `layout.sh` was first read,
@@ -202,7 +216,8 @@ step prepare   node scripts/prepare-fetchproof.mjs
 step typecheck npm run typecheck
 step lint      npm run lint
 step build     npm run build
-[ -e $m ] || true > $m || GATE=1       # `fresh` names what is written in the clone from the first gate's tests on
+[ -e $m ] || { true > $m && sleep 1; } ||  # `fresh` names what changes in the clone from the first gate's tests on
+  { GATE=1; say "### $m could not be made"; }
 step test1     npx vitest run --reporter=json --outputFile="$L/tests1.json" --reporter=default
 say "### gate rc=$GATE"
 exit "$GATE"                           # the script's own exit status is the gate's
@@ -332,8 +347,10 @@ Success here is a finding (the constraint is not enforced). The fix, `engine-str
 ## Generated files and line endings
 
 ```sh
-fresh && { node scripts/generate-research-fixtures.mjs --inventory-only; node --import tsx scripts/capture-collector-golden.ts
-  git status --porcelain && git diff --exit-code; }            # in the throwaway clone, or nothing is run
+fresh && {                             # in the throwaway clone, or nothing is run
+  node scripts/generate-research-fixtures.mjs --inventory-only && node --import tsx scripts/capture-collector-golden.ts &&
+    git diff --exit-code && [ -z "$(git status --porcelain)" ] ||
+    { git status --porcelain; echo "DRIFT, or a generator that failed" >&2; false; }; }
 git -C "$S/clone-autocrlf" ls-files --eol | awk '{print $2}' | sort | uniq -c   # how many files became CRLF
 ```
 
