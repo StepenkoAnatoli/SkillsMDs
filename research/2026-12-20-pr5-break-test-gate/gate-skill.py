@@ -1280,7 +1280,7 @@ if len(lay) == 4:
                                + 'mkclone one 2> /dev/null; echo "rc $?"; ls "$S/one/.git/objects/info/alternates" 2> /dev/null', env=envl, cwd=dl)[1].splitlines()
     more += [one("s5", "git clone -q --shared co shared; CHECKOUT=$PWD/shared"),
              one("s6", 'mkdir -p tpl/hooks; ln -s "$PWD/ghooks/reference-transaction" tpl/hooks/pre-commit; git config --global init.templateDir "$PWD/tpl"'),
-             one("s7", "git config --global --unset init.templateDir; mkdir bin; for t in git sh find readlink mkdir mv ls sort cksum awk date; do "
+             one("s7", "git config --global --unset init.templateDir; mkdir bin; for t in git sh find readlink mkdir mv ls sort cksum awk date mktemp; do "
                        'ln -s "$(command -v $t)" bin/; done; PATH=$PWD/bin')]
     # FB6: a link to what is not built yet, a loop, another name for origin; a failed clone's status; no branch name to hand over
     rc, out = shell("sh", "git clone -q --no-hardlinks co dang; cd dang; git switch -q -c d; mkdir inc; ln -s ../build/gen/x.h inc/x.h; ln -s l1 l2; ln -s l2 l1; "
@@ -1631,9 +1631,15 @@ for v in ("22", "24"):
     for c in ("node", "npm", "npx"):
         write_text(os.path.join(d108, "n" + v, c), f"#!/bin/sh\necho {c} on {v}\n")
         os.chmod(os.path.join(d108, "n" + v, c), 0o755)
-rc, out = shell("sh", (two[0].replace("/opt/node22/bin", d108 + "/n22").replace("... full gate ...", "npm run build && npx vitest run") if two else "false"),
-                env=dict(os.environ, PATH=d108 + "/n24:" + os.environ.get("PATH", os.defpath)))
+os.makedirs(os.path.join(d108, "s22", "clone-node22"))
+line22 = two[0].replace("/opt/node22/bin", d108 + "/n22").replace("... full gate ...", "npm run build && npx vitest run") if two else "false"
+env22 = dict(os.environ, S=os.path.join(d108, "s22"), PATH=d108 + "/n24:" + os.environ.get("PATH", os.defpath))
+rc, out = shell("sh", line22, env=env22, cwd=d108)
 check("another toolchain: every step of the gate runs on it, not the install alone (BT11-H1)", rc == 0 and out.splitlines() == ["node on 22", "npm on 22", "npm on 22", "npx on 22"], f"rc {rc}: {out!r}")
+rc, out = shell("sh", "echo mine > kept; " + line22 + '\necho "rc $?"; ls', env=dict(env22, S=os.path.join(d108, "s22", "none")), cwd=os.path.join(d108, "n22"))
+where = shell("sh", line22.replace("npm run build", "pwd -P"), env=env22, cwd=d108)[1].splitlines()
+check("another toolchain: it installs in its own clone, and nowhere where that is not there (BT12-H4)", bool(two) and not re.search("(?m)^np[mx] on ", out) and "kept" in out.splitlines() and "rc 0" not in out.splitlines()
+      and os.path.realpath(os.path.join(d108, "s22", "clone-node22")) in where, f"{out!r} {where}")
 sv = [b for _, b in blocks if "shim_venv() {" in b]
 write_text(os.path.join(d108, "nothing.py"), "")
 rc, out = shell("sh", "S=$PWD; python3 -m venv --without-pip pv || { echo NO-VENV; exit; }; sp=$(pv/bin/python -c 'import sysconfig; print(sysconfig.get_path(\"purelib\"))'); mkdir sv extra; "
@@ -1658,7 +1664,7 @@ check("the pinned branch: a refused fix is taken out of the clone, and the next 
 zones = [b for _, b in blocks if "date +%z" in b]
 z = shell("sh", zones[0].split("TZ=Pacific/Kiritimati LANG=C")[0], env={k: v for k, v in os.environ.items() if k != "S"})[1].splitlines() if zones else []
 check("text: what did not run is no pass: caches, retries, a zone or a locale the machine lacks; a full restore; the run's own fixes; the user's own checkout; the kit in a clone; a time limit (BT11-H2..H5, BT11-H7, BT11-H10..H12)", z[:1] == ["+1400"] and z[1:2] in (["-0330"], ["-0230"]) and len(z) == 3 and all(x in flat98 for x in (
-    "A result replayed from a cache did not run: switch result caches off for every run, probes included", "`git reset --hard && git clean -ffdx`",
+    "A result replayed from a cache did not run: switch result caches off for every run, probes included", '`git -C "$S/CLONE" reset --hard && git -C "$S/CLONE" clean -ffdx`',
     "the run's own recorded fix commits are no such move", "in the clone the fixes go on, or in one made for it, not in the user's checkout",
     "with the retries that the project configures for its tests switched off", "a missing one is replaced without a word, and its run is NOT PROBED")) and all(x in rec99 for x in (
     "--retry=0 --reporter=json", "look at the user's own checkout too, `find /their/checkout/", 'timeout -k 10 600 "$S/venv-recorder/bin/python"', "So it does where the user has that branch out")), str(z))
@@ -1698,6 +1704,76 @@ shell("sh", "git init -q gated && git -C gated remote add origin x && git -C gat
 IN = os.path.join(d108, "gated")
 gate109 = re.sub(r"(?ms)^step install.*?(?=^(say|printf) .### gate)", 'step one true\n[ -z "$BAD" ] || { rm "$L/gate.log"; mkdir "$L/gate.log"; }\nstep two true\n', gs[0]) if gs and "${L:?" in gs[0] else "exit 9"
 got = [shell("sh", gate109, env=dict(os.environ, L=os.path.join(d108, d), BAD=bad), cwd=IN)[0] for d, bad in (("L1", ""), ("L1", ""), ("L2", "1"), ("none/L3", ""))]
+def two_runs():
+    if not (len(lay) == 4 and gate109 != "exit 9"):
+        return "not in the text"
+    e = dict(envp, S=os.path.join(d108, "s21"), CHECKOUT=os.path.join(d108, "co"), HEAD_SHA="x")
+    os.makedirs(e["S"])
+    said = shell("sh", help108 + 'echo "$TMPDIR"; : > "$TMPDIR/left"\n' + help108 + 'echo "$TMPDIR"; ls -A "$TMPDIR"', env=e, cwd=d108)[1].splitlines()
+    said = [x for x in said if not x.startswith("find: ")]  # the checkout has a link loop by now
+    leaves = gate109.replace("step one true", """step one sh -c '[ ! -e "$TMPDIR/left" ] && echo x > "$TMPDIR/left"'""")
+    rcs = [shell("sh", leaves, env=dict(os.environ, TMPDIR=os.path.join(e["S"], "tmp"), L=os.path.join(d108, "L21-" + i), BAD=""), cwd=IN)[0] for i in "ab"]
+    return len(said) == 2 and said[0] != said[1] and all(x.startswith(e["S"] + "/tmp/") for x in said) and rcs == [0, 0] or f"{said} {rcs}"
+said21 = two_runs()
+check("runs: what one run leaves in the temporary directory is not there for the next, nor for a shell that reads the layout again (BT12-H1)", said21 is True, str(said21))
+shell("sh", "git init -q g7 && cd g7 && git config user.name U && git config user.email u@u && git commit -q --allow-empty -m 1 && git remote add origin x && git remote set-url --push origin no-push && echo x > new", cwd=d108)
+top7 = shell("sh", gs[0].split("step prepare")[0].replace("npm ci", "echo ran ci") if gs else "false", env=dict(os.environ, L=os.path.join(d108, "L7")), cwd=os.path.join(d108, "g7"))[1].splitlines()
+head7 = shell("sh", "git rev-parse HEAD; cd -P . && pwd", cwd=os.path.join(d108, "g7"))[1].splitlines()
+log7 = os.path.join(d108, "L7", "install.log")
+check("the gate script: its log names the commit, the changed files and the directory, and its install has a cache of the run's (BT12-H7, BT12-H8)", bool(top7) and re.sub(" +", " ", top7[0]) == f"### commit {head7[0]}, 1 files changed, in {head7[1]}"
+      and os.path.isfile(log7) and read_text(log7).split() == ["ran", "ci", "--cache", os.path.join(d108, "L7") + "/../npm-cache"], f"{top7} {head7}")
+restore = re.search(r"or restore your clone with `([^`]*clean -ffdx)`", flat98)
+shell("sh", "git init -q co3 && cd co3 && git config user.name U && git config user.email u@u && echo .env > .gitignore && echo a > a && git add . && git commit -q -m 1 && mkdir ../s3 && git clone -q . ../s3/probe; "
+            "for d in . ../s3/probe; do echo s > $d/.env; echo edit >> $d/a; echo n > $d/new; done", cwd=d108)
+out = shell("sh", "{ " + (restore[1].replace("CLONE", "probe") if restore else "false") + "; } > /dev/null; ls -A; cat a; echo --; ls -A ../s3/probe; cat ../s3/probe/a", env=dict(os.environ, S=os.path.join(d108, "s3")), cwd=os.path.join(d108, "co3"))[1]
+check("a restore names the clone: run in the user's checkout it takes nothing there (BT12-H3)", out.split() == [".env", ".git", ".gitignore", "a", "new", "a", "edit", "--", ".git", ".gitignore", "a", "a"], out)
+flaky = [b for _, b in blocks if "--sequence.shuffle" in b]
+write_text(os.path.join(d108, "npxbin", "npx"), """#!/bin/sh
+echo "$*" >> "$SEEN"; out=; for a; do case $a in --outputFile=*) out=${a#*=} ;; esac; done
+[ -n "$out" ] || exit 0
+s=passed r=0; case $out in *3.json|*6.json|*9.json) s=failed r=1 ;; esac
+printf '{"numTotalTests":1,"numPassedTests":0,"numFailedTests":%s,"testResults":[{"name":"%s/a.test.ts","status":"%s","assertionResults":[{"fullName":"flaky","status":"%s"}]}]}' "$r" "$PWD" "$s" "$s" > "$out"
+exit $r
+""")
+os.makedirs(os.path.join(d108, "s23"))
+write_text(os.path.join(d108, "s23", "summarize.py"), summ[0] if summ else "")
+env23 = dict(os.environ, S=os.path.join(d108, "s23"), L=os.path.join(d108, "L23"), SEEN=os.path.join(d108, "seen"), PATH=os.path.join(d108, "npxbin") + ":" + os.environ.get("PATH", os.defpath))
+out = [shell("sh", flaky[0] if flaky else "false", env=env23, cwd=d108)[1]]
+os.makedirs(os.path.join(d108, "L24"))
+write_text(os.path.join(d108, "L24", "fail1.txt"), "b::old\n")
+out.append(shell("sh", flaky[0] if flaky else "false", env=dict(env23, L=os.path.join(d108, "L24")), cwd=d108)[1])
+seen = read_text(os.path.join(d108, "seen")).splitlines() if os.path.isfile(os.path.join(d108, "seen")) else []
+check("order and flakiness: no configured retry, each failure counted in as many runs as it was in, and no count from another run's files (BT12-H5, BT12-H6)", "3 a.test.ts::flaky" in [l.strip() for l in out[0].splitlines()] and "b::old" not in out[1]
+      and len(seen) >= 12 and all("--retry=0" in l for l in seen), f"{out} {seen}")
+rec23 = re.findall(r"(?ms)^```bash\n(RUN=baseline.*?)^```", text["references/probe-recipes.md"])
+os.makedirs(os.path.join(d108, "s25", "venv-recorder", "bin"))
+write_text(os.path.join(d108, "s25", "startup_check.py"), "")
+got25 = []
+for body in ("exec sleep 30", "exit 1"):
+    write_text(os.path.join(d108, "s25", "venv-recorder", "bin", "python"), "#!/bin/sh\n" + body + "\n")
+    os.chmod(os.path.join(d108, "s25", "venv-recorder", "bin", "python"), 0o755)
+    got25.append(shell("bash", "shim_venv() { echo rec; }\n" + (rec23[0].replace("timeout -k 10 600", "timeout -k 1 1") if rec23 else ""), env=dict(os.environ, S=os.path.join(d108, "s25")), cwd=d108)[1])
+check("recorder: a run that the time limit cut short says so, and one that failed does not (BT12-H2)", len(rec23) == 1 and "tests exit 124" in got25[0] and "CUT SHORT by the time limit" in got25[0] and got25[1].endswith("tests exit 1") and "CUT SHORT" not in got25[1], str(got25))
+kit = [b for _, b in md_code(text["references/fetchproof.md"])]
+write_text(os.path.join(d108, "npxbin", "node"), """#!/bin/sh
+case $1 in */new-project.mjs) mkdir -p "$2/research/raw" ;; */decompose.mjs) echo m > research/MAP.md; echo l > research/raw/.fetches.jsonl ;; esac
+""")
+for c in ("npx", "node"):
+    os.chmod(os.path.join(d108, "npxbin", c), 0o755)
+shell("sh", "git init -q co4 && cd co4 && git config user.name U && git config user.email u@u && git commit -q --allow-empty -m 1 && mkdir ../s4 && git clone -q . ../s4/clone-fix && cd ../s4/clone-fix && "
+            "git config user.name U && git config user.email u@u; cd ../../co4; echo half > wip; git add wip", cwd=d108)
+for b in (b for b in kit if "FETCHPROOF_HOME" in b or "git add docs/research/" in b):  # a shell each, all started in the checkout
+    shell("sh", "export FETCHPROOF_HOME=/k; " + b.replace("/path/to/Fetchproof/fetchproof", "/k").replace("docs/research/<project>", "docs/research/$(date +%F)-break-test-external-facts"),
+          env=dict(env23, S=os.path.join(d108, "s4")), cwd=os.path.join(d108, "co4"))
+out = shell("sh", "git status --porcelain; git log --format=%s; cd ../s4/clone-fix; git log --format=%s --name-only", cwd=os.path.join(d108, "co4"))[1].splitlines()
+check("fetchproof.md: from the user's checkout, the kit's project and its commit go to the clone, and their staged file stays theirs (BT12-H12)", out[:4] == ["A  wip", "1", "research: <topic>", ""]
+      and [l.rsplit("/", 1)[-1] for l in out[4:]] == ["MAP.md", ".fetches.jsonl", "1"], str(out))
+os.makedirs(os.path.join(d108, "bare"))
+loose = [b for _, b in blocks if re.match(r'cd "\$(S|\{S:\?\})" && ', b)]
+out = [shell("sh", b, env={k: v for k, v in os.environ.items() if k != "S"}, cwd=os.path.join(d108, "bare"))[1] for b in loose]
+check("prctl shim and errno0: with S unset nothing is written where the shell is (BT12-H13)", len(loose) == 2 and os.listdir(os.path.join(d108, "bare")) == [] and all("Traceback" not in o for o in out), f"{len(loose)} {os.listdir(os.path.join(d108, 'bare'))} {out}")
+check("text: ENOTDIR of the bare HOME, the run's own fixes at the end check, retries off for the order runs (BT12-H6, BT12-H10, BT12-H11)", "with the project's retries switched off, as in probe 7" in flat98 and all(x in rec99 for x in (
+    "A read there answers ENOTDIR, where a missing home answers ENOENT", "log --format=%H HEAD_SHA..BRANCH` lists the recorded fix commits and nothing else")), "not in the text")
 head110 = shell("sh", "(" + gate109.replace("step two true", "sleep 0.2; step two true; step three false") + ") | head -1", env=dict(os.environ, L=os.path.join(d108, "L4"), BAD=""), cwd=IN)
 got += [read_text(os.path.join(d108, "L4", "gate.log")).splitlines()[-3:] if os.path.isfile(os.path.join(d108, "L4", "gate.log")) else head110]
 check("the gate script: a run whose log cannot be written, or that has another run's, is not green; a reader that stops does not stop it (R108-P3-F1, FB10-F2)", got == [0, 2, 1, 2, ["### three: false", "### three rc=1", "### gate rc=1"]], str(got))
