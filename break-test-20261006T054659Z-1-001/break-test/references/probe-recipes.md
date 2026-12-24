@@ -2,7 +2,7 @@
 
 <!-- Modified by Fetchproof on 2026-10-20: the kit's old name, Research-Kit, is Fetchproof here, as are the paths and variables that spelled it (ADR-0186). Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
 
-Shell recipes. Those before "Pinning the commit under test" were run, as written here, during the skill's first complete run (MoonAliza, Linux container, 2026-10-03), except three parts changed on 2026-12-02 after a review: the session layout's install line; the gate script, which now runs every step and exits nonzero when any step fails (and, since 2026-12-23, when its log cannot be written); and the offline probe's control, which now stops the run when the network is reachable; and except `layout.sh` and the fix branch's commands under "Session layout", the count comparison under "Order and flakiness", `summarize.py`'s names for files and the pinned-branch setup's fix commands, added on 2026-12-22 and -23 and run as written then, and what break test 12 of this skill's own pull request changed, on 2026-12-24 (a temporary directory for each run, the order and flakiness loop, the other toolchain's line, the recorder's time limit). The three after it are generalized from the second run's scripts (Holdshort, 2026-12-01 and -02); each was run as written in a Linux container on 2026-12-02, as a smoke test, not against every edge case: the pinning recipe against a live pull request and with its API answers made to fail or differ; the shim and its check with tests started directly and through `make`, a worker started with `-S`, two roles one start fits, too few starts for a role's count, a console script, a failing test under `set -e`, the neutral shim, a shim that kept an API and no fresh directory; the recorder with a test that signals a child, a missing pid, signal 0, an object whose integer value changes between conversions and an argument that is not an integer, from a forked child, from a signal handler during its own calls, and with its log unopenable. Adapt names and runners to the project; keep the shape. `$S` is one absolute scratch directory outside the checkout that holds every throwaway clone, cache and log.
+Shell recipes. Those before "Pinning the commit under test" were run, as written here, during the skill's first complete run (MoonAliza, Linux container, 2026-10-03), except three parts changed on 2026-12-02 after a review: the session layout's install line; the gate script, which now runs every step and exits nonzero when any step fails (and, since 2026-12-23, when its log cannot be written); and the offline probe's control, which now stops the run when the network is reachable; and except `layout.sh` and the fix branch's commands under "Session layout", the count comparison under "Order and flakiness", `summarize.py`'s names for files and the pinned-branch setup's fix commands, added on 2026-12-22 and -23 and run as written then, and what break test 12 of this skill's own pull request changed, on 2026-12-24 (a temporary directory for each run, the order and flakiness loop, the other toolchain's line, the recorder's time limit), and what break test 13 and the reviews after it changed (`fresh`, the clone's mark, the CI lines, the offline block's home directory). The three after it are generalized from the second run's scripts (Holdshort, 2026-12-01 and -02); each was run as written in a Linux container on 2026-12-02, as a smoke test, not against every edge case: the pinning recipe against a live pull request and with its API answers made to fail or differ; the shim and its check with tests started directly and through `make`, a worker started with `-S`, two roles one start fits, too few starts for a role's count, a console script, a failing test under `set -e`, the neutral shim, a shim that kept an API and no fresh directory; the recorder with a test that signals a child, a missing pid, signal 0, an object whose integer value changes between conversions and an argument that is not an integer, from a forked child, from a signal handler during its own calls, and with its log unopenable. Adapt names and runners to the project; keep the shape. `$S` is one absolute scratch directory outside the checkout that holds every throwaway clone, cache and log.
 
 ## Session layout
 
@@ -21,13 +21,19 @@ FROM=$CHECKOUT  # what clones are made from: "$S/clone", the host's clone, inste
 export CI="${CI:-true}"  # as CI has it: without it vitest, for one, writes a missing snapshot and passes
 newtmp() { nt_d=$(mktemp -d "${S:?}/tmp/XXXXXX") && TMPDIR=$nt_d && export TMPDIR; }
 fresh() {  # fresh && RUN, before each run of tests or generators: what one run left can let the next pass. It stops outside
-  # a clone of this run, makes a new temporary directory, and names what was written in the clone since it was last called
-  [ "$(git remote get-url --push origin 2> /dev/null)" = no-push ] ||
-    { echo "NOT IN A CLONE of this run: nothing was run" >&2; return 1; }
-  fr_m=$(git rev-parse --absolute-git-dir)/break-test-ran
-  [ ! -e "$fr_m" ] || (cd "$(git rev-parse --show-toplevel)" && find . -name .git -prune -o ! -type d -cnewer "$fr_m" -print |
-    awk 'NR < 4 { f = f " " $0 } END { if (NR) print "LEFT IN THE CLONE by the last run: " NR " files:" f }' >&2)
-  newtmp && : > "$fr_m"
+  # a clone of the run, names what the runs so far left in the clone, and makes a new temporary directory
+  fr_t=$(git rev-parse --show-toplevel 2> /dev/null) && [ "$(cat "$fr_t/.git/break-test-clone" 2> /dev/null)" = "$fr_t" ] ||
+    { echo "NOT IN A CLONE of this run: nothing was run" >&2; return 1; }  # settle's mark: a clone's own path
+  fr_m=$fr_t/.git/break-test-ran
+  if [ -e "$fr_m" ]; then
+    (cd "$fr_t" && find . -name .git -prune -o ! -type d -cnewer "$fr_m" -print) >> "$fr_m.left" &&  # added to the list,
+      (cd "$fr_t" && sort -u "$fr_m.left" | while IFS= read -r f; do  # which loses only what is not there any more
+        { [ ! -e "$f" ] && [ ! -L "$f" ]; } || printf '%s\n' "$f"; done) > "$fr_m.now" && mv "$fr_m.now" "$fr_m.left" ||
+      { echo "The clone could not be searched for what the last run left: nothing was run" >&2; return 1; }
+    [ ! -s "$fr_m.left" ] || { echo "LEFT IN THE CLONE by the runs so far (each file: $fr_m.left), files in each directory:"
+      sed 's#/[^/]*$##' "$fr_m.left" | sort | uniq -c | awk 'NR <= 40; END { if (NR > 40) print NR - 40, "more directories" }'; } >&2
+  fi
+  true > "$fr_m" && newtmp
 }
 mkdir -p "$S/tmp" "$S/logs" && newtmp ||
   { echo "NO LAYOUT: no temporary directory in $S/tmp" >&2; return 1 2> /dev/null || exit 1; }
@@ -63,7 +69,8 @@ settle() (  # settle DIR: a clone, at the commit it is for, made safe to set up:
   cd "$1" && { ! git config core.hooksPath > /dev/null ||  # a global hooks directory is the checkout's too: its own instead
     git config core.hooksPath "$(git rev-parse --absolute-git-dir)/hooks"; } &&
   [ ! -e "$(git rev-parse --git-path objects/info/alternates)" ] && leadsout . &&
-  git remote set-url --push origin no-push  # a push from here must not reach the checkout, or the host; the gate asks for it
+  git remote set-url --push origin no-push &&  # a push from here must not reach the checkout, or the host
+  git rev-parse --show-toplevel > .git/break-test-clone  # the mark that the gate and `fresh` ask for: no checkout has it
 )
 mkclone() {  # mkclone NAME [git clone's options]: a clone of $FROM at $S/NAME, at $HEAD_SHA, sharing no git state
   mk_n=$1; shift
@@ -176,7 +183,7 @@ Record in the report that the environment lacked the version and that it was ins
 One script runs the gate and leaves a per-step log and exit code, so the same command serves baseline, probes and the final check.
 
 ```sh
-[ "$(git remote get-url --push origin 2> /dev/null)" = no-push ] ||  # as mkclone, or settle, leaves each clone
+[ "$(cat .git/break-test-clone 2> /dev/null)" = "$(pwd -P)" ] ||  # as mkclone, or settle, marks each clone, at its top
   { echo "NOT IN A CLONE of this run: nothing was run" >&2; exit 2; }
 : "${L:?set it to a directory under \$S/logs that is not there yet}"
 mkdir "$L" || exit 2                   # new: no earlier run's log in it
@@ -189,12 +196,14 @@ step() { name=$1; shift; say "### $name: $*"
   rc=0; "$@" > "$L/$name.log" 2>&1 || rc=$?; say "### $name rc=$rc"
   [ "$rc" = 0 ] || GATE=1; }           # every step runs and is logged; any failure fails the gate
 say "### commit $(git rev-parse HEAD), $(git status --porcelain | wc -l) files changed, in $PWD"
+m=.git/break-test-ran; [ ! -e $m ] || { say "### NOT A NEW CLONE: tests ran here before; a pass can rest on what they left"
+  find . -name .git -prune -o ! -type d -cnewer $m -print >> $m.left || GATE=1; }  # for the list of `fresh`
 step install   npm ci --cache "$L/../npm-cache"   # not the user's cache, which can have what the registry no longer gives
 step prepare   node scripts/prepare-fetchproof.mjs
 step typecheck npm run typecheck
 step lint      npm run lint
 step build     npm run build
-: > "$(git rev-parse --git-dir)/break-test-ran"  # `fresh` names what is written in the clone from here on
+true > $m                              # `fresh` names what is written in the clone from here on
 step test1     npx vitest run --reporter=json --outputFile="$L/tests1.json" --reporter=default
 say "### gate rc=$GATE"
 exit "$GATE"                           # the script's own exit status is the gate's
@@ -282,7 +291,7 @@ fresh && TZ=Pacific/Kiritimati LANG=C LC_ALL=C npx vitest run
 fresh && TZ=America/St_Johns LANG=de_DE.UTF-8 LC_ALL=de_DE.UTF-8 npx vitest run
 # HOME below a file: not even root can make it. A read there answers ENOTDIR, where a missing home answers ENOENT: a
 # failure that a HOME which is only absent does not give is this probe's own. TMPDIR stays, or the tests write in /tmp
-fresh && env -i PATH="$PATH" TMPDIR="$TMPDIR" HOME="${S:?}/layout.sh/none" npx vitest run
+fresh && env -i PATH="$PATH" TMPDIR="$TMPDIR" CI="$CI" HOME="${S:?}/layout.sh/none" npx vitest run
 fresh && ( ulimit -n 256; NODE_OPTIONS=--max-old-space-size=512 npx vitest run )
 ```
 
@@ -300,12 +309,13 @@ fcntl.ioctl(s, SIOCSIFFLAGS, struct.pack('16sh', b'lo', flags | IFF_UP))
 ```
 
 ```sh
-# an empty home directory: a download that an earlier run kept in ~/.cache would hide here. A tool of yours that lives in
-# your home directory then fails for the probe's reason
-fresh && HOME="$TMPDIR" unshare -rn bash -c "python3 $S/lo-up.py || exit 2
+fresh && ( export HOME="$TMPDIR" XDG_CACHE_HOME="$TMPDIR/.cache"  # new: a download that an earlier run kept would hide here.
+# Where the install step keeps things at home (Go, Cargo, Maven, a browser for the tests), run it again at this line, while
+# still online: without them, or without a tool of yours that lives at home, the run fails for the probe's reason
+unshare -rn bash -c "python3 $S/lo-up.py || exit 2
   command -v curl >/dev/null || { echo 'NOT PERFORMED: no curl for the control'; exit 2; }
   if curl -sS --max-time 5 https://registry.npmjs.org/ >/dev/null 2>&1; then echo 'NOT PERFORMED: the network is reachable'; exit 2; fi
-  echo offline; node scripts/prepare-fetchproof.mjs && npx vitest run --reporter=json --outputFile=$OUT"
+  echo offline; node scripts/prepare-fetchproof.mjs && npx vitest run --reporter=json --outputFile=$OUT" )
 ```
 
 The `curl` line is the control that the probe is actually offline: if it reaches the registry, nothing else runs. `npm ci --offline --cache "$S/emptycache"` fails for every project (`EAI_AGAIN`) and is not informative; what matters is whether provisioning and tests work once dependencies are installed.
@@ -1305,8 +1315,8 @@ them, so 7 and 4 on a Python whose `import ctypes` keeps a descriptor open, as u
 negative descriptor is let through; under `setpriv --no-new-privs` the last line ends `no_new_privs: True set here:
 False`. Started with the descriptor after those three already open (a parent can leave one so), it stops with `NOT
 PROBED: descriptor N, the next after [...], was open already`, exit 1, before the filter. Each such answer is worth a
-hypothesis wherever code observes its own state through a call: a readback, its own pid, a directory listing, its uid (`errno0` cannot give those that take no argument, a pid or a uid: it looks at
-the first argument).
+hypothesis wherever code observes its own state through a call: a readback, its own pid, a directory listing, its uid (`errno0` cannot be relied on for those that take no argument, a pid or a uid:
+it looks at the first argument, and answers by what is left in it).
 Look for an observation the kernel makes without an answer the policy picks, such as a path through `/proc/self`, or an
 entry the code knows must be listed.
 
