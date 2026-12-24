@@ -1837,7 +1837,7 @@ for x in "ab":
 check("the gate script: a mark that cannot be made fails the gate (R122-P3-F1)", ["### gate rc=0" in got37[0], "### gate rc=1" in got37[1], "### test1 rc=0" in got37[1], "### .git/break-test-ran could not be made" in got37[1]] == [True] * 4, str(got37))
 check("text: what the list of leftovers shows and where it is whole, a clone with its install alone for the offline probe (FB23-F1)", "it prints the number of files under each top entry, then the directories, and the name of the file that lists them all, to be read where the print was cut" in flat98
       and "Use a clone that has had its install and nothing else" in rec99, "")
-shell("sh", "git init -q odd40 && cd odd40 && git remote add origin x && git remote set-url --push origin no-push && git rev-parse --show-toplevel > .git/break-test-clone && echo x > gone && echo x > kept && git add . && "
+shell("sh", "git init -q odd40 && cd odd40 && git remote add origin x && git remote set-url --push origin no-push && git rev-parse --show-toplevel > .git/break-test-clone && echo x > gone && echo x > kept && echo ign/ > .gitignore && git add . && "
             "git config user.name U && git config user.email u@u && git commit -q -m 1", env=s31, cwd=d108)
 out40 = shell("sh", FRESH + "fresh && echo x > atonce; mkdir -p empty nested/.git; echo x > nested/.git/left; rm gone; fresh; cat .git/break-test-ran.left", env=s31, cwd=os.path.join(d108, "odd40"))[1].splitlines()
 check("fresh: an empty directory, a committed file that is gone, a file in another repository's .git and one written right after the mark are named (BT14-H6, BT14-H7, BT14-H10, R123-P1-F1)", {"./atonce", "./empty", "./nested/.git/left", "gone"} <= set(out40) and not {"./kept", "./nested"} & {l for l in out40 if not l.startswith(" ")}, str(out40))
@@ -1846,25 +1846,34 @@ was41 = tempfile.mkdtemp(prefix="btgate-", dir="/tmp")
 write_text(os.path.join(was41, "old"), "")
 shell("sh", "sleep 0.05; true > started; sleep 0.05", env=s31, cwd=s31["S"])
 write_text(os.path.join(was41, "new"), "")
+os.makedirs(os.path.join(was41, "empty"))
 write_text(os.path.join(s31["S"], "own"), "")
 said41 = shell("sh", outf + "outside", env=s31, cwd=d108)[1].splitlines()
+none41 = shell("sh", outf + "outside", env=dict(s31, S="/nonexistent"), cwd=d108)
+os.rmdir(os.path.join(was41, "empty"))
 for x in ("old", "new"):
     os.remove(os.path.join(was41, x))
 os.rmdir(was41)
 check("outside: what the run's user wrote in /tmp since the run began is named, not what was there, nor what is in the scratch directory (BT14-H1)", was41 + "/new" in said41 and was41 + "/old" not in said41 and s31["S"] + "/own" not in said41, str([l for l in said41 if "btgate-" in l or l.startswith(s31["S"])]))
-write_text(os.path.join(d108, "npxbin", "node"), "#!/bin/sh\necho ran >> \"$RAN\"; case $GEN in fail) exit 1 ;; new) echo x > new.json ;; drift) echo two > kept ;; esac\n")
+check("outside: an empty directory made at a fixed place is named, and a run whose start is not on record is said, not passed over (R124-P1-F1, R124-P2-F1)", was41 + "/empty" in said41 and none41[0] == 1 and "NOT LOOKED AT" in none41[1], f"{none41}")
+write_text(os.path.join(d108, "npxbin", "node"), "#!/bin/sh\necho ran >> \"$RAN\"; case $GEN in fail) exit 1 ;; new) echo x > new.json ;; drift) echo two > kept ;; ign) mkdir -p ign; echo x > ign/out ;; esac\n")
 got42 = []
 for x, d in (("fail", "odd40"), ("new", "odd40"), ("drift", "odd40"), ("same", "odd40"), ("drift", "co31")):
     shell("sh", "git checkout -q -- . 2> /dev/null; git clean -ffdxq", env=s31, cwd=os.path.join(d108, "odd40"))
     ran42 = os.path.join(d108, "ran42-" + str(len(got42)))
     got42.append((shell("sh", FRESH + (made[0].split("git -C ")[0] if made else "") + '\nexit "$?"', env=dict(s31, GEN=x, RAN=ran42), cwd=os.path.join(d108, d))[0] != 0, os.path.exists(ran42)))
 check("generated files: a generator that fails, or writes a new file, is no pass; outside a clone neither it nor git runs (BT14-H2)", got42 == [(True, True), (True, True), (True, True), (False, True), (True, False)], str(got42))
-again43 = re.search(r"clone the fix, not the head under test: `([^`]*)`", rec99)
+shell("sh", "git checkout -q -- .; git clean -ffdxq", env=s31, cwd=os.path.join(d108, "odd40"))
+out44 = shell("sh", FRESH + (made[0].split("git -C ")[0] if made else "false"), env=dict(s31, GEN="ign", RAN=os.path.join(d108, "ran44")), cwd=os.path.join(d108, "odd40"))
+check("generated files: what a generator writes where git ignores it is named, and is no drift; the block's status is the check's own (R124-P3-F1)", out44[0] == 0 and "WRITTEN, BUT IGNORED: ./ign/out" in out44[1].splitlines() and "DRIFT" not in out44[1] and len(made) == 1 and "ls-files --eol" not in made[0], str(out44))
+again43 = re.search(r"clone the fix, once it is committed, not the head under test: `([^`]*)`", rec99)
 got43 = shell("sh", help108 + 'mkclone clone-fix && cd "$S/clone-fix" && git config user.name U && git config user.email u@u && git commit -q --allow-empty -m fix && cd "$S"; '
               + (again43[1] if again43 else "false") + "; for c in clone-fix clone-recheck; do git -C $c log -1 --format=%s; done", env=s31, cwd=s31["S"])[1].splitlines() if len(lay) == 4 else []
 check("session layout: the clone that a fix's pass is tried in again has the fix (BT14-H3)", got43[-2:] == ["fix", "fix"], str(got43))
 check("text: fixed places, the gate script without fresh, what changed and by whom, a step left out of the gate (BT14-H1, BT14-H4, BT14-H5, BT14-H8)", all(x in flat98 for x in ("Nor are fixed places outside the clone (`/tmp/x`, a local service's data): search the tests for them", "a later install and your own edits show too", "(but for what section 1 leaves out)"))
       and "before each run of tests or generators but the gate script's" in rec99 and "\noutside\n```" in text["references/probe-recipes.md"], "")
+out45 = shell("sh", help108 + 'cd "$S/clone-fix" && echo more > uncommitted; cd "$S"; mv clone-recheck was-recheck; ' + (again43[1] if again43 else "true") + '; echo "rc $?"; ls -d clone-recheck', env=s31, cwd=s31["S"])[1] if len(lay) == 4 else ""
+check("session layout: a fix that is not committed is not taken for one in the clone it is tried in again (FB25-F2)", "rc 1" in out45.splitlines() and "NO RECHECK" in out45 and "\nclone-recheck" not in "\n" + out45, out45)
 rec23 = re.findall(r"(?ms)^```bash\n(RUN=baseline.*?)^```", text["references/probe-recipes.md"])
 os.makedirs(os.path.join(d108, "s25", "venv-recorder", "bin"))
 write_text(os.path.join(d108, "s25", "startup_check.py"), "")
