@@ -2,7 +2,7 @@
 
 <!-- Modified by Fetchproof on 2026-10-20: the kit's old name, Research-Kit, is Fetchproof here, as are the paths and variables that spelled it (ADR-0186). Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
 
-Shell recipes. Those before "Pinning the commit under test" were run, as written here, during the skill's first complete run (MoonAliza, Linux container, 2026-10-03), except three parts changed on 2026-12-02 after a review: the session layout's install line; the gate script, which now runs every step and exits nonzero when any step fails (and, since 2026-12-23, when its log cannot be written); and the offline probe's control, which now stops the run when the network is reachable; and except `layout.sh` and the fix branch's commands under "Session layout", the count comparison under "Order and flakiness", `summarize.py`'s names for files and the pinned-branch setup's fix commands, added on 2026-12-22 and -23 and run as written then, and what break test 12 of this skill's own pull request changed, on 2026-12-24 (a temporary directory for each run, the order and flakiness loop, the other toolchain's line, the recorder's time limit), and what break tests 13 and 14 and the reviews after them changed (`fresh`, `outside`, the generated-files block, how to clone a fix, the clone's mark, the CI lines, the offline block's home directory). The three after it are generalized from the second run's scripts (Holdshort, 2026-12-01 and -02); each was run as written in a Linux container on 2026-12-02, as a smoke test, not against every edge case: the pinning recipe against a live pull request and with its API answers made to fail or differ; the shim and its check with tests started directly and through `make`, a worker started with `-S`, two roles one start fits, too few starts for a role's count, a console script, a failing test under `set -e`, the neutral shim, a shim that kept an API and no fresh directory; the recorder with a test that signals a child, a missing pid, signal 0, an object whose integer value changes between conversions and an argument that is not an integer, from a forked child, from a signal handler during its own calls, and with its log unopenable. Adapt names and runners to the project; keep the shape. `$S` is one absolute scratch directory outside the checkout that holds every throwaway clone, cache and log.
+Shell recipes. Those before "Pinning the commit under test" were run, as written here, during the skill's first complete run (MoonAliza, Linux container, 2026-10-03), except three parts changed on 2026-12-02 after a review: the session layout's install line; the gate script, which now runs every step and exits nonzero when any step fails (and, since 2026-12-23, when its log cannot be written); and the offline probe's control, which now stops the run when the network is reachable; and except `layout.sh` and the fix branch's commands under "Session layout", the count comparison under "Order and flakiness", `summarize.py`'s names for files and the pinned-branch setup's fix commands, added on 2026-12-22 and -23 and run as written then, and what break test 12 of this skill's own pull request changed, on 2026-12-24 (a temporary directory for each run, the order and flakiness loop, the other toolchain's line, the recorder's time limit), and what break tests 13 to 15 and the reviews after them changed (`fresh`, `outside`, `newhome`, `recheck`, clones alone in a directory, the generated-files block, the clone's mark and the gate's, the CI lines, the offline block's home directory). The three after it are generalized from the second run's scripts (Holdshort, 2026-12-01 and -02); each was run as written in a Linux container on 2026-12-02, as a smoke test, not against every edge case: the pinning recipe against a live pull request and with its API answers made to fail or differ; the shim and its check with tests started directly and through `make`, a worker started with `-S`, two roles one start fits, too few starts for a role's count, a console script, a failing test under `set -e`, the neutral shim, a shim that kept an API and no fresh directory; the recorder with a test that signals a child, a missing pid, signal 0, an object whose integer value changes between conversions and an argument that is not an integer, from a forked child, from a signal handler during its own calls, and with its log unopenable. Adapt names and runners to the project; keep the shape. `$S` is one absolute scratch directory outside the checkout that holds every throwaway clone, cache and log.
 
 ## Session layout
 
@@ -20,8 +20,12 @@ case $S,$CHECKOUT in /?*,/?*) [ -d "$CHECKOUT" ] ;; *) false ;; esac ||  # an un
 FIX= FROM=$CHECKOUT  # what clones are made from: "$S/clone", the host's clone, instead where the checkout lacks that head
 export CI="${CI:-true}"  # as CI has it: without it vitest, for one, writes a missing snapshot and passes
 newtmp() { nt_d=$(mktemp -d "${S:?}/tmp/XXXXXX") && TMPDIR=$nt_d && export TMPDIR; }
-# newhome: an empty home, in ( ) and after fresh
-newhome() { unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME; export HOME="$TMPDIR" XDG_CACHE_HOME="$TMPDIR/.cache"; }
+newhome() {  # (newhome && RUN), in ( ): an empty home, for a JVM too, which asks the account for its home, not HOME.
+  # XDG_RUNTIME_DIR stays: it leads to services of yours (a rootless Docker), which a run can need
+  nh_d=$(mktemp -d "${S:?}/tmp/home.XXXXXX") && unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME &&
+    export HOME="$nh_d" XDG_CACHE_HOME="$nh_d/.cache" &&
+    export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }-Duser.home='$nh_d'"
+}
 fresh() {  # fresh && RUN, before each run of tests or generators but the gate script's: what one run left can let the next
   # pass. It stops outside a clone of the run, names what changed there since the first run, and makes a new TMPDIR.
   # It does not see an ignored file that is gone, what is in the clone's .git (a tag, a hook), or what is beside the clone
@@ -86,19 +90,24 @@ mkclone() {  # mkclone NAME [git clone's options]: a clone of $FROM at $S/NAME, 
   # is one alone in its directory, as a new checkout is: what a run writes to ../ is there for every clone directly in $S
   mk_n=$1; shift
   [ ! -e "$S/$mk_n" ] || { echo "NO CLONE: $S/$mk_n is there already, checked or not: remove it first, unless it holds commits not handed over" >&2; return 1; }
+  case $mk_n in */*) mkdir "$S/${mk_n%/*}" ||  # what is there already is no empty directory for it to be alone in
+    { echo "NO CLONE: $S/${mk_n%/*} must be a new directory: take another name" >&2; return 1; } ;; esac
   git -c core.hooksPath=/dev/null clone -q --origin origin --no-checkout --no-hardlinks --dissociate "$@" "$FROM" "$S/$mk_n" &&
     { git -C "$S/$mk_n" cat-file -e "$HEAD_SHA^{commit}" 2> /dev/null ||  # a head no branch there leads to
       git -C "$S/$mk_n" -c core.hooksPath=/dev/null fetch -q --no-tags "${FIX:-$FROM}" "$HEAD_SHA"; } &&
+    { mk_x=$S/$mk_n/.git/info/exclude; [ ! -e "$mk_x" ] || true > "$mk_x"; } &&  # your git template's ignore rules: CI has none
     git -C "$S/$mk_n" -c core.hooksPath=/dev/null switch -q --detach "$HEAD_SHA" && settle "$S/$mk_n" && return
   [ ! -e "$S/$mk_n" ] || mv "$S/$mk_n" "$S/$mk_n.rejected.$$"  # out of the way of every later step
   echo "NO CLONE: $S/$mk_n was not made, or was rejected: run nothing in it" >&2; return 1
 }
-recheck() (  # recheck REPO: a new clone at the last commit of REPO's $B, alone in its directory; in ( ), so that later clones
-  # are still of the head under test. It is made from $FROM, as the others are, so it has the same origin/main
-  FIX=$1; HEAD_SHA=$(git -C "$FIX" rev-parse --verify -q "refs/heads/$B^{commit}") || { echo "NO RECHECK: no $B in $FIX" >&2; exit 1; }
+recheck() (  # recheck REPO [git clone's options]: a new clone at the last commit of REPO's $B, alone in its directory;
+  # in ( ), so that later clones are still of the head under test. It is made from $FROM, as the others are, so it has
+  # the same origin/main
+  FIX=$1; shift
+  HEAD_SHA=$(git -C "$FIX" rev-parse --verify -q "refs/heads/$B^{commit}") || { echo "NO RECHECK: no $B in $FIX" >&2; exit 1; }
   [ "$FIX" = "$CHECKOUT" ] || { st=$(git -C "$FIX" status --porcelain --untracked-files=normal) && [ -z "$st" ]; } ||
     { printf '%s\n' "$st" "NO RECHECK: $FIX has these uncommitted files, or could not be read" >&2; exit 1; }
-  n=recheck-$(git -C "$FIX" rev-parse --short "$HEAD_SHA")/clone && mkclone "$n" && echo "recheck in $S/$n"
+  n=recheck-$(git -C "$FIX" rev-parse --short "$HEAD_SHA")/clone && mkclone "$n" "$@" && echo "recheck in $S/$n"
 )
 ```
 
@@ -146,12 +155,12 @@ mkclone clone-fix && cd "$S/clone-fix" && git switch -q -c "$B" && git log -1 --
 A later shell goes back to that clone with `cd`, not with `mkclone`. What earlier runs left can let a fix's repro
 pass: in the clone, beside it, or in your home directory. So once the fix is committed there, `recheck "$S/clone-fix"`
 (in the pinned-branch setup, `recheck "$CHECKOUT"`), set up the clone that it names, and run the repro in it with an
-empty home: `fresh && (newhome; REPRO)`. What it needs of yours from there, a tool or a git identity, give by a variable
-of its own (`RUSTUP_HOME`; `GIT_AUTHOR_NAME` and its like). Where the repro fails there, and that is not why, revert the
-fix. After each commit on that branch that passed so, and each revert, hand it over. This adds or fast-forwards that
+empty home: `fresh && (newhome && REPRO)` (a finding of the autocrlf clone: `recheck "$S/clone-fix" -c core.autocrlf=true`).
+Where the repro fails there, and not for want of something of yours (see after `final`, below), revert the fix. After each commit
+on that branch that passed so, and each revert, corpus or report commit, hand it over. This adds or fast-forwards that
 one branch, runs no hook from a hooks directory, and leaves the checkout's files, index, current branch, hooks and
-configuration as they were (a hook that the user's git configuration
-defines as a command, where their git has such hooks, may still run):
+configuration as they were (a hook that the user's git configuration defines as a command, where their git has such
+hooks, may still run):
 
 ```sh
 owned && git -C "$CHECKOUT" -c core.hooksPath=/dev/null fetch -q --no-tags --no-recurse-submodules --no-write-fetch-head \
@@ -176,6 +185,15 @@ final() (  # final REPO: a clone of REPO's branch $B; in ( ), so that later clon
 )
 final "$CHECKOUT"  # after a bundle: final "$S/clone-fix"
 ```
+
+The clean-checkout probe and the final gate are the gate script (below, saved as `$S/gate.sh`) with an empty home, each in a clone
+alone in its directory, set up as every clone: `(newhome && L="$S/logs/final" sh "$S/gate.sh")`. What a run needs of yours from your
+home, a tool or a git identity, give by a variable of its own, set before `newhome` (`RUSTUP_HOME`; `GIT_AUTHOR_NAME` and
+its like). Two things still lead to your own: a program that asks the account for its home (ssh, for one; not a JVM,
+which is told the new home by `JAVA_TOOL_OPTIONS`, and says so on its standard error, `Picked up ...`: a test that fails on
+that line fails for the probe's reason), and a variable that names a place for downloads or builds (`CARGO_HOME`,
+`GRADLE_USER_HOME`; look with `env | grep -iE 'home|cache|repo'`). Unset such a variable in the ( ), or say in the report
+that a pass can rest on what is there.
 
 Before the clean-checkout probe and the final gate, see what is new at fixed places since the run began, and move away what
 the project's runs made there (not what was there before, nor a running service's files): a pass can rest on it, new clone
@@ -343,7 +361,7 @@ fcntl.ioctl(s, SIOCSIFFLAGS, struct.pack('16sh', b'lo', flags | IFF_UP))
 ```
 
 ```sh
-fresh && ( newhome  # a download that an earlier run kept would hide here.
+fresh && ( newhome || exit 2  # a download that an earlier run kept would hide here.
 # Where the install step keeps things at home (Go, Cargo, Maven, a browser for the tests), run it again at this line, while
 # still online: without them, or without a tool of yours that lives at home, the run fails for the probe's reason.
 # Use a clone that has had its install and nothing else: where the gate ran, a step that fetches once has its file already
