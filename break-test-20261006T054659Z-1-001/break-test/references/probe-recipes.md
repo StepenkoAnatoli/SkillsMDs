@@ -24,16 +24,16 @@ fresh() {  # fresh && RUN, before each run of tests or generators: what one run 
   # a clone of the run, names what the runs so far left in the clone, and makes a new temporary directory
   fr_t=$(git rev-parse --show-toplevel 2> /dev/null) && [ "$(cat "$fr_t/.git/break-test-clone" 2> /dev/null)" = "$fr_t" ] ||
     { echo "NOT IN A CLONE of this run: nothing was run" >&2; return 1; }  # settle's mark: a clone's own path
-  fr_m=$fr_t/.git/break-test-ran
+  fr_m=$fr_t/.git/break-test-ran  # made before the first run in this clone, and never moved
   if [ -e "$fr_m" ]; then
-    (cd "$fr_t" && find . -name .git -prune -o ! -type d -cnewer "$fr_m" -print) >> "$fr_m.left" &&  # added to the list,
-      (cd "$fr_t" && sort -u "$fr_m.left" | while IFS= read -r f; do  # which loses only what is not there any more
-        { [ ! -e "$f" ] && [ ! -L "$f" ]; } || printf '%s\n' "$f"; done) > "$fr_m.now" && mv "$fr_m.now" "$fr_m.left" ||
-      { echo "The clone could not be searched for what the last run left: nothing was run" >&2; return 1; }
-    [ ! -s "$fr_m.left" ] || { echo "LEFT IN THE CLONE by the runs so far (each file: $fr_m.left), files in each directory:"
-      sed 's#/[^/]*$##' "$fr_m.left" | sort | uniq -c | awk 'NR <= 40; END { if (NR > 40) print NR - 40, "more directories" }'; } >&2
-  fi
-  true > "$fr_m" && newtmp
+    (cd "$fr_t" && find . -name .git -prune -o ! -type d -cnewer "$fr_m" -print0) > "$fr_m.raw" &&
+      tr '\n\000' '?\n' < "$fr_m.raw" > "$fr_m.left" ||
+      { echo "The clone could not be searched for what the runs so far left: nothing was run" >&2; return 1; }
+    [ ! -s "$fr_m.left" ] || { echo "LEFT IN THE CLONE by the runs so far (each file: $fr_m.left), files under each top entry:"
+      cut -d/ -f1,2 "$fr_m.left" | sort | uniq -c; echo "and in each directory, the shallowest first:"
+      sed 's#/[^/]*$##' "$fr_m.left" | sort | uniq -c | awk '{ print gsub("/", "/"), $0 }' | sort -s -n -k1,1 | cut -d' ' -f2- |
+        awk 'NR <= 40; END { if (NR > 40) print NR - 40, "more directories: read the file" }'; } >&2
+  else true > "$fr_m"; fi && newtmp
 }
 mkdir -p "$S/tmp" "$S/logs" && newtmp ||
   { echo "NO LAYOUT: no temporary directory in $S/tmp" >&2; return 1 2> /dev/null || exit 1; }
@@ -196,14 +196,13 @@ step() { name=$1; shift; say "### $name: $*"
   rc=0; "$@" > "$L/$name.log" 2>&1 || rc=$?; say "### $name rc=$rc"
   [ "$rc" = 0 ] || GATE=1; }           # every step runs and is logged; any failure fails the gate
 say "### commit $(git rev-parse HEAD), $(git status --porcelain | wc -l) files changed, in $PWD"
-m=.git/break-test-ran; [ ! -e $m ] || { say "### NOT A NEW CLONE: tests ran here before; a pass can rest on what they left"
-  find . -name .git -prune -o ! -type d -cnewer $m -print >> $m.left || GATE=1; }  # for the list of `fresh`
+m=.git/break-test-ran; [ ! -e $m ] || say "### NOT A NEW CLONE: tests ran here before; a pass can rest on what they left"
 step install   npm ci --cache "$L/../npm-cache"   # not the user's cache, which can have what the registry no longer gives
 step prepare   node scripts/prepare-fetchproof.mjs
 step typecheck npm run typecheck
 step lint      npm run lint
 step build     npm run build
-true > $m                              # `fresh` names what is written in the clone from here on
+[ -e $m ] || true > $m || GATE=1       # `fresh` names what is written in the clone from the first gate's tests on
 step test1     npx vitest run --reporter=json --outputFile="$L/tests1.json" --reporter=default
 say "### gate rc=$GATE"
 exit "$GATE"                           # the script's own exit status is the gate's
@@ -311,7 +310,8 @@ fcntl.ioctl(s, SIOCSIFFLAGS, struct.pack('16sh', b'lo', flags | IFF_UP))
 ```sh
 fresh && ( export HOME="$TMPDIR" XDG_CACHE_HOME="$TMPDIR/.cache"  # new: a download that an earlier run kept would hide here.
 # Where the install step keeps things at home (Go, Cargo, Maven, a browser for the tests), run it again at this line, while
-# still online: without them, or without a tool of yours that lives at home, the run fails for the probe's reason
+# still online: without them, or without a tool of yours that lives at home, the run fails for the probe's reason.
+# Use a clone that has had its install and nothing else: where the gate ran, a step that fetches once has its file already
 unshare -rn bash -c "python3 $S/lo-up.py || exit 2
   command -v curl >/dev/null || { echo 'NOT PERFORMED: no curl for the control'; exit 2; }
   if curl -sS --max-time 5 https://registry.npmjs.org/ >/dev/null 2>&1; then echo 'NOT PERFORMED: the network is reachable'; exit 2; fi
