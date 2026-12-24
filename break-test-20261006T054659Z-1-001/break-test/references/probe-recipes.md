@@ -17,11 +17,14 @@ HEAD_SHA=FULL_COMMIT_ID B=break-test/YYYY-MM-DD  # the head under test (the pinn
 # (in the pinned-branch setup, the current branch)
 case $S,$CHECKOUT in /?*,/?*) [ -d "$CHECKOUT" ] ;; *) false ;; esac ||  # an unquoted space leaves both empty
   { echo "NO LAYOUT: S and CHECKOUT must be absolute paths, and CHECKOUT there: nothing was done" >&2; return 1 2> /dev/null || exit 1; }
-FROM=$CHECKOUT  # what clones are made from: "$S/clone", the host's clone, instead where the checkout lacks that head
+FIX= FROM=$CHECKOUT  # what clones are made from: "$S/clone", the host's clone, instead where the checkout lacks that head
 export CI="${CI:-true}"  # as CI has it: without it vitest, for one, writes a missing snapshot and passes
 newtmp() { nt_d=$(mktemp -d "${S:?}/tmp/XXXXXX") && TMPDIR=$nt_d && export TMPDIR; }
+# newhome: an empty home, in ( ) and after fresh
+newhome() { unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME; export HOME="$TMPDIR" XDG_CACHE_HOME="$TMPDIR/.cache"; }
 fresh() {  # fresh && RUN, before each run of tests or generators but the gate script's: what one run left can let the next
-  # pass. It stops outside a clone of the run, names what changed there since the first run, and makes a new TMPDIR
+  # pass. It stops outside a clone of the run, names what changed there since the first run, and makes a new TMPDIR.
+  # It does not see an ignored file that is gone, what is in the clone's .git (a tag, a hook), or what is beside the clone
   fr_t=$(git rev-parse --show-toplevel 2> /dev/null) && [ "$(cat "$fr_t/.git/break-test-clone" 2> /dev/null)" = "$fr_t" ] ||
     { echo "NOT IN A CLONE of this run: nothing was run" >&2; return 1; }  # settle's mark: a clone's own path
   fr_m=$fr_t/.git/break-test-ran  # made before the first run in this clone, and never moved
@@ -79,16 +82,24 @@ settle() (  # settle DIR: a clone, at the commit it is for, made safe to set up:
   git remote set-url --push origin no-push &&  # a push from here must not reach the checkout, or the host
   git rev-parse --show-toplevel > .git/break-test-clone  # the mark that the gate and `fresh` ask for: no checkout has it
 )
-mkclone() {  # mkclone NAME [git clone's options]: a clone of $FROM at $S/NAME, at $HEAD_SHA, sharing no git state
+mkclone() {  # mkclone NAME [git clone's options]: a clone of $FROM at $S/NAME, at $HEAD_SHA, sharing no git state. NAME/clone
+  # is one alone in its directory, as a new checkout is: what a run writes to ../ is there for every clone directly in $S
   mk_n=$1; shift
   [ ! -e "$S/$mk_n" ] || { echo "NO CLONE: $S/$mk_n is there already, checked or not: remove it first, unless it holds commits not handed over" >&2; return 1; }
   git -c core.hooksPath=/dev/null clone -q --origin origin --no-checkout --no-hardlinks --dissociate "$@" "$FROM" "$S/$mk_n" &&
     { git -C "$S/$mk_n" cat-file -e "$HEAD_SHA^{commit}" 2> /dev/null ||  # a head no branch there leads to
-      git -C "$S/$mk_n" -c core.hooksPath=/dev/null fetch -q --no-tags "$FROM" "$HEAD_SHA"; } &&
+      git -C "$S/$mk_n" -c core.hooksPath=/dev/null fetch -q --no-tags "${FIX:-$FROM}" "$HEAD_SHA"; } &&
     git -C "$S/$mk_n" -c core.hooksPath=/dev/null switch -q --detach "$HEAD_SHA" && settle "$S/$mk_n" && return
   [ ! -e "$S/$mk_n" ] || mv "$S/$mk_n" "$S/$mk_n.rejected.$$"  # out of the way of every later step
   echo "NO CLONE: $S/$mk_n was not made, or was rejected: run nothing in it" >&2; return 1
 }
+recheck() (  # recheck REPO: a new clone at the last commit of REPO's $B, alone in its directory; in ( ), so that later clones
+  # are still of the head under test. It is made from $FROM, as the others are, so it has the same origin/main
+  FIX=$1; HEAD_SHA=$(git -C "$FIX" rev-parse --verify -q "refs/heads/$B^{commit}") || { echo "NO RECHECK: no $B in $FIX" >&2; exit 1; }
+  [ "$FIX" = "$CHECKOUT" ] || { st=$(git -C "$FIX" status --porcelain --untracked-files=normal) && [ -z "$st" ]; } ||
+    { printf '%s\n' "$st" "NO RECHECK: $FIX has these uncommitted files, or could not be read" >&2; exit 1; }
+  n=recheck-$(git -C "$FIX" rev-parse --short "$HEAD_SHA")/clone && mkclone "$n" && echo "recheck in $S/$n"
+)
 ```
 
 ```sh
@@ -132,12 +143,14 @@ mkclone clone-fix && cd "$S/clone-fix" && git switch -q -c "$B" && git log -1 --
   for k in user.name user.email; do if v=$(git -C "$CHECKOUT" config "$k"); then git config "$k" "$v"; fi; done
 ```
 
-A later shell goes back to that clone with `cd`, not with `mkclone`. To see whether a fix's pass rests on what earlier runs
-left, clone the fix, once it is committed, not the head under test: `(cd "$S/clone-fix" && [ -z "$(git status --porcelain
---untracked-files=normal)" ] && FROM=$PWD HEAD_SHA=$(git rev-parse HEAD) && mkclone clone-recheck || { echo "NO RECHECK:
-commit the fix first" >&2; false; })`. After each commit on that branch, a revert
-included, hand it over. This adds or fast-forwards that one branch, runs no hook from a hooks directory, and leaves the
-checkout's files, index, current branch, hooks and configuration as they were (a hook that the user's git configuration
+A later shell goes back to that clone with `cd`, not with `mkclone`. What earlier runs left can let a fix's repro
+pass: in the clone, beside it, or in your home directory. So once the fix is committed there, `recheck "$S/clone-fix"`
+(in the pinned-branch setup, `recheck "$CHECKOUT"`), set up the clone that it names, and run the repro in it with an
+empty home: `fresh && (newhome; REPRO)`. What it needs of yours from there, a tool or a git identity, give by a variable
+of its own (`RUSTUP_HOME`; `GIT_AUTHOR_NAME` and its like). Where the repro fails there, and that is not why, revert the
+fix. After each commit on that branch that passed so, and each revert, hand it over. This adds or fast-forwards that
+one branch, runs no hook from a hooks directory, and leaves the checkout's files, index, current branch, hooks and
+configuration as they were (a hook that the user's git configuration
 defines as a command, where their git has such hooks, may still run):
 
 ```sh
@@ -152,21 +165,22 @@ under `$S`: `git -C "$S/clone-fix" bundle create /path/to/fixes.bundle "$B"`, an
 /path/to/fixes.bundle BRANCH:BRANCH`, or with that branch out, `git pull --ff-only /path/to/fixes.bundle BRANCH` (in the
 pinned-branch setup, the fixes are in the copy: `git -C "$CHECKOUT" bundle create`). The final gate's fresh clone is of
 the branch as handed over, or of `clone-fix` where a bundle was (where no fix was kept, there is none: `mkclone
-clone-final` gives the head under test):
+clone-final/clone` gives the head under test):
 
 ```sh
 final() (  # final REPO: a clone of REPO's branch $B; in ( ), so that later clones are still of the head under test
-  FROM=$1; HEAD_SHA=$(git -C "$FROM" rev-parse --verify -q "refs/heads/$B^{commit}") &&
+  FIX=$1; HEAD_SHA=$(git -C "$FIX" rev-parse --verify -q "refs/heads/$B^{commit}") &&
     { [ ! -e "$S/clone-fix" ] || [ "$HEAD_SHA" = "$(git -C "$S/clone-fix" rev-parse "refs/heads/$B")" ] ||
-      { echo "$FROM has another $B, not the one of clone-fix" >&2; false; }; } && mkclone clone-final &&
-    git -C "$S/clone-final" log -1 --format='the final gate runs on %H' || { echo "NO FINAL CLONE of $B" >&2; exit 1; }
+      { echo "$FIX has another $B, not the one of clone-fix" >&2; false; }; } && mkclone clone-final/clone &&
+    git -C "$S/clone-final/clone" log -1 --format='the final gate runs on %H' || { echo "NO FINAL CLONE of $B" >&2; exit 1; }
 )
 final "$CHECKOUT"  # after a bundle: final "$S/clone-fix"
 ```
 
 Before the clean-checkout probe and the final gate, see what is new at fixed places since the run began, and move away what
 the project's runs made there (not what was there before, nor a running service's files): a pass can rest on it, new clone
-or not.
+or not. It can rest on what was there before the run too, which this does not name: a fixed place that the search of the
+tests found goes in the report, whatever this prints.
 
 ```sh
 outside
@@ -214,7 +228,9 @@ step() { name=$1; shift; say "### $name: $*"
   rc=0; "$@" > "$L/$name.log" 2>&1 || rc=$?; say "### $name rc=$rc"
   [ "$rc" = 0 ] || GATE=1; }           # every step runs and is logged; any failure fails the gate
 say "### commit $(git rev-parse HEAD), $(git status --porcelain | wc -l) files changed, in $PWD"
-m=.git/break-test-ran; [ ! -e $m ] || say "### NOT A NEW CLONE: tests ran here before; a pass can rest on what they left"
+m=.git/break-test-ran; { [ ! -e $m ] && [ ! -e $m.gate ]; } ||
+  say "### NOT A NEW CLONE: a gate or tests ran here before; a pass can rest on what they left"
+true > $m.gate || { GATE=1; say "### $m.gate could not be made"; }  # now: a gate cut short leaves its build too
 step install   npm ci --cache "$L/../npm-cache"   # not the user's cache, which can have what the registry no longer gives
 step prepare   node scripts/prepare-fetchproof.mjs
 step typecheck npm run typecheck
@@ -327,7 +343,7 @@ fcntl.ioctl(s, SIOCSIFFLAGS, struct.pack('16sh', b'lo', flags | IFF_UP))
 ```
 
 ```sh
-fresh && ( export HOME="$TMPDIR" XDG_CACHE_HOME="$TMPDIR/.cache"  # new: a download that an earlier run kept would hide here.
+fresh && ( newhome  # a download that an earlier run kept would hide here.
 # Where the install step keeps things at home (Go, Cargo, Maven, a browser for the tests), run it again at this line, while
 # still online: without them, or without a tool of yours that lives at home, the run fails for the probe's reason.
 # Use a clone that has had its install and nothing else: where the gate ran, a step that fetches once has its file already
@@ -351,15 +367,17 @@ Success here is a finding (the constraint is not enforced). The fix, `engine-str
 ## Generated files and line endings
 
 ```sh
-fresh && true > "$TMPDIR/at" && sleep 1 && {  # in the throwaway clone, or nothing is run
+fresh && true > "$TMPDIR/at" && was=$(git rev-parse HEAD) && sleep 1 && {  # in the throwaway clone, or nothing is run
+  g() { git -c core.excludesFile=/dev/null "$@"; }  # with the project's ignore rules alone: CI does not have yours
   node scripts/generate-research-fixtures.mjs --inventory-only && node --import tsx scripts/capture-collector-golden.ts; rc=$?
-  find . -path ./.git -prune -o ! -type d -cnewer "$TMPDIR/at" -print | git check-ignore --stdin | sed 's/^/WRITTEN, BUT IGNORED: /'
-  [ "$rc" = 0 ] && git diff --exit-code && [ -z "$(git status --porcelain --untracked-files=normal)" ] ||
-    { git status --porcelain --untracked-files=normal; echo "DRIFT, or a generator that failed" >&2; false; }; }
+  find . -path ./.git -prune -o ! -type d -cnewer "$TMPDIR/at" -print | g check-ignore --stdin | sed 's/^/WRITTEN, BUT IGNORED: /'
+  [ "$rc" = 0 ] && g diff --exit-code "$was" && st=$(g status --porcelain --untracked-files=normal) && [ -z "$st" ] ||
+    { g status --porcelain --untracked-files=normal; echo "DRIFT, or a generator that failed" >&2; false; }; }  # against
+  # the commit it started from: a generator can commit what it writes
 ```
 
-A file that git ignores is not drift, since it is not meant to be committed, and does not change the status: it is named
-because no new clone has it, and the clean-checkout probe shows whether the build needs it.
+A file that the project has git ignore is not drift, since it is not meant to be committed, and does not change the
+status: it is named because no new clone has it, and the clean-checkout probe shows whether the build needs it.
 
 ```sh
 git -C "$S/clone-autocrlf" ls-files --eol | awk '{print $2}' | sort | uniq -c   # how many files became CRLF
