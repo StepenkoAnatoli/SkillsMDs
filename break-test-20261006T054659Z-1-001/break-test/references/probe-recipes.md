@@ -190,16 +190,19 @@ final "$CHECKOUT"  # after a bundle: final "$S/clone-fix"
 
 The clean-checkout probe and the final gate are the gate script (below, saved as `$S/gate.sh`) with an empty home, each in
 a clone alone in its directory, set up as every clone, but for the steps that keep things at home, which go after
-`newhome`: `(newhome && { L="$S/logs/clean" sh "$S/gate.sh"; rc=$?; ls -A "$HOME"; exit "$rc"; })`, and `L="$S/logs/final"` for the
-final gate. What a run needs of yours from your home, a tool or a git identity, give by a variable of its own, set before
-`newhome` (`RUSTUP_HOME`; `GIT_AUTHOR_NAME` and its like). Three things still lead to your own: a program that asks the account for its home (ssh,
-for one; not a JVM, which `newhome` tells the new one, and which says so on its standard error, `Picked up ...`: a test
-that fails on that line, or because it sets `user.home` itself, fails for the probe's reason); a project that names a
-place itself (`-Dmaven.repo.local`, or an `_JAVA_OPTIONS` of its own); and a variable that names a place for downloads or
-builds (`CARGO_HOME`, `GOPATH`, `GRADLE_USER_HOME`; `env | grep '=/'` shows them). Unset such a variable or option in the
-( ), or say in the report that a pass can rest on what is there. The `ls` shows what the
-run kept in the new home (`.m2`, `.gradle`). Where a tool that keeps things at home left nothing there, find the place it
-used, or say in the report that a pass can rest on your own.
+`newhome`: `(newhome && { rc=0; L="$S/logs/clean" sh "$S/gate.sh" || rc=$?; ls -A "$HOME"; exit "$rc"; })`, and
+`L="$S/logs/final"` for the final gate. What a run needs of yours from your home, a tool or a git identity, give by a
+variable of its own, set before `newhome` (`RUSTUP_HOME`; `GIT_AUTHOR_NAME` and its like; for uv, which does
+not see the Pythons it manages for you from there and takes another, `UV_PYTHON="$(uv python find --system)"`, asked in the
+clone).
+Three things still lead to your own: a program that asks the account for its home (ssh, for one; not a JVM, which
+`newhome` tells the new one, and which says so on its standard error, `Picked up ...`: a test that fails on that line, or
+because it sets `user.home` itself, fails for the probe's reason); a project that names a place itself
+(`-Dmaven.repo.local`, or an `_JAVA_OPTIONS` of its own); and a variable that names a place for downloads or builds
+(`CARGO_HOME`, `GOPATH`, `GRADLE_USER_HOME`; `env | grep '=/'` shows them). Unset such a variable or option in the ( ), or
+say in the report that a pass can rest on what is there. The `ls` shows what the run kept in the new home (`.m2`,
+`.gradle`). Where a tool that keeps things at home left nothing there, find the place it used, or say in the report that a
+pass can rest on your own.
 
 Before the clean-checkout probe and the final gate, see what is new at fixed places since the run began, and move away what
 the project's runs made there (not what was there before, nor a running service's files): a pass can rest on it, new clone
@@ -251,8 +254,9 @@ say() {  # in a ( ), so that a reader that stops reading does not stop the gate;
 step() { name=$1; shift; say "### $name: $*"
   rc=0; "$@" > "$L/$name.log" 2>&1 || rc=$?; say "### $name rc=$rc"
   [ "$rc" = 0 ] || GATE=1; }           # every step runs and is logged; any failure fails the gate
-h=$(git rev-parse HEAD) && st=$(git status --porcelain) || { GATE=1; h="NOT KNOWN: git cannot read this clone"; }
-say "### commit $h, $(printf '%s' "$st" | grep -c .) files changed, in $PWD"
+if h=$(git rev-parse HEAD) && st=$(git status --porcelain); then
+  say "### commit $h, $(printf '%s' "$st" | grep -c .) files changed, in $PWD"
+else GATE=1; say "### commit and changed files NOT KNOWN: git cannot read the clone, in $PWD"; fi
 m=.git/break-test-ran; { [ ! -e $m ] && [ ! -e $m.gate ]; } ||
   say "### NOT A NEW CLONE: a gate or tests ran here before; a pass can rest on what they left"
 true > $m.gate || { GATE=1; say "### $m.gate could not be made"; }  # now: a gate cut short leaves its build too
@@ -274,14 +278,15 @@ Save the set of failing test identifiers per run and compare sets, never counts.
 
 ```python
 # summarize.py <json> [out.txt]: prints totals, writes sorted "file::full test name" per failure,
-# and "file::(the file)" for one that failed with no failed test: it did not load, or a hook failed. Run it in the top
-# directory of the clone the tests ran in: files are named from there, so that two clones' sets compare
+# and "file (the file)" for one that failed with no failed test: it did not load, or a hook failed. Run it in the top
+# directory of the clone the tests ran in: files are named from there, so that two clones' sets compare. A newline in a
+# name is written \n, and a backslash \\, so that no two names are written alike
 import json, os, sys
 f = json.load(open(sys.argv[1])); names = []
 for t in f["testResults"]:
     fn = os.path.relpath(t["name"])
-    failed = [fn + "::" + a["fullName"].replace("\n", "\\n") for a in t["assertionResults"] if a["status"] == "failed"]
-    names += failed or [fn + "::(the file)"] * (t["status"] == "failed")
+    failed = [fn + "::" + a["fullName"].replace("\\", "\\\\").replace("\n", "\\n") for a in t["assertionResults"] if a["status"] == "failed"]
+    names += failed or [fn + " (the file)"] * (t["status"] == "failed")
 print(f["numTotalTests"], f["numPassedTests"], f["numFailedTests"])
 if len(sys.argv) > 2: open(sys.argv[2], "w").write("".join(n + "\n" for n in sorted(names)))
 ```
@@ -442,10 +447,14 @@ oid() { if [ -L "$CHECKOUT/$1" ]; then readlink -n -- "$CHECKOUT/$1" | co hash-o
 put_back() {  # git deletes the old files, then writes the new: what holds the fix is git's own, and goes; the old come back
   for f; do
     n=$(co rev-parse -q --verify "$new:$f") && [ "$(oid "$f" "$f")" = "$n" ] || continue
-    a=$f.break-test.$$; mv -- "$CHECKOUT/$f" "$CHECKOUT/$a" || continue  # aside, and looked at again: the user can have
-    if [ "$(oid "$a" "$f")" = "$n" ]; then rm -f -- "$CHECKOUT/$a"; else  # saved the file just now, and then it goes back
-      mv -n -- "$CHECKOUT/$a" "$CHECKOUT/$f"; { [ ! -e "$CHECKOUT/$a" ] && [ ! -L "$CHECKOUT/$a" ]; } ||
-        echo "BOTH KEPT: $f and $a" >&2; fi
+    d=$(mktemp -d "$CHECKOUT/$f.break-test.XXXXXX") || continue; a=${d#"$CHECKOUT/"}/was
+    mv -- "$CHECKOUT/$f" "$d/was"  # aside, into a directory of its own, and looked at again: the user can have saved the
+    if [ "$(oid "$a" "$f")" = "$n" ]; then rm -f -- "$d/was"; else mv -n -- "$d/was" "$CHECKOUT/$f"; fi  # file just now
+    rmdir "$d" || echo "BOTH KEPT: $f and $a" >&2
+  done
+  for f; do  # where a file was and the fix has a directory: that directory, once it is empty
+    [ ! -d "$CHECKOUT/$f" ] || [ "$(co cat-file -t "$old:$f" 2> /dev/null)" != blob ] ||
+      find "$CHECKOUT/$f" -depth -type d -empty -delete
   done; co checkout-index -q -- "$@"; false
 }
 if owned && on_b && old=$(co rev-parse HEAD) && co diff --quiet --no-ext-diff --no-textconv HEAD -- "$@" &&
@@ -457,7 +466,8 @@ then
   if co update-ref -m "commit: break-test fix" "refs/heads/$B" "$new" "$old"; then echo "committed $new on $B"; ok=1
   else echo "NOT COMMITTED: $B has moved" >&2; ok=; fi
   { [ "$ok" ] && on_b; } || co diff --quiet --cached --no-ext-diff HEAD -- "$@" ||
-    { co apply -R --index "$S/fix.patch" && echo "TAKEN BACK from the files: another branch is out, or $B has moved" >&2; }
+    { co apply -R --index "$S/fix.patch" && echo "TAKEN BACK from the files: another branch is out, or $B has moved" >&2 ||
+      echo "NOT TAKEN BACK: another branch is out, or $B has moved, and the fix is in the files: git status" >&2; }
   [ "$ok" ]
 else echo "NOT APPLIED: not your checkout, not on $B, or one of these files is changed or cannot be written:" >&2
   co --no-optional-locks status --short -- "$@" >&2; false; fi
