@@ -2,7 +2,7 @@
 
 <!-- Modified by Fetchproof on 2026-10-20: the kit's old name, Research-Kit, is Fetchproof here, as are the paths and variables that spelled it (ADR-0186). Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
 
-Shell recipes. Those before "Pinning the commit under test" were run, as written here, during the skill's first complete run (MoonAliza, Linux container, 2026-10-03), except three parts changed on 2026-12-02 after a review: the session layout's install line; the gate script, which now runs every step and exits nonzero when any step fails (and, since 2026-12-23, when its log cannot be written); and the offline probe's control, which now stops the run when the network is reachable; and except `layout.sh` and the fix branch's commands under "Session layout", the count comparison under "Order and flakiness", `summarize.py`'s names for files and the pinned-branch setup's fix commands, added on 2026-12-22 and -23 and run as written then, and what break test 12 of this skill's own pull request changed, on 2026-12-24 (a temporary directory for each run, the order and flakiness loop, the other toolchain's line, the recorder's time limit), and what break tests 13 to 15 and the reviews after them changed (`fresh`, `outside`, `newhome`, `recheck`, clones alone in a directory, the generated-files block, the clone's mark and the gate's, the CI lines, the offline block's home directory). The three after it are generalized from the second run's scripts (Holdshort, 2026-12-01 and -02); each was run as written in a Linux container on 2026-12-02, as a smoke test, not against every edge case: the pinning recipe (but for its clone's git template and remote name, added on 2026-12-24 and -25) against a live pull request and with its API answers made to fail or differ; the shim and its check with tests started directly and through `make`, a worker started with `-S`, two roles one start fits, too few starts for a role's count, a console script, a failing test under `set -e`, the neutral shim, a shim that kept an API and no fresh directory; the recorder with a test that signals a child, a missing pid, signal 0, an object whose integer value changes between conversions and an argument that is not an integer, from a forked child, from a signal handler during its own calls, and with its log unopenable. Adapt names and runners to the project; keep the shape. `$S` is one absolute scratch directory outside the checkout that holds every throwaway clone, cache and log.
+Shell recipes. Those before "Pinning the commit under test" were run, as written here, during the skill's first complete run (MoonAliza, Linux container, 2026-10-03), except three parts changed on 2026-12-02 after a review: the session layout's install line; the gate script, which now runs every step and exits nonzero when any step fails (and, since 2026-12-23, when its log cannot be written); and the offline probe's control, which now stops the run when the network is reachable; and except `layout.sh` and the fix branch's commands under "Session layout", the count comparison under "Order and flakiness", `summarize.py`'s names for files and the pinned-branch setup's fix commands, added on 2026-12-22 and -23 and run as written then, and what break test 12 of this skill's own pull request changed, on 2026-12-24 (a temporary directory for each run, the order and flakiness loop, the other toolchain's line, the recorder's time limit), and what break tests 13 to 16 and the reviews after them changed (`fresh`, `outside`, `newhome`, `recheck`, clones alone in a directory, the generated-files block, the clone's mark and the gate's, the CI lines, the offline block's home directory, an environment of yours that is active, the shim's environment in each clone). The three after it are generalized from the second run's scripts (Holdshort, 2026-12-01 and -02); each was run as written in a Linux container on 2026-12-02, as a smoke test, not against every edge case: the pinning recipe (but for its clone's git template and remote name, added on 2026-12-24 and -25) against a live pull request and with its API answers made to fail or differ; the shim and its check with tests started directly and through `make`, a worker started with `-S`, two roles one start fits, too few starts for a role's count, a console script, a failing test under `set -e`, the neutral shim, a shim that kept an API and no fresh directory; the recorder with a test that signals a child, a missing pid, signal 0, an object whose integer value changes between conversions and an argument that is not an integer, from a forked child, from a signal handler during its own calls, and with its log unopenable. Adapt names and runners to the project; keep the shape. `$S` is one absolute scratch directory outside the checkout that holds every throwaway clone, cache and log.
 
 ## Session layout
 
@@ -17,6 +17,11 @@ HEAD_SHA=FULL_COMMIT_ID B=break-test/YYYY-MM-DD  # the head under test (the pinn
 # (in the pinned-branch setup, the current branch)
 case $S,$CHECKOUT in /?*,/?*) [ -d "$CHECKOUT" ] ;; *) false ;; esac ||  # an unquoted space leaves both empty
   { echo "NO LAYOUT: S and CHECKOUT must be absolute paths, and CHECKOUT there: nothing was done" >&2; return 1 2> /dev/null || exit 1; }
+for ve in "${VIRTUAL_ENV-}" "${CONDA_PREFIX-}"; do case $ve in "" | "$S"/*) ;; *)  # an environment of yours, active here: a
+  # clone's install would go into it, and a clone's tests would pass on what it has. It is left out of this shell
+  PATH=$(printf '%s\n' "$PATH" | tr : '\n' | grep -vxF "$ve/bin" | paste -sd : -); echo "LEFT OUT of this shell: $ve" >&2
+  if [ "$ve" = "${VIRTUAL_ENV-}" ]; then unset VIRTUAL_ENV; else unset CONDA_PREFIX; fi ;; esac; done
+export PIP_REQUIRE_VIRTUALENV=1  # so that pip, with no environment, stops, and does not install into the machine's Python
 FIX= FROM=$CHECKOUT  # what clones are made from: "$S/clone", the host's clone, instead where the checkout lacks that head
 export CI="${CI:-true}"  # as CI has it: without it vitest, for one, writes a missing snapshot and passes
 newtmp() { nt_d=$(mktemp -d "${S:?}/tmp/XXXXXX") && TMPDIR=$nt_d && export TMPDIR; }
@@ -24,7 +29,7 @@ newhome() {  # (newhome && RUN), in ( ): an empty home, for a JVM too, which ask
   # XDG_RUNTIME_DIR stays: it leads to services of yours (a rootless Docker), which a run can need. _JAVA_OPTIONS wins
   # over a command's own options and over what a project's CI sets in JAVA_TOOL_OPTIONS, which every JVM reads
   nh_d=$(mktemp -d "${S:?}/tmp/home.XXXXXX") && unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME &&
-    export HOME="$nh_d" XDG_CACHE_HOME="$nh_d/.cache" && nh_j="-Duser.home='$nh_d'" &&
+    export HOME="$nh_d" XDG_CACHE_HOME="$nh_d/.cache" BT_CACHE="$nh_d/npm-cache" && nh_j="-Duser.home='$nh_d'" &&
     export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }$nh_j" _JAVA_OPTIONS="${_JAVA_OPTIONS:+$_JAVA_OPTIONS }$nh_j"
 }
 fresh() {  # fresh && RUN, before each run of tests or generators but the gate script's: what one run left can let the next
@@ -118,7 +123,7 @@ mkclone clone-probe &&                                # probes
   { echo "STOP: no setup, probe or gate until each clone is made" >&2; false; }
 ```
 
-Each clone gets its own install, with its cache under `$S` (`npm_config_cache="$S/npm-cache" npm ci` in the clone). The first run linked the checkout's `node_modules` into a clone instead; a link lets a probe or an install script write into the user's checkout, and lets a clean-checkout probe pass on the checkout's state, so it is not used.
+Each clone gets its own install, with its cache under `$S` (`npm_config_cache="$S/npm-cache" npm ci` in the clone). The first run linked the checkout's `node_modules` into a clone instead; a link lets a probe or an install script write into the user's checkout, and lets a clean-checkout probe pass on the checkout's state, so it is not used. A project that installs into a Python environment gets one for each clone, made in it (`python3 -m venv .venv`; with conda, unset `PIP_REQUIRE_VIRTUALENV` for it), never yours.
 
 A clone made so shares no object file, configuration or hooks directory with the checkout, where a worktree shares all
 three, so an install script that sets `core.hooksPath` or writes a hook writes only the clone's. The clone that "Pinning
@@ -193,10 +198,12 @@ a clone alone in its directory, set up as every clone, but for the steps that ke
 `newhome`: `(newhome && { rc=0; L="$S/logs/clean" sh "$S/gate.sh" || rc=$?; ls -A "$HOME"; exit "$rc"; })`, and
 `L="$S/logs/final"` for the final gate. What a run needs of yours from your home, a tool or a git identity, give by a
 variable of its own, set before `newhome` (`RUSTUP_HOME`; `GIT_AUTHOR_NAME` and its like). A tool that
-keeps its runtimes at home, as uv does, can take another one there without failing: the install's log says which.
-Three things still lead to your own: a program that asks the account for its home (ssh, for one; not a JVM, which
-`newhome` tells the new one, and which says so on its standard error, `Picked up ...`: a test that fails on that line, or
-because it sets `user.home` itself, fails for the probe's reason); a project that names a place itself
+keeps its runtimes at home, as uv does, can take another one there without failing: the install's log says which. Four
+things still lead to your own: PATH, with the tools in your home (`~/.local/bin`, `~/.cargo/bin`): ask `command -v` for
+each command that the gate calls, and a tool found there that the project neither declares nor installs is a finding; a
+program that asks the account for its home (ssh, for one; not a JVM, which `newhome` tells the new one, and which says so
+on its standard error, `Picked up ...`: a test that fails on that line, or because it sets `user.home` itself, fails for
+the probe's reason); a project that names a place itself
 (`-Dmaven.repo.local`, or an `_JAVA_OPTIONS` of its own); and a variable that names a place for downloads or builds
 (`CARGO_HOME`, `GOPATH`, `GRADLE_USER_HOME`; `env | grep '=/'` shows them). Unset such a variable or option in the ( ), or
 say in the report that a pass can rest on what is there. The `ls` shows what the run kept in the new home (`.m2`,
@@ -259,7 +266,9 @@ else GATE=1; say "### commit and changed files NOT KNOWN: git cannot read the cl
 m=.git/break-test-ran; { [ ! -e $m ] && [ ! -e $m.gate ]; } ||
   say "### NOT A NEW CLONE: a gate or tests ran here before; a pass can rest on what they left"
 true > $m.gate || { GATE=1; say "### $m.gate could not be made"; }  # now: a gate cut short leaves its build too
-step install   npm ci --cache "$L/../npm-cache"   # not the user's cache, which can have what the registry no longer gives
+# not the user's cache, which can have what the registry no longer gives; under `newhome` a new one: what earlier runs
+# fetched with the user's token or registry would hide here that a clean machine cannot
+step install   npm ci --cache "${BT_CACHE:-$L/../npm-cache}"
 step prepare   node scripts/prepare-fetchproof.mjs
 step typecheck npm run typecheck
 step lint      npm run lint
@@ -565,16 +574,16 @@ with open(os.environ.get("SHIM_LOG") or open(os.path.join(sys.prefix, "LOGPATH")
 
 ```sh
 # shim_venv NAME FILE: a venv of the gate's interpreter whose every start loads FILE. --system-site-packages keeps
-# what the tests import (pytest, the project's dependencies) visible; the venv itself is under $S.
+# what the tests import (pytest, the project's dependencies) visible; the venv itself is under $S. Make it again, with the
+# clone's own python3, in each clone that a test is run in: it sees the packages, and the code, of the clone it was made in
 shim_venv() {
-  python3 -m venv --without-pip --system-site-packages "$S/venv-$1" || return 1
+  python3 -m venv --clear --without-pip --system-site-packages "$S/venv-$1" || return 1
   SP=$("$S/venv-$1/bin/python" -c 'import sysconfig; print(sysconfig.get_path("purelib"))') || return 1
   { echo 'import _bt_shim'; python3 -I -c 'import site, sys  # where python3 is a venv itself: what it has, .pth files too
 for d in site.getsitepackages() if sys.prefix != sys.base_prefix else ():
     print(f"import site; site.addsitedir({d!r})")'; } > "$SP/_bt_shim.pth" || return 1
   cp "$2" "$SP/_bt_shim.py" && echo "$SP/_bt_shim.py"
 }
-SHIM=$(shim_venv no_waitid "$S/no_waitid.py")
 ```
 
 A process that skips the shim writes nothing, so the log cannot show what it missed: the probe covers the processes the
@@ -589,6 +598,7 @@ if a role lacks starts of its own, or any start kept an API or came from another
 
 ```bash
 ROLES='{"runner": {"argv": {"1": "-m", "2": "pytest"}}, "worker": {"argv": {"2": ".*/worker[.]py"}, "count": 1}}'
+SHIM=$(shim_venv no_waitid "$S/no_waitid.py")                  # each time, in the clone the test runs in
 if fresh && D=$(mktemp -d "$S/shim.XXXXXX"); then              # a fresh directory: no earlier evidence in it
   echo "$D/shim.log" > "$S/venv-no_waitid/LOGPATH"             # for a start whose environment was cleared
   RESULT=0
@@ -814,7 +824,7 @@ wrappers, and change its start line to list what is still present.
 ```bash
 RUN=baseline    # a new name for each invocation: the baseline, the repro, each control, the run after a fix
 ROLES='{"runner": {"argv": {"1": "-m", "2": "pytest"}}}'        # every interpreter start that must record
-REC=$(shim_venv recorder "$S/recorder.py")                     # once per session
+REC=$(shim_venv recorder "$S/recorder.py")                     # each time, in the clone the test runs in
 if fresh && D=$(mktemp -d "$S/$RUN.XXXXXX"); then              # a fresh directory: no earlier evidence in it
   echo "$D/signals" > "$S/venv-recorder/LOGPATH"                # for a start whose environment was cleared
   RESULT=0
