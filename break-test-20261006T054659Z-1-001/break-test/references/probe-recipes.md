@@ -2,7 +2,7 @@
 
 <!-- Modified by Fetchproof on 2026-10-20: the kit's old name, Research-Kit, is Fetchproof here, as are the paths and variables that spelled it (ADR-0186). Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
 
-Shell recipes. Those before "Pinning the commit under test" were run, as written here, during the skill's first complete run (MoonAliza, Linux container, 2026-10-03), except three parts changed on 2026-12-02 after a review: the session layout's install line; the gate script, which now runs every step and exits nonzero when any step fails (and, since 2026-12-23, when its log cannot be written); and the offline probe's control, which now stops the run when the network is reachable; and except `layout.sh` and the fix branch's commands under "Session layout", the count comparison under "Order and flakiness", `summarize.py`'s names for files and the pinned-branch setup's fix commands, added on 2026-12-22 and -23 and run as written then, and what break test 12 of this skill's own pull request changed, on 2026-12-24 (a temporary directory for each run, the order and flakiness loop, the other toolchain's line, the recorder's time limit), and what break tests 13 to 15 and the reviews after them changed (`fresh`, `outside`, `newhome`, `recheck`, clones alone in a directory, the generated-files block, the clone's mark and the gate's, the CI lines, the offline block's home directory). The three after it are generalized from the second run's scripts (Holdshort, 2026-12-01 and -02); each was run as written in a Linux container on 2026-12-02, as a smoke test, not against every edge case: the pinning recipe against a live pull request and with its API answers made to fail or differ; the shim and its check with tests started directly and through `make`, a worker started with `-S`, two roles one start fits, too few starts for a role's count, a console script, a failing test under `set -e`, the neutral shim, a shim that kept an API and no fresh directory; the recorder with a test that signals a child, a missing pid, signal 0, an object whose integer value changes between conversions and an argument that is not an integer, from a forked child, from a signal handler during its own calls, and with its log unopenable. Adapt names and runners to the project; keep the shape. `$S` is one absolute scratch directory outside the checkout that holds every throwaway clone, cache and log.
+Shell recipes. Those before "Pinning the commit under test" were run, as written here, during the skill's first complete run (MoonAliza, Linux container, 2026-10-03), except three parts changed on 2026-12-02 after a review: the session layout's install line; the gate script, which now runs every step and exits nonzero when any step fails (and, since 2026-12-23, when its log cannot be written); and the offline probe's control, which now stops the run when the network is reachable; and except `layout.sh` and the fix branch's commands under "Session layout", the count comparison under "Order and flakiness", `summarize.py`'s names for files and the pinned-branch setup's fix commands, added on 2026-12-22 and -23 and run as written then, and what break test 12 of this skill's own pull request changed, on 2026-12-24 (a temporary directory for each run, the order and flakiness loop, the other toolchain's line, the recorder's time limit), and what break tests 13 to 15 and the reviews after them changed (`fresh`, `outside`, `newhome`, `recheck`, clones alone in a directory, the generated-files block, the clone's mark and the gate's, the CI lines, the offline block's home directory). The three after it are generalized from the second run's scripts (Holdshort, 2026-12-01 and -02); each was run as written in a Linux container on 2026-12-02, as a smoke test, not against every edge case: the pinning recipe (but for its clone's git template, added on 2026-12-24) against a live pull request and with its API answers made to fail or differ; the shim and its check with tests started directly and through `make`, a worker started with `-S`, two roles one start fits, too few starts for a role's count, a console script, a failing test under `set -e`, the neutral shim, a shim that kept an API and no fresh directory; the recorder with a test that signals a child, a missing pid, signal 0, an object whose integer value changes between conversions and an argument that is not an integer, from a forked child, from a signal handler during its own calls, and with its log unopenable. Adapt names and runners to the project; keep the shape. `$S` is one absolute scratch directory outside the checkout that holds every throwaway clone, cache and log.
 
 ## Session layout
 
@@ -21,13 +21,11 @@ FIX= FROM=$CHECKOUT  # what clones are made from: "$S/clone", the host's clone, 
 export CI="${CI:-true}"  # as CI has it: without it vitest, for one, writes a missing snapshot and passes
 newtmp() { nt_d=$(mktemp -d "${S:?}/tmp/XXXXXX") && TMPDIR=$nt_d && export TMPDIR; }
 newhome() {  # (newhome && RUN), in ( ): an empty home, for a JVM too, which asks the account for its home, not HOME.
-  # XDG_RUNTIME_DIR stays: it leads to services of yours (a rootless Docker), which a run can need. The two options
-  # variables after JAVA_TOOL_OPTIONS are told too where you set them, since they win over it
+  # XDG_RUNTIME_DIR stays: it leads to services of yours (a rootless Docker), which a run can need. _JAVA_OPTIONS wins
+  # over a command's own options and over what a project's CI sets in JAVA_TOOL_OPTIONS, which every JVM reads
   nh_d=$(mktemp -d "${S:?}/tmp/home.XXXXXX") && unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME &&
     export HOME="$nh_d" XDG_CACHE_HOME="$nh_d/.cache" && nh_j="-Duser.home='$nh_d'" &&
-    export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }$nh_j" &&
-    { [ -z "${JDK_JAVA_OPTIONS-}" ] || export JDK_JAVA_OPTIONS="$JDK_JAVA_OPTIONS $nh_j"; } &&
-    { [ -z "${_JAVA_OPTIONS-}" ] || export _JAVA_OPTIONS="$_JAVA_OPTIONS $nh_j"; }
+    export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }$nh_j" _JAVA_OPTIONS="${_JAVA_OPTIONS:+$_JAVA_OPTIONS }$nh_j"
 }
 fresh() {  # fresh && RUN, before each run of tests or generators but the gate script's: what one run left can let the next
   # pass. It stops outside a clone of the run, names what changed there since the first run, and makes a new TMPDIR.
@@ -91,8 +89,8 @@ settle() (  # settle DIR: a clone, at the commit it is for, made safe to set up:
 )
 mkclone() {  # mkclone NAME [git clone's options]: a clone of $FROM at $S/NAME, at $HEAD_SHA, sharing no git state. NAME/clone
   # is one alone in its directory, as a new checkout is: what a run writes to ../ is there for every clone directly in $S
-  mk_n=$1; shift
-  mk_d=$S/${mk_n%/clone}  # what must not be there yet: the clone, or the directory for it to be alone in
+  mk_n=${1:?mkclone needs a name}; shift
+  mk_d=$S/${mk_n%/*}  # what must not be there yet: the clone, or the directory for it to be alone in
   [ ! -e "$mk_d" ] || { echo "NO CLONE: $mk_d is there already, checked or not: remove it first, unless it holds commits not handed over" >&2; return 1; }
   git -c core.hooksPath=/dev/null clone -q --origin origin --no-checkout --no-hardlinks --dissociate \
     --template="$S/git-template" "$@" "$FROM" "$S/$mk_n" &&  # not your template: CI has none, and a link in it leads to you
@@ -195,11 +193,12 @@ a clone alone in its directory, set up as every clone, but for the steps that ke
 `newhome`: `(newhome && L="$S/logs/clean" sh "$S/gate.sh")`, and `L="$S/logs/final"` for the final gate. What a run needs
 of yours from your home, a tool or a git identity, give by a variable of its own, set before `newhome` (`RUSTUP_HOME`;
 `GIT_AUTHOR_NAME` and its like). Three things still lead to your own: a program that asks the account for its home (ssh,
-for one; not a JVM, which is told the new home by `JAVA_TOOL_OPTIONS`, and says so on its standard error, `Picked up ...`:
-a test that fails on that line fails for the probe's reason); an option of the project's own that names a home or a
-repository (`-Duser.home` or `-Dmaven.repo.local` in `.mvn/`, `MAVEN_OPTS` or a command); and a variable that names a place
-for downloads or builds (`CARGO_HOME`, `GOPATH`, `GRADLE_USER_HOME`; `env | grep '=/'` shows them). Unset such a variable
-or option in the ( ), or say in the report that a pass can rest on what is there.
+for one; not a JVM, which `newhome` tells the new one, and which says so on its standard error, `Picked up ...`: a test
+that fails on that line, or because it sets `user.home` itself, fails for the probe's reason); a project that names a
+place itself (`-Dmaven.repo.local`, or an `_JAVA_OPTIONS` of its own); and a variable that names a place for downloads or
+builds (`CARGO_HOME`, `GOPATH`, `GRADLE_USER_HOME`; `env | grep '=/'` shows them). Unset such a variable or option in the
+( ), or say in the report that a pass can rest on what is there. Look, too: after a run of Maven, Gradle or any tool that
+keeps things at home, `ls -A "$HOME"` in the ( ) shows them (`.m2`, `.gradle`); where it does not, the run used yours.
 
 Before the clean-checkout probe and the final gate, see what is new at fixed places since the run began, and move away what
 the project's runs made there (not what was there before, nor a running service's files): a pass can rest on it, new clone
@@ -490,7 +489,7 @@ anything is fetched, so an interrupted run leaves that status:
     && mv -f "$S/provenance.tmp" "$S/provenance.txt"; }               # replaced whole, never left half-written
   status "UNVERIFIED: the run has not ended" || exit 2
   mkdir -p "$S/git-template/hooks" "$S/git-template/info" || exit 2  # not the user's git template, as in mkclone
-  git clone -q --template="$S/git-template" https://github.com/OWNER/REPO "$S/clone" || exit 2
+  git clone -q --origin origin --template="$S/git-template" https://github.com/OWNER/REPO "$S/clone" || exit 2
   cd "$S/clone" || exit 2
   [ "$(git rev-parse --show-toplevel)" = "$(pwd -P)" ] || exit 2    # git works in this clone and nowhere else
   git fetch -q origin "refs/pull/N/head" || exit 2                   # works for a pull request from a fork too
@@ -826,7 +825,8 @@ Say which interfaces were wrapped and which starts were listed.
 Section 3A of SKILL.md. Each recipe here was run as written in a Linux container (Python 3.13, a throwaway project), as
 a smoke test: on 2026-12-03, and those added on 2026-12-07 and 2026-12-20 on those days. Several were changed in review
 after that: the hand-off, the `prctl` shim, `errno0`, the unprivileged run, `compare_runs.py` and `hide.sh`. Their
-present text was run as written on 2026-12-23, by the gate script of StepenkoAnatoli/SkillsMDs pull request #8.
+present text was run as written on 2026-12-23 (the hand-off's, again changed, on 2026-12-24), by the gate script of
+StepenkoAnatoli/SkillsMDs pull request #8.
 
 **The reviewer's hand-off.** Snapshot the commit under test from its files alone: `git archive` writes the tree without
 the history, so later commit messages (which can name the very defects the review should find) do not come along.
