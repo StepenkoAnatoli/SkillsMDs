@@ -1985,6 +1985,21 @@ os.makedirs(os.path.join(d108, "s62", "tmp"))
 write_text(os.path.join(d108, "s62", "gate.sh"), "mkdir \"$HOME/kept\"; exit 3\n")
 out62 = shell("bash", FRESH + "set -e\n(" + (line52[1] if line52 else "true") + ")", env=dict(s31, S=os.path.join(d108, "s62")), cwd=d108)
 check("the empty home: a gate that fails leaves its status and the listing, under set -e too (R130-P2-F2)", out62[0] == 3 and out62[1].split() == ["kept"], str(out62))
+v63 = [os.path.join(d108, "mine 63"), os.path.join(d108, "conda63"), os.path.join(s31["S"], "own63")]
+for v in v63:
+    os.makedirs(os.path.join(v, "bin"), exist_ok=True)
+out63 = [shell("sh", help108 + 'printf "%s\\n" "$PATH" | tr : "\\n" | grep 63; echo "${VIRTUAL_ENV-none} ${CONDA_PREFIX-none} $PIP_REQUIRE_VIRTUALENV"', env=dict({k: v for k, v in s31.items() if k not in ("VIRTUAL_ENV", "CONDA_PREFIX")}, PATH=v63[i] + "/bin:" + v63[1] + "/bin:" + os.environ.get("PATH", os.defpath), VIRTUAL_ENV=v63[i], CONDA_PREFIX=v63[1]), cwd=d108)[1].splitlines() for i in (0, 2)] if len(lay) == 4 else []
+check("session layout: an environment of the user's that is active is left out of the shell, one of the run's is not, and pip installs into neither theirs nor the machine's (BT16-H1)", [sorted(l.replace(d108, "D") for l in o) for o in out63] == [sorted(["none none 1", "LEFT OUT of this shell: D/mine 63", "LEFT OUT of this shell: D/conda63"]), sorted([(v63[2] + "/bin").replace(d108, "D"), (v63[2] + " none 1").replace(d108, "D"), "LEFT OUT of this shell: D/conda63"])], str(out63))
+inst64 = [l for l in ([b for _, b in blocks if "step install   npm ci" in b] + [""])[0].splitlines() if l.startswith("step install")]
+out64 = shell("sh", FRESH + "step() { echo \"$5\"; }; L=/l/a\n" + (inst64[0] if inst64 else "") + "\nfor i in 1 2; do (newhome && " + (inst64[0] if inst64 else "true") + "); done", env=s31, cwd=d108)[1].splitlines()
+check("the gate script: with an empty home its install has a new cache each time, else the run's (BT16-H4)", len(out64) == 3 and out64[0] == "/l/a/../npm-cache" and len(set(out64)) == 3 and all(re.fullmatch(re.escape(s31["S"]) + "/tmp/home[.][^/]+/npm-cache", l) for l in out64[1:]), str(out64))
+venv65 = re.findall(r"(?ms)^shim_venv[(][)] [{]\n.*?^}\n", text["references/probe-recipes.md"])
+write_text(os.path.join(d108, "none65.py"), "")
+out65 = shell("sh", 'mkdir s65; for c in one two; do mkdir -p c65/$c/src && echo "WHERE = \\"$c\\"" > c65/$c/src/code65.py && python3 -m venv --without-pip c65/$c/.venv && c65/$c/.venv/bin/python -c "import sysconfig; print(sysconfig.get_path(\\"purelib\\"))" > sp65 && echo "$PWD/c65/$c/src" > "$(cat sp65)/code65.pth" || echo "no venv"; done\n'
+              + (venv65[0] if venv65 else "") + 'for c in one two; do (PATH="$PWD/c65/$c/.venv/bin:$PATH"; shim_venv x65 none65.py > made65) && "$S/venv-x65/bin/python" -c "import code65; print(code65.WHERE)"; done', env=dict(s31, S=os.path.join(d108, "s65")), cwd=d108)[1].split()
+check("the shim's environment: made again in another clone, it sees that clone's code and not the first one's (BT16-H3)", None if "venv" in out65 else out65 == ["one", "two"], "python3 here makes no virtual environment" if "venv" in out65 else str(out65))
+check("text: a gate that installs into the home runs with an empty one, the tools at home that PATH still gives, the shim's environment made in each clone (BT16-H2, BT16-H3, BT16-H5)", "run every gate that has such a step with an empty home directory (the recipe's `newhome`), the baseline's and each fix's too" in flat98 and "Four things still lead to your own: PATH, with the tools in your home" in rec99
+      and "once per session" not in rec99 and rec99.count("# each time, in the clone the test runs in") == 2, "")
 rec23 = re.findall(r"(?ms)^```bash\n(RUN=baseline.*?)^```", text["references/probe-recipes.md"])
 os.makedirs(os.path.join(d108, "s25", "venv-recorder", "bin"))
 write_text(os.path.join(d108, "s25", "startup_check.py"), "")
