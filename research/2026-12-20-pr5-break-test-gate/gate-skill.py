@@ -1672,7 +1672,7 @@ check("text: what did not run is no pass: caches, retries, a zone or a locale th
 FRESH = (re.findall("(?ms)^export CI=.*?^fresh[(][)].*?^}\n", lay[0]) + re.findall("(?m)^fresh[(][)] .*\n", lay[0]) + [""])[0] if lay else ""  # layout.sh's own
 OWNGIT = {"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "LC_ALL": "C"}  # not the user's: a signing key can need a network
 RUNCLONE = os.path.join(d108, "runclone")  # as mkclone leaves one
-shell("sh", "git init -q runclone && cd runclone && git remote add origin x && git remote set-url --push origin no-push && git rev-parse --show-toplevel > .git/break-test-clone", env=dict(os.environ, **OWNGIT), cwd=d108)
+shell("sh", "git init -q runclone && cd runclone && git -c user.name=U -c user.email=u@u -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -q --allow-empty -m 1 && git remote add origin x && git remote set-url --push origin no-push && git rev-parse --show-toplevel > .git/break-test-clone", env=dict(os.environ, **OWNGIT), cwd=d108)
 bare18 = [l for l in (zones[0] if zones else "").splitlines() if re.match("(fresh && )?env -i ", l)]
 os.makedirs(os.path.join(d108, "npxbin"))
 write_text(os.path.join(d108, "npxbin", "npx"), '#!/bin/sh\necho "HOME=$HOME"; mkdir -p "$HOME/.made" 2> /dev/null && echo MADE || echo REFUSED; echo x > "${TMPDIR:?}/x"\n')
@@ -1705,7 +1705,7 @@ check("compare_runs: a run that still fails, and a new one, are named; exit 0 is
     "c: new, ['failed', 'new', '']", "a: still ['failed', 'lost', '']", "2 compared, 0 changed, 1 new, 2 failed now"]
       and "Nor is exit 0 a pass" in rec99, f"rc {rc}: {out!r}")
 gs = [b for _, b in blocks if 'step install   npm ci' in b]
-shell("sh", "git init -q gated && cd gated && git remote add origin x && git remote set-url --push origin no-push && git rev-parse --show-toplevel > .git/break-test-clone", cwd=d108)
+shell("sh", "git init -q gated && cd gated && git -c user.name=U -c user.email=u@u -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -q --allow-empty -m 1 && git remote add origin x && git remote set-url --push origin no-push && git rev-parse --show-toplevel > .git/break-test-clone", cwd=d108)
 IN = os.path.join(d108, "gated")
 gate109 = re.sub(r"(?ms)^step install.*?(?=^(say|printf) .### gate)", 'step one true\n[ -z "$BAD" ] || { rm "$L/gate.log"; mkdir "$L/gate.log"; }\nstep two true\n', gs[0]) if gs and "${L:?" in gs[0] else "exit 9"
 got = [shell("sh", gate109, env=dict(os.environ, L=os.path.join(d108, d), BAD=bad), cwd=IN)[0] for d, bad in (("L1", ""), ("L1", ""), ("L2", "1"), ("none/L3", ""))]
@@ -1824,7 +1824,7 @@ shell("sh", "rm -f kept.txt later/one .git/break-test-ran*", cwd=RUNCLONE)
 check("the gate script: run again in a clone, it says that the clone is not new; what it left is still named two runs later (R121-P3-F2)", len(out34[1]) > 1 and ["NOT A NEW CLONE" in "".join(o) for o in out34] == [False, True] and [l.split() for l in out35 if re.match(" +[0-9]", l)] == [["1", "./kept.txt"], ["1", "./later"], ["1", "."], ["1", "./later"]], f"{out34} {out35}")
 check("text: what a project does only where CI is set, CI in the bare environment, an install that keeps things at home, the cache directory's own variable (R121-P1-F4)", "Read first what the project does only where `CI` is set" in flat98 and "but for what the install step itself keeps there" in flat98 and len(bare18) == 1 and 'CI="$CI"' in bare18[0]
       and "Where the install step keeps things at home (Go, Cargo, Maven, a browser for the tests), run it again at this line" in rec99.replace("# ", ""), "")
-shell("sh", "git init -q many && cd many && git remote add origin x && git remote set-url --push origin no-push && git rev-parse --show-toplevel > .git/break-test-clone", env=s31, cwd=d108)
+shell("sh", "git init -q many && cd many && git -c user.name=U -c user.email=u@u -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -q --allow-empty -m 1 && git remote add origin x && git remote set-url --push origin no-push && git rev-parse --show-toplevel > .git/break-test-clone", env=s31, cwd=d108)
 out36 = shell("sh", FRESH + "fresh 2> /dev/null; sleep 0.05; mkdir var 'odd'; echo 1 > var/fixture; echo 1 > \"odd/a\nb\"; fresh 2> /dev/null; sleep 0.05; "
               "for i in $(seq 100 160); do mkdir -p .venv/lib/p$i/__pycache__; echo x > .venv/lib/p$i/__pycache__/a; done; fresh", env=s31, cwd=os.path.join(d108, "many"))[1].splitlines()
 rows36 = [l.split() for l in out36 if re.match(" +[0-9]", l)]
@@ -1911,7 +1911,7 @@ out51 = shell("sh", FRESH + java51, env=dict(s31, S=os.path.join(d108, "s 51"), 
 check("session layout: newhome tells a JVM the empty home too, one with a space in its name, and keeps the options it had (FB27-F1)", out51 == ["-Dbt=1 -Duser.home='HOME'"] + (["user.home = HOME"] if shutil_which("java") else []), str(out51))
 shell("sh", """git init -q co52 && cd co52 && git config user.name U && git config user.email u@u && echo 'mkdir -p "$HOME/.cache" && echo lib > "$HOME/.cache/made"' > build.sh && echo 'grep -q lib "$HOME/.cache/made"' > test.sh && git add . && git commit -q -m 1 && mkdir ../s52 ../home52""", env=s31, cwd=d108)
 write_text(os.path.join(d108, "s52", "gate.sh"), re.sub("(?m)^step (install|prepare|typecheck|lint) .*\\n", "", [b for _, b in blocks if "step install   npm ci" in b][0]).replace("npm run build", "sh build.sh").replace("npx vitest run", "sh test.sh"))
-line52 = re.search(r'`[(](newhome && L="[$]S/logs/clean" sh "[$]S/gate.sh")[)]`', rec99)
+line52 = re.search(r'`[(](newhome && [{] L="[$]S/logs/clean" sh "[$]S/gate.sh"; .*? exit "[$]rc"; [}])[)]`', rec99)
 out52 = shell("sh", help108 + """mkclone clone-probe && (cd "$S/clone-probe" && L="$S/logs/a" sh "$S/gate.sh"); """ + lay[1] + "\ntrue > build.sh; git config user.name U; git config user.email u@u; git commit -q -a -m fix; " + (final[0] if final else "").replace('\nfinal "$CHECKOUT"', '\nfinal "$S/clone-fix"')
               + '\ncd "$S/clone-final/clone" && L="$S/logs/own" sh "$S/gate.sh"; git -C "$S/clone-final/clone" status > /dev/null; rm -f .git/break-test-ran*; echo EMPTY; (' + (line52[1] if line52 else "true") + ")",
               env=dict(s31, HOME=os.path.join(d108, "home52"), S=os.path.join(d108, "s52"), CHECKOUT=os.path.join(d108, "co52"), B="break-test/r", HEAD_SHA=shell("sh", "git rev-parse HEAD", cwd=os.path.join(d108, "co52"))[1].strip(), FROM=os.path.join(d108, "co52")), cwd=d108)[1] if len(lay) == 4 else ""
@@ -1939,9 +1939,43 @@ opts55 = """newhome && export JAVA_TOOL_OPTIONS=-Dfile.encoding=UTF-8 && echo "$
 out55 = [shell("sh", FRESH + opts55, env=dict({k: v for k, v in s31.items() if k not in ("JDK_JAVA_OPTIONS", "_JAVA_OPTIONS")}, **e), cwd=d108)[1].splitlines() for e in ({}, {"JDK_JAVA_OPTIONS": "-Duser.home=/x", "_JAVA_OPTIONS": "-Duser.home=/y"})]
 check("session layout: newhome holds against JVM options of the user's, and of a gate that sets JAVA_TOOL_OPTIONS itself (R127-P1-F2, R127-P2-F2, FB29-F1)", out55 == [a + (["user.home = HOME"] if shutil_which("java") else []) for a in (["-Duser.home='HOME'"], ["-Duser.home=/y -Duser.home='HOME'"])], str(out55))
 check("text: a log directory for each run, set-up that keeps things at home after newhome, a check that an empty home stops run with the user's too, what still leads to the user's home (R127-P1-F3)", '`L="$S/logs/final"` for the final gate' in rec99 and "goes in there too, after `newhome`" in rec99 and "`env | grep '=/'` shows them" in rec99 and "run such a check with the user's home as well" in flat98, "")
-check("text: a Python that uv installs for the run puts nothing in the user's ~/.local/bin; an empty home is looked at after the run (FB29-F2, FB29-F1)", re.findall("[^ `]+(?= uv python install 3.10`)", flat98) == ["UV_PYTHON_INSTALL_BIN=0"] and """`ls -A "$HOME"` in the ( ) shows them""" in rec99, "")
+check("text: a Python that uv installs for the run puts nothing in the user's ~/.local/bin; an empty home is looked at after the run (FB29-F2, FB29-F1)", re.findall("[^ `]+(?= uv python install 3.10`)", flat98) == ["UV_PYTHON_INSTALL_BIN=0;"] and "The `ls` shows what the run kept in the new home" in rec99, "")
 out56 = [shell("sh", help108 + c + '; echo "rc $?"', env=s31, cwd=s31["S"])[1] for c in ('mkdir "$S/used56"; mkclone used56/probe', "mkclone new56/probe", '(mkclone "")')] if len(lay) == 4 else []
 check("session layout: a clone in any directory that is there already is refused, and one with no name (R128-P2-F1)", [("is there already" in o, re.findall("(?m)^rc .*", o)) for o in out56[:2]] == [(True, ["rc 1"]), (False, ["rc 0"])] and "mkclone needs a name" in out56[2] and "rc 0" not in out56[2], str(out56))
+pin57 = [b for _, b in blocks if b.startswith("set -- scripts/x.mjs  # the same files")]
+owned57 = re.findall(r"(?ms)^owned\(\) \(.*?^\)\n", lay[0]) if lay else []
+os.makedirs(os.path.join(d108, "bin57"), exist_ok=True)
+for t57 in ("rm", "mv"):
+    write_text(os.path.join(d108, "bin57", t57), f'#!/bin/sh\nn=$(($(cat "$CNT") + 1)); echo $n > "$CNT"; [ $n != "$AT" ] || sh -c "$EDIT"\nPATH=${{PATH#*:}} exec {t57} "$@"\n')
+    os.chmod(os.path.join(d108, "bin57", t57), 0o755)
+lost57, stops57, seen57 = [], [], 0
+for name57, edit57 in (("m.txt", "echo user >> m.txt"), ("n.txt", "echo user > n.txt")) if pin57 and owned57 else ():
+    at57, all57 = 0, 1
+    while at57 < all57:
+        at57 += 1
+        w57 = os.path.join(d108, f"w57-{name57}-{at57}")
+        shell("sh", f"""mkdir '{w57}' && cd '{w57}' && git init -q -b main co && cd co && git config user.name U && git config user.email u@u && echo base > m.txt && echo base > d.txt && git add . && git commit -q -m 1 && mkdir ../s && git clone -q . ../s/p && echo theirs > way &&
+cd ../s/p && echo fix >> m.txt && rm d.txt && echo new > n.txt && mkdir way && echo w > way/w && git add -A && git diff --cached --binary HEAD > ../fix.patch; echo fix > ../msg.txt; echo 0 > ../cnt""", env=dict(os.environ, **OWNGIT), cwd=d108)
+        rc57, out57 = shell("sh", owned57[0] + re.sub("^set -- .*", "set -- m.txt d.txt n.txt way/w", pin57[0]), env=dict({k: v for k, v in s31.items() if k != "GIT_TEMPLATE_DIR"}, S=os.path.join(w57, "s"), CHECKOUT=os.path.join(w57, "co"), B="main", CNT=os.path.join(w57, "s", "cnt"),
+                            AT=str(at57), EDIT=f"cd '{w57}/co' && {edit57}", PATH=os.path.join(d108, "bin57") + ":" + os.environ.get("PATH", os.defpath), GIT_COMMITTER_NAME="U", GIT_COMMITTER_EMAIL="u@u", GIT_AUTHOR_NAME="U", GIT_AUTHOR_EMAIL="u@u"), cwd=w57)
+        all57 = int(read_text(os.path.join(w57, "s", "cnt")))
+        p57 = os.path.join(w57, "co", name57)
+        stops57.append((rc57, read_text(os.path.join(w57, "co", "d.txt")) if os.path.isfile(os.path.join(w57, "co", "d.txt")) else "gone", [x for x in os.listdir(os.path.join(w57, "co")) if "break-test" in x]))
+        if at57 <= all57:
+            seen57 += 1
+            if not (os.path.isfile(p57) and "user" in read_text(p57)):
+                lost57.append((name57, at57, out57[-200:]))
+check("the pinned branch: where git stops halfway, what the user saves at that moment is not lost, before any command that moves or removes a file", seen57 >= 4 and lost57 == [] and set(map(str, stops57)) == {str((1, "base\n", []))}, f"{seen57} edits; lost: {lost57}; {stops57}")
+out58 = shell("sh", help108 + 'ln -s "$S/nowhere" "$S/dangling"; mkclone dangling; echo "rc $?"; readlink "$S/dangling"; mkclone dangling/clone; echo "rc $?"', env=s31, cwd=s31["S"])[1] if len(lay) == 4 else ""
+check("mkclone: a link to nothing where the clone would be is refused, and left as it is (R129-P1-F1, R129-P2-F1)", re.findall("(?m)^rc .*", out58) == ["rc 1"] * 2 and out58.count("is there already") == 2 and s31["S"] + "/nowhere" in out58.splitlines(), out58)
+shell("sh", "git init -q bad59 && cd bad59 && git rev-parse --show-toplevel > .git/break-test-clone && echo x > .git/index", env=s31, cwd=d108)
+out59 = shell("sh", again, env=dict(s31, L=os.path.join(d108, "L59")), cwd=os.path.join(d108, "bad59"))
+check("the gate script: a clone that git cannot read fails the gate, and its commit is said not to be known", out59[0] == 1 and "### commit NOT KNOWN: git cannot read this clone, 0 files changed" in out59[1] and "### gate rc=1" in out59[1] and "### test1 rc=0" in out59[1], str(out59))
+write_text(os.path.join(d108, "r60.json"), json.dumps({"numTotalTests": 2, "numPassedTests": 0, "numFailedTests": 2, "testResults": [{"name": os.path.join(d108, "a.js"), "status": "failed", "assertionResults": [{"fullName": "one\ntwo", "status": "failed"}, {"fullName": "one", "status": "failed"}]}]}))
+run(["python3", "-I", "summarize.py", "r60.json", "o60.txt"], cwd=d108)
+got60 = read_text(os.path.join(d108, "o60.txt")).splitlines() if os.path.isfile(os.path.join(d108, "o60.txt")) else []
+check("summarize.py: a test's name with a newline in it is one line (R128-P3-F2)", got60 == ["a.js::one", "a.js::one\\ntwo"], str(got60))
+check("text: uv's variables hold for later commands, a limit that cannot be set runs nothing, an empty new home proves nothing by itself (FB30-F1, R129-P1-F2, R129-P2-F2, R129-P3-F1)", 'export UV_PYTHON_INSTALL_DIR="$S/py" UV_CACHE_DIR="$S/uv-cache" UV_PYTHON_INSTALL_BIN=0; uv' in flat98 and "( ulimit -n 256 && NODE_OPTIONS" in text["references/probe-recipes.md"] and "find the place it used, or say in the report that a pass can rest on your own" in rec99, "")
 rec23 = re.findall(r"(?ms)^```bash\n(RUN=baseline.*?)^```", text["references/probe-recipes.md"])
 os.makedirs(os.path.join(d108, "s25", "venv-recorder", "bin"))
 write_text(os.path.join(d108, "s25", "startup_check.py"), "")
