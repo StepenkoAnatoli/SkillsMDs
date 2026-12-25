@@ -2,7 +2,7 @@
 
 <!-- Modified by Fetchproof on 2026-10-20: the kit's old name, Research-Kit, is Fetchproof here, as are the paths and variables that spelled it (ADR-0186). Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
 
-Shell recipes. Those before "Pinning the commit under test" were run, as written here, during the skill's first complete run (MoonAliza, Linux container, 2026-10-03), except three parts changed on 2026-12-02 after a review: the session layout's install line; the gate script, which now runs every step and exits nonzero when any step fails (and, since 2026-12-23, when its log cannot be written); and the offline probe's control, which now stops the run when the network is reachable; and except `layout.sh` and the fix branch's commands under "Session layout", the count comparison under "Order and flakiness", `summarize.py`'s names for files and the pinned-branch setup's fix commands, added on 2026-12-22 and -23 and run as written then, and what break test 12 of this skill's own pull request changed, on 2026-12-24 (a temporary directory for each run, the order and flakiness loop, the other toolchain's line, the recorder's time limit), and what break tests 13 to 15 and the reviews after them changed (`fresh`, `outside`, `newhome`, `recheck`, clones alone in a directory, the generated-files block, the clone's mark and the gate's, the CI lines, the offline block's home directory). The three after it are generalized from the second run's scripts (Holdshort, 2026-12-01 and -02); each was run as written in a Linux container on 2026-12-02, as a smoke test, not against every edge case: the pinning recipe (but for its clone's git template, added on 2026-12-24) against a live pull request and with its API answers made to fail or differ; the shim and its check with tests started directly and through `make`, a worker started with `-S`, two roles one start fits, too few starts for a role's count, a console script, a failing test under `set -e`, the neutral shim, a shim that kept an API and no fresh directory; the recorder with a test that signals a child, a missing pid, signal 0, an object whose integer value changes between conversions and an argument that is not an integer, from a forked child, from a signal handler during its own calls, and with its log unopenable. Adapt names and runners to the project; keep the shape. `$S` is one absolute scratch directory outside the checkout that holds every throwaway clone, cache and log.
+Shell recipes. Those before "Pinning the commit under test" were run, as written here, during the skill's first complete run (MoonAliza, Linux container, 2026-10-03), except three parts changed on 2026-12-02 after a review: the session layout's install line; the gate script, which now runs every step and exits nonzero when any step fails (and, since 2026-12-23, when its log cannot be written); and the offline probe's control, which now stops the run when the network is reachable; and except `layout.sh` and the fix branch's commands under "Session layout", the count comparison under "Order and flakiness", `summarize.py`'s names for files and the pinned-branch setup's fix commands, added on 2026-12-22 and -23 and run as written then, and what break test 12 of this skill's own pull request changed, on 2026-12-24 (a temporary directory for each run, the order and flakiness loop, the other toolchain's line, the recorder's time limit), and what break tests 13 to 15 and the reviews after them changed (`fresh`, `outside`, `newhome`, `recheck`, clones alone in a directory, the generated-files block, the clone's mark and the gate's, the CI lines, the offline block's home directory). The three after it are generalized from the second run's scripts (Holdshort, 2026-12-01 and -02); each was run as written in a Linux container on 2026-12-02, as a smoke test, not against every edge case: the pinning recipe (but for its clone's git template and remote name, added on 2026-12-24 and -25) against a live pull request and with its API answers made to fail or differ; the shim and its check with tests started directly and through `make`, a worker started with `-S`, two roles one start fits, too few starts for a role's count, a console script, a failing test under `set -e`, the neutral shim, a shim that kept an API and no fresh directory; the recorder with a test that signals a child, a missing pid, signal 0, an object whose integer value changes between conversions and an argument that is not an integer, from a forked child, from a signal handler during its own calls, and with its log unopenable. Adapt names and runners to the project; keep the shape. `$S` is one absolute scratch directory outside the checkout that holds every throwaway clone, cache and log.
 
 ## Session layout
 
@@ -91,7 +91,7 @@ mkclone() {  # mkclone NAME [git clone's options]: a clone of $FROM at $S/NAME, 
   # is one alone in its directory, as a new checkout is: what a run writes to ../ is there for every clone directly in $S
   mk_n=${1:?mkclone needs a name}; shift
   mk_d=$S/${mk_n%/*}  # what must not be there yet: the clone, or the directory for it to be alone in
-  [ ! -e "$mk_d" ] || { echo "NO CLONE: $mk_d is there already, checked or not: remove it first, unless it holds commits not handed over" >&2; return 1; }
+  { [ ! -e "$mk_d" ] && [ ! -L "$mk_d" ]; } || { echo "NO CLONE: $mk_d is there already, checked or not: remove it first, unless it holds commits not handed over" >&2; return 1; }
   git -c core.hooksPath=/dev/null clone -q --origin origin --no-checkout --no-hardlinks --dissociate \
     --template="$S/git-template" "$@" "$FROM" "$S/$mk_n" &&  # not your template: CI has none, and a link in it leads to you
     { git -C "$S/$mk_n" cat-file -e "$HEAD_SHA^{commit}" 2> /dev/null ||  # a head no branch there leads to
@@ -190,15 +190,16 @@ final "$CHECKOUT"  # after a bundle: final "$S/clone-fix"
 
 The clean-checkout probe and the final gate are the gate script (below, saved as `$S/gate.sh`) with an empty home, each in
 a clone alone in its directory, set up as every clone, but for the steps that keep things at home, which go after
-`newhome`: `(newhome && L="$S/logs/clean" sh "$S/gate.sh")`, and `L="$S/logs/final"` for the final gate. What a run needs
-of yours from your home, a tool or a git identity, give by a variable of its own, set before `newhome` (`RUSTUP_HOME`;
-`GIT_AUTHOR_NAME` and its like). Three things still lead to your own: a program that asks the account for its home (ssh,
+`newhome`: `(newhome && { L="$S/logs/clean" sh "$S/gate.sh"; rc=$?; ls -A "$HOME"; exit "$rc"; })`, and `L="$S/logs/final"` for the
+final gate. What a run needs of yours from your home, a tool or a git identity, give by a variable of its own, set before
+`newhome` (`RUSTUP_HOME`; `GIT_AUTHOR_NAME` and its like). Three things still lead to your own: a program that asks the account for its home (ssh,
 for one; not a JVM, which `newhome` tells the new one, and which says so on its standard error, `Picked up ...`: a test
 that fails on that line, or because it sets `user.home` itself, fails for the probe's reason); a project that names a
 place itself (`-Dmaven.repo.local`, or an `_JAVA_OPTIONS` of its own); and a variable that names a place for downloads or
 builds (`CARGO_HOME`, `GOPATH`, `GRADLE_USER_HOME`; `env | grep '=/'` shows them). Unset such a variable or option in the
-( ), or say in the report that a pass can rest on what is there. Look, too: after a run of Maven, Gradle or any tool that
-keeps things at home, `ls -A "$HOME"` in the ( ) shows them (`.m2`, `.gradle`); where it does not, the run used yours.
+( ), or say in the report that a pass can rest on what is there. The `ls` shows what the
+run kept in the new home (`.m2`, `.gradle`). Where a tool that keeps things at home left nothing there, find the place it
+used, or say in the report that a pass can rest on your own.
 
 Before the clean-checkout probe and the final gate, see what is new at fixed places since the run began, and move away what
 the project's runs made there (not what was there before, nor a running service's files): a pass can rest on it, new clone
@@ -250,7 +251,8 @@ say() {  # in a ( ), so that a reader that stops reading does not stop the gate;
 step() { name=$1; shift; say "### $name: $*"
   rc=0; "$@" > "$L/$name.log" 2>&1 || rc=$?; say "### $name rc=$rc"
   [ "$rc" = 0 ] || GATE=1; }           # every step runs and is logged; any failure fails the gate
-say "### commit $(git rev-parse HEAD), $(git status --porcelain | wc -l) files changed, in $PWD"
+h=$(git rev-parse HEAD) && st=$(git status --porcelain) || { GATE=1; h="NOT KNOWN: git cannot read this clone"; }
+say "### commit $h, $(printf '%s' "$st" | grep -c .) files changed, in $PWD"
 m=.git/break-test-ran; { [ ! -e $m ] && [ ! -e $m.gate ]; } ||
   say "### NOT A NEW CLONE: a gate or tests ran here before; a pass can rest on what they left"
 true > $m.gate || { GATE=1; say "### $m.gate could not be made"; }  # now: a gate cut short leaves its build too
@@ -278,7 +280,7 @@ import json, os, sys
 f = json.load(open(sys.argv[1])); names = []
 for t in f["testResults"]:
     fn = os.path.relpath(t["name"])
-    failed = [fn + "::" + a["fullName"] for a in t["assertionResults"] if a["status"] == "failed"]
+    failed = [fn + "::" + a["fullName"].replace("\n", "\\n") for a in t["assertionResults"] if a["status"] == "failed"]
     names += failed or [fn + "::(the file)"] * (t["status"] == "failed")
 print(f["numTotalTests"], f["numPassedTests"], f["numFailedTests"])
 if len(sys.argv) > 2: open(sys.argv[2], "w").write("".join(n + "\n" for n in sorted(names)))
@@ -349,7 +351,7 @@ fresh && TZ=America/St_Johns LANG=de_DE.UTF-8 LC_ALL=de_DE.UTF-8 npx vitest run
 # HOME below a file: not even root can make it. A read there answers ENOTDIR, where a missing home answers ENOENT: a
 # failure that a HOME which is only absent does not give is this probe's own. TMPDIR stays, or the tests write in /tmp
 fresh && env -i PATH="$PATH" TMPDIR="$TMPDIR" CI="$CI" HOME="${S:?}/layout.sh/none" npx vitest run
-fresh && ( ulimit -n 256; NODE_OPTIONS=--max-old-space-size=512 npx vitest run )
+fresh && ( ulimit -n 256 && NODE_OPTIONS=--max-old-space-size=512 npx vitest run )
 ```
 
 ## No network, loopback up
@@ -426,7 +428,8 @@ changes nothing, where the user has changed one of those files, staged or not: g
 report instead, and take the fix out of the clone before the next one (`git -C "$S/clone-probe" reset -q --hard && git
 -C "$S/clone-probe" clean -fdq`). Where git stops halfway (a file that cannot be written), what it wrote is removed,
 what it deleted is put back, and what is still different is shown (a directory it made can stay). Ask the user not to
-switch branches or commit there while it runs. If that happens all the same, the commit is on `$B` or not made, never on
+save one of those files, switch branches or commit there while it runs. If a branch is switched or a commit made all the
+same, the commit is on `$B` or not made, never on
 another branch, and the patch is taken back from the files, unless the branch that is out has it. The status says
 whether the fix was committed.
 
@@ -434,11 +437,15 @@ whether the fix was committed.
 set -- scripts/x.mjs  # the same files again: this may be another shell
 co() { git -C "$CHECKOUT" -c core.hooksPath=/dev/null "$@"; }  # the user's hooks can build, reformat or stash there
 on_b() { [ "$(co symbolic-ref -q HEAD)" = "refs/heads/$B" ]; }
+oid() { if [ -L "$CHECKOUT/$1" ]; then readlink -n -- "$CHECKOUT/$1" | co hash-object --stdin; else  # oid FILE NAME: what
+  co hash-object --path="$2" -- "$1" 2> /dev/null; fi; }  # FILE holds, as git would store it under NAME
 put_back() {  # git deletes the old files, then writes the new: what holds the fix is git's own, and goes; the old come back
   for f; do
-    h=$(if [ -L "$CHECKOUT/$f" ]; then readlink -n -- "$CHECKOUT/$f" | co hash-object --stdin; else
-      co hash-object -- "$f" 2> /dev/null; fi)
-    [ "$h" != "$(co rev-parse -q --verify "$new:$f")" ] || rm -f -- "$CHECKOUT/$f"
+    n=$(co rev-parse -q --verify "$new:$f") && [ "$(oid "$f" "$f")" = "$n" ] || continue
+    a=$f.break-test.$$; mv -- "$CHECKOUT/$f" "$CHECKOUT/$a" || continue  # aside, and looked at again: the user can have
+    if [ "$(oid "$a" "$f")" = "$n" ]; then rm -f -- "$CHECKOUT/$a"; else  # saved the file just now, and then it goes back
+      mv -n -- "$CHECKOUT/$a" "$CHECKOUT/$f"; { [ ! -e "$CHECKOUT/$a" ] && [ ! -L "$CHECKOUT/$a" ]; } ||
+        echo "BOTH KEPT: $f and $a" >&2; fi
   done; co checkout-index -q -- "$@"; false
 }
 if owned && on_b && old=$(co rev-parse HEAD) && co diff --quiet --no-ext-diff --no-textconv HEAD -- "$@" &&
