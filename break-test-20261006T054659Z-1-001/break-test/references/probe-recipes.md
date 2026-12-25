@@ -192,9 +192,8 @@ The clean-checkout probe and the final gate are the gate script (below, saved as
 a clone alone in its directory, set up as every clone, but for the steps that keep things at home, which go after
 `newhome`: `(newhome && { rc=0; L="$S/logs/clean" sh "$S/gate.sh" || rc=$?; ls -A "$HOME"; exit "$rc"; })`, and
 `L="$S/logs/final"` for the final gate. What a run needs of yours from your home, a tool or a git identity, give by a
-variable of its own, set before `newhome` (`RUSTUP_HOME`; `GIT_AUTHOR_NAME` and its like; for uv, which does
-not see the Pythons it manages for you from there and takes another, `UV_PYTHON="$(uv python find --system)"`, asked in the
-clone).
+variable of its own, set before `newhome` (`RUSTUP_HOME`; `GIT_AUTHOR_NAME` and its like). A tool that
+keeps its runtimes at home, as uv does, can take another one there without failing: the install's log says which.
 Three things still lead to your own: a program that asks the account for its home (ssh, for one; not a JVM, which
 `newhome` tells the new one, and which says so on its standard error, `Picked up ...`: a test that fails on that line, or
 because it sets `user.home` itself, fails for the probe's reason); a project that names a place itself
