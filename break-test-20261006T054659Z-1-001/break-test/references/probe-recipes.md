@@ -2,19 +2,234 @@
 
 <!-- Modified by Fetchproof on 2026-10-20: the kit's old name, Research-Kit, is Fetchproof here, as are the paths and variables that spelled it (ADR-0186). Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
 
-Shell recipes. Those before "Pinning the commit under test" were run, as written here, during the skill's first complete run (MoonAliza, Linux container, 2026-10-03), except three parts changed on 2026-12-02 after a review: the session layout's install line; the gate script, which now runs every step and exits nonzero when any step fails; and the offline probe's control, which now stops the run when the network is reachable. The three after it are generalized from the second run's scripts (Holdshort, 2026-12-01 and -02); each was run as written in a Linux container on 2026-12-02, as a smoke test, not against every edge case: the pinning recipe against a live pull request and with its API answers made to fail or differ; the shim and its check with tests started directly and through `make`, a worker started with `-S`, two roles one start fits, too few starts for a role's count, a console script, a failing test under `set -e`, the neutral shim, a shim that kept an API and no fresh directory; the recorder with a test that signals a child, a missing pid, signal 0, an object whose integer value changes between conversions and an argument that is not an integer, from a forked child, from a signal handler during its own calls, and with its log unopenable. Adapt names and runners to the project; keep the shape. `$S` is one absolute scratch directory outside the checkout that holds every throwaway clone, cache and log.
+Shell recipes. Those before "Pinning the commit under test" were run, as written here, during the skill's first complete run (MoonAliza, Linux container, 2026-10-03), except three parts changed on 2026-12-02 after a review: the session layout's install line; the gate script, which now runs every step and exits nonzero when any step fails (and, since 2026-12-23, when its log cannot be written); and the offline probe's control, which now stops the run when the network is reachable; and except `layout.sh` and the fix branch's commands under "Session layout", the count comparison under "Order and flakiness", `summarize.py`'s names for files and the pinned-branch setup's fix commands, added on 2026-12-22 and -23 and run as written then, and what break test 12 of this skill's own pull request changed, on 2026-12-24 (a temporary directory for each run, the order and flakiness loop, the other toolchain's line, the recorder's time limit), and what break tests 13 to 16 and the reviews after them changed (`fresh`, `outside`, `newhome`, `recheck`, clones alone in a directory, the generated-files block, the clone's mark and the gate's, the CI lines, the offline block's home directory, an environment of yours that is active, the shim's environment in each clone). The three after it are generalized from the second run's scripts (Holdshort, 2026-12-01 and -02); each was run as written in a Linux container on 2026-12-02, as a smoke test, not against every edge case: the pinning recipe (but for its clone's git template and remote name, added on 2026-12-24 and -25) against a live pull request and with its API answers made to fail or differ; the shim and its check with tests started directly and through `make`, a worker started with `-S`, two roles one start fits, too few starts for a role's count, a console script, a failing test under `set -e`, the neutral shim, a shim that kept an API and no fresh directory; the recorder with a test that signals a child, a missing pid, signal 0, an object whose integer value changes between conversions and an argument that is not an integer, from a forked child, from a signal handler during its own calls, and with its log unopenable. Adapt names and runners to the project; keep the shape. `$S` is one absolute scratch directory outside the checkout that holds every throwaway clone, cache and log.
 
 ## Session layout
 
 ```sh
-S=/path/to/scratch; mkdir -p "$S/tmp" "$S/logs"
-export TMPDIR="$S/tmp"                      # tests that use the OS temp dir stay inside the scratch area
-git clone -q /path/to/checkout "$S/clone-probe"     # probes
-git clone -q /path/to/checkout "$S/clone-node22"    # a second toolchain
-git clone -q -c core.autocrlf=true /path/to/checkout "$S/clone-autocrlf"
+# $S/layout.sh: read it, with . "$S/layout.sh", in every shell that works on a clone
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR  # these
+# would send the clones' git commands to the checkout. Fill the next four in once, as they are, not as commands: a new
+# shell that worked them out again could get another head, or none.
+S= CHECKOUT=; S="/path/to/scratch" CHECKOUT="/path/to/checkout"  # absolute paths, quoted; S a short one: a socket under
+# TMPDIR has about 100 characters
+HEAD_SHA=FULL_COMMIT_ID B=break-test/YYYY-MM-DD  # the head under test (the pinned one, else the checkout's); the fix branch
+# (in the pinned-branch setup, the current branch)
+case $S,$CHECKOUT in /?*,/?*) [ -d "$CHECKOUT" ] ;; *) false ;; esac ||  # an unquoted space leaves both empty
+  { echo "NO LAYOUT: S and CHECKOUT must be absolute paths, and CHECKOUT there: nothing was done" >&2; return 1 2> /dev/null || exit 1; }
+for ve in "${VIRTUAL_ENV-}" "${CONDA_PREFIX-}"; do case $ve in "" | "$S"/*) ;; *)  # an environment of yours, active here: a
+  # clone's install would go into it, and a clone's tests would pass on what it has. It is left out of this shell
+  PATH=$(printf '%s\n' "$PATH" | tr : '\n' | grep -vxF "$ve/bin" | paste -sd : -); echo "LEFT OUT of this shell: $ve" >&2
+  if [ "$ve" = "${VIRTUAL_ENV-}" ]; then unset VIRTUAL_ENV; else unset CONDA_PREFIX; fi ;; esac; done
+export PIP_REQUIRE_VIRTUALENV=1  # so that pip, with no environment, stops, and does not install into the machine's Python
+FIX= FROM=$CHECKOUT  # what clones are made from: "$S/clone", the host's clone, instead where the checkout lacks that head
+export CI="${CI:-true}"  # as CI has it: without it vitest, for one, writes a missing snapshot and passes
+newtmp() { nt_d=$(mktemp -d "${S:?}/tmp/XXXXXX") && TMPDIR=$nt_d && export TMPDIR; }
+newhome() {  # (newhome && RUN), in ( ): an empty home, for a JVM too, which asks the account for its home, not HOME.
+  # XDG_RUNTIME_DIR stays: it leads to services of yours (a rootless Docker), which a run can need. _JAVA_OPTIONS wins
+  # over a command's own options and over what a project's CI sets in JAVA_TOOL_OPTIONS, which every JVM reads
+  nh_d=$(mktemp -d "${S:?}/tmp/home.XXXXXX") && unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME &&
+    export HOME="$nh_d" XDG_CACHE_HOME="$nh_d/.cache" BT_CACHE="$nh_d/npm-cache" && nh_j="-Duser.home='$nh_d'" &&
+    export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }$nh_j" _JAVA_OPTIONS="${_JAVA_OPTIONS:+$_JAVA_OPTIONS }$nh_j"
+}
+fresh() {  # fresh && RUN, before each run of tests or generators but the gate script's: what one run left can let the next
+  # pass. It stops outside a clone of the run, names what changed there since the first run, and makes a new TMPDIR.
+  # It does not see an ignored file that is gone, what is in the clone's .git (a tag, a hook), or what is beside the clone
+  fr_t=$(git rev-parse --show-toplevel 2> /dev/null) && [ "$(cat "$fr_t/.git/break-test-clone" 2> /dev/null)" = "$fr_t" ] ||
+    { echo "NOT IN A CLONE of this run: nothing was run" >&2; return 1; }  # settle's mark: a clone's own path
+  fr_m=$fr_t/.git/break-test-ran  # made before the first run in this clone, and never moved
+  if [ -e "$fr_m" ]; then
+    (cd "$fr_t" && find . -path ./.git -prune -o \( ! -type d -o -empty \) -cnewer "$fr_m" -print0 &&
+      git ls-files -z --deleted) > "$fr_m.raw" &&  # and the committed files that are gone
+      tr '\n\000' '?\n' < "$fr_m.raw" > "$fr_m.left" ||
+      { echo "The clone could not be searched for what changed there: nothing was run" >&2; return 1; }
+    [ ! -s "$fr_m.left" ] || { echo "CHANGED IN THE CLONE since its first run, by a run, an install or you (each file: $fr_m.left; without ./ a committed file that is gone)"
+      echo "files under each top entry:"
+      cut -d/ -f1,2 "$fr_m.left" | sort | uniq -c; echo "and in each directory, the shallowest first:"
+      sed 's#/[^/]*$##' "$fr_m.left" | sort | uniq -c | awk '{ print gsub("/", "/"), $0 }' | sort -s -n -k1,1 | cut -d' ' -f2- |
+        awk 'NR <= 40; END { if (NR > 40) print NR - 40, "more directories: read the file" }'; } >&2
+  else true > "$fr_m" && sleep 1; fi && newtmp  # the sleep: file times can be coarse, and only what is newer is named
+}
+outside() (  # what is new or changed since the run began, by anyone, at places that no clone, TMPDIR or HOME replaces: files
+  # and directories, three levels deep. What find says it cannot read was not looked at
+  [ -e "$S/started" ] || { echo "NOT LOOKED AT: $S/started is not there" >&2; exit 1; }
+  find /tmp/ /var/tmp/ /dev/shm/ -mindepth 1 -maxdepth 3 \( -path "$S" -o -path "$CHECKOUT" \) -prune -o -cnewer "$S/started" -print
+)
+mkdir -p "$S/tmp" "$S/logs" "$S/git-template/hooks" "$S/git-template/info" && newtmp ||
+  { echo "NO LAYOUT: no temporary directory in $S/tmp" >&2; return 1 2> /dev/null || exit 1; }
+gitown() (  # the checkout's hooks and configuration, a line each: name, a link's target, mode, owner, group, sum, size
+  cd "$CHECKOUT" && w=$(git rev-parse --absolute-git-dir) && CDPATH= cd "$(git rev-parse --git-common-dir)" || exit 1
+  set --; for p in hooks config "$w/config.worktree"; do { [ ! -e "$p" ] && [ ! -L "$p" ]; } || set -- "$@" "$p"; done
+  [ "$#" -gt 0 ] || exit 0  # none there: find would list all of .git
+  { find -L "$@" \( -type f -o -type l \) -exec sh -c 'r=0; for f; do m="" s=""  # -L: only a link to nothing is type l
+      [ ! -e "$f" ] || { m=$(ls -ldnL -- "$f" | awk "{ print \$1, \$3, \$4 }"); s=$(cksum < "$f"); } || r=1
+      printf "%s\n" "$f $(readlink -- "$f") $m $s"; done; exit "$r"' sh {} + ||
+    echo "INCOMPLETE: not every hook or setting could be read"; } | LC_ALL=C sort
+)
+[ -e "$S/started" ] || {  # the checkout as it was: the time, and each file and directory, NUL after each name
+  : > "$S/started.new" && { find "$CHECKOUT/" -name .git -prune -o -print0 > "$S/names" ||
+    echo "INCOMPLETE: what could not be listed cannot be named if it goes" >&2; } &&
+  gitown > "$S/git-was" && mv "$S/started.new" "$S/started"; }
+
+owned() (  # status 0 if you own the checkout's repository: another user, root too, leaves files its owner cannot change
+  cd "$CHECKOUT" && [ -O "$(git rev-parse --git-common-dir)/objects" ] ||
+    { echo "NOT YOURS: $CHECKOUT is another user's: write nothing there" >&2; exit 1; }
+)
+
+leadsout() (  # leadsout DIR: names each link in a clone, its hooks included, that leads out of it; status 1 if any
+  cd "$1" && top=$(pwd -P && echo x) && top=${top%?x} &&
+  find . \( -path './.git/*' ! -path './.git/hooks*' \) -prune -o -type l -exec sh -c 'top=$1 bad=0; shift
+    for l; do
+      to=$({ readlink -m -- "$l" 2> /dev/null || readlink -f -- "$l"; } && echo x) &&  # -m: what is not built yet too
+        to=${to%?x} || to="(cannot be followed)"
+      case $to in "$top" | "$top"/*) ;; *) printf "LEADS OUT: %s -> %s\n" "$l" "$to" >&2; bad=1 ;; esac
+    done; exit "$bad"' sh "$top" {} +
+)
+settle() (  # settle DIR: a clone, at the commit it is for, made safe to set up: status 0 only if every step held
+  cd "$1" && { ! git config core.hooksPath > /dev/null ||  # a global hooks directory is the checkout's too: its own instead
+    git config core.hooksPath "$(git rev-parse --absolute-git-dir)/hooks"; } &&
+  [ ! -e "$(git rev-parse --git-path objects/info/alternates)" ] && leadsout . &&
+  git remote set-url --push origin no-push &&  # a push from here must not reach the checkout, or the host
+  git rev-parse --show-toplevel > .git/break-test-clone  # the mark that the gate and `fresh` ask for: no checkout has it
+)
+mkclone() {  # mkclone NAME [git clone's options]: a clone of $FROM at $S/NAME, at $HEAD_SHA, sharing no git state. NAME/clone
+  # is one alone in its directory, as a new checkout is: what a run writes to ../ is there for every clone directly in $S
+  mk_n=${1:?mkclone needs a name}; shift
+  mk_d=$S/${mk_n%/*}  # what must not be there yet: the clone, or the directory for it to be alone in
+  { [ ! -e "$mk_d" ] && [ ! -L "$mk_d" ]; } || { echo "NO CLONE: $mk_d is there already, checked or not: remove it first, unless it holds commits not handed over" >&2; return 1; }
+  git -c core.hooksPath=/dev/null clone -q --origin origin --no-checkout --no-hardlinks --dissociate \
+    --template="$S/git-template" "$@" "$FROM" "$S/$mk_n" &&  # not your template: CI has none, and a link in it leads to you
+    { git -C "$S/$mk_n" cat-file -e "$HEAD_SHA^{commit}" 2> /dev/null ||  # a head no branch there leads to
+      git -C "$S/$mk_n" -c core.hooksPath=/dev/null fetch -q --no-tags "${FIX:-$FROM}" "$HEAD_SHA"; } &&
+    git -C "$S/$mk_n" -c core.hooksPath=/dev/null switch -q --detach "$HEAD_SHA" && settle "$S/$mk_n" && return
+  [ ! -e "$S/$mk_n" ] || mv "$S/$mk_n" "$S/$mk_n.rejected.$$"  # out of the way of every later step
+  echo "NO CLONE: $S/$mk_n was not made, or was rejected: run nothing in it" >&2; return 1
+}
+recheck() (  # recheck REPO [git clone's options]: a new clone at the last commit of REPO's $B, alone in its directory;
+  # in ( ), so that later clones are still of the head under test. It is made from $FROM, as the others are, so it has
+  # the same origin/main
+  FIX=$1; shift
+  HEAD_SHA=$(git -C "$FIX" rev-parse --verify -q "refs/heads/$B^{commit}") || { echo "NO RECHECK: no $B in $FIX" >&2; exit 1; }
+  [ "$FIX" = "$CHECKOUT" ] || { st=$(git -C "$FIX" status --porcelain --untracked-files=normal) && [ -z "$st" ]; } ||
+    { printf '%s\n' "$st" "NO RECHECK: $FIX has these uncommitted files, or could not be read" >&2; exit 1; }
+  n=recheck-$(git -C "$FIX" rev-parse --short "$HEAD_SHA")/clone && mkclone "$n" "$@" && echo "recheck in $S/$n"
+)
 ```
 
-Each clone gets its own install, with its cache under `$S` (`npm_config_cache="$S/npm-cache" npm ci` in the clone). The first run linked the checkout's `node_modules` into a clone instead; a link lets a probe or an install script write into the user's checkout, and lets a clean-checkout probe pass on the checkout's state, so it is not used.
+```sh
+mkclone clone-probe &&                                # probes
+  mkclone clone-node22 &&                             # a second toolchain
+  mkclone clone-autocrlf -c core.autocrlf=true ||
+  { echo "STOP: no setup, probe or gate until each clone is made" >&2; false; }
+```
+
+Each clone gets its own install, with its cache under `$S` (`npm_config_cache="$S/npm-cache" npm ci` in the clone). The first run linked the checkout's `node_modules` into a clone instead; a link lets a probe or an install script write into the user's checkout, and lets a clean-checkout probe pass on the checkout's state, so it is not used. A project that installs into a Python environment gets one for each clone, made in it (`python3 -m venv .venv`; with conda, unset `PIP_REQUIRE_VIRTUALENV` for it), never yours.
+
+A clone made so shares no object file, configuration or hooks directory with the checkout, where a worktree shares all
+three, so an install script that sets `core.hooksPath` or writes a hook writes only the clone's. The clone that "Pinning
+the commit under test" makes from the host has not been through `mkclone`: run `settle "$S/clone"` after its
+`git checkout --detach`, before any setup in it.
+
+A clone is not a sandbox. What runs in it has your permissions, and can write wherever you can. A link that is named
+`LEADS OUT` is one way that happens unasked: a script that writes through it writes the file it leads to. `mkclone`
+then renames the clone and returns 1. It looks at the links as they are then: a setup step can bring more (submodules),
+or turn a directory that a link leads to into a link of its own. Run `leadsout .` in the clone after such a step.
+A link to a toolchain is no reason to stop (a virtual environment's `bin/python` is one, in every Python project); a new
+link to anything else outside `$S` is: run nothing more in that clone. A filter that the user's global git configuration
+names (git-lfs's, for one) runs at the checkout of a clone, as in any clone they make. Run the project where the
+checkout cannot be written (a container without it, or the unprivileged run below), or ask the user.
+
+Do not work on a checkout that another user owns (you are root, say): git refuses to read it, "dubious ownership", and
+where it does not, even a `git status` can leave a file there that its owner cannot use. Work from a copy that you own:
+the host's clone, or one that the user makes for you. `CHECKOUT` is that copy then, and the fixes go to the user as a
+bundle (below). The end of the run then looks at the copy: look at the user's own checkout too, `find /their/checkout/
+-name .git -prune -o -cnewer "$S/started" -print` (a deleted file shows as its directory), or say in the report that it
+was not looked at.
+
+A clone's `origin/main` is the checkout's own `main`, which can be behind the host's or ahead of it. Where a step of the
+gate compares with it (changed files, affected packages), give each clone the host's first: `git -C "$S/clone-probe" fetch
+-q --no-tags https://github.com/OWNER/REPO +refs/heads/main:refs/remotes/origin/main`.
+
+The fixes go on a branch of a clone of their own, which starts at the head under test:
+
+```sh
+mkclone clone-fix && cd "$S/clone-fix" && git switch -q -c "$B" && git log -1 --format='fixes start at %H' &&
+  for k in user.name user.email; do if v=$(git -C "$CHECKOUT" config "$k"); then git config "$k" "$v"; fi; done
+```
+
+A later shell goes back to that clone with `cd`, not with `mkclone`. What earlier runs left can let a fix's repro
+pass: in the clone, beside it, or in your home directory. So once the fix is committed there, `recheck "$S/clone-fix"`
+(in the pinned-branch setup, `recheck "$CHECKOUT"`), set up the clone that it names, and run the repro in it with an
+empty home: `fresh && (newhome && REPRO)`. A set-up step that keeps things at home (Maven's `install`, a browser for the
+tests) goes in there too, after `newhome`. For a finding of the autocrlf clone, `recheck "$S/clone-fix" -c
+core.autocrlf=true`. Where the repro fails there, and not for want of such a step or of something of yours (see after
+`final`, below), revert the fix. After each commit on that branch that passed so, and each revert, corpus or report
+commit, hand it over. This adds or fast-forwards that
+one branch, runs no hook from a hooks directory, and leaves the checkout's files, index, current branch, hooks and
+configuration as they were (a hook that the user's git configuration defines as a command, where their git has such
+hooks, may still run):
+
+```sh
+owned && git -C "$CHECKOUT" -c core.hooksPath=/dev/null fetch -q --no-tags --no-recurse-submodules --no-write-fetch-head \
+  --no-auto-maintenance "$S/clone-fix" "${B:?}:${B:?}"
+```
+
+It fails, and changes nothing, where the user's repository has a branch of that name that is not an ancestor: choose
+another name, never `+` or `--force`. So it does where the user has that branch out: give them the file described next.
+Where `owned` stops it, or the checkout is a copy made for you, give the user a file instead, kept with the report, not
+under `$S`: `git -C "$S/clone-fix" bundle create /path/to/fixes.bundle "$B"`, and the command that takes it, `git fetch
+/path/to/fixes.bundle BRANCH:BRANCH`, or with that branch out, `git pull --ff-only /path/to/fixes.bundle BRANCH` (in the
+pinned-branch setup, the fixes are in the copy: `git -C "$CHECKOUT" bundle create`). The final gate's fresh clone is of
+the branch as handed over, or of `clone-fix` where a bundle was (where no fix was kept, there is none: `mkclone
+clone-final/clone` gives the head under test):
+
+```sh
+final() (  # final REPO: a clone of REPO's branch $B; in ( ), so that later clones are still of the head under test
+  FIX=$1; HEAD_SHA=$(git -C "$FIX" rev-parse --verify -q "refs/heads/$B^{commit}") &&
+    { [ ! -e "$S/clone-fix" ] || [ "$HEAD_SHA" = "$(git -C "$S/clone-fix" rev-parse "refs/heads/$B")" ] ||
+      { echo "$FIX has another $B, not the one of clone-fix" >&2; false; }; } && mkclone clone-final/clone &&
+    git -C "$S/clone-final/clone" log -1 --format='the final gate runs on %H' || { echo "NO FINAL CLONE of $B" >&2; exit 1; }
+)
+final "$CHECKOUT"  # after a bundle: final "$S/clone-fix"
+```
+
+The clean-checkout probe and the final gate are the gate script (below, saved as `$S/gate.sh`) with an empty home, each in
+a clone alone in its directory, set up as every clone, but for the steps that keep things at home, which go after
+`newhome`: `(newhome && { rc=0; L="$S/logs/clean" sh "$S/gate.sh" || rc=$?; ls -A "$HOME"; exit "$rc"; })`, and
+`L="$S/logs/final"` for the final gate. What a run needs of yours from your home, a tool or a git identity, give by a
+variable of its own, set before `newhome` (`RUSTUP_HOME`; `GIT_AUTHOR_NAME` and its like). A tool that
+keeps its runtimes at home, as uv does, can take another one there without failing: the install's log says which. Four
+things still lead to your own: PATH, with the tools in your home (`~/.local/bin`, `~/.cargo/bin`): ask `command -v` for
+each command that the gate calls, and a tool found there that the project neither declares nor installs is a finding; a
+program that asks the account for its home (ssh, for one; not a JVM, which `newhome` tells the new one, and which says so
+on its standard error, `Picked up ...`: a test that fails on that line, or because it sets `user.home` itself, fails for
+the probe's reason); a project that names a place itself
+(`-Dmaven.repo.local`, or an `_JAVA_OPTIONS` of its own); and a variable that names a place for downloads or builds
+(`CARGO_HOME`, `GOPATH`, `GRADLE_USER_HOME`; `env | grep '=/'` shows them). Unset such a variable or option in the ( ), or
+say in the report that a pass can rest on what is there. The `ls` shows what the run kept in the new home (`.m2`,
+`.gradle`). Where a tool that keeps things at home left nothing there, find the place it used, or say in the report that a
+pass can rest on your own.
+
+Before the clean-checkout probe and the final gate, see what is new at fixed places since the run began, and move away what
+the project's runs made there (not what was there before, nor a running service's files): a pass can rest on it, new clone
+or not. It can rest on what was there before the run too, which this does not name: a fixed place that the search of the
+tests found goes in the report, whatever this prints.
+
+```sh
+outside
+```
+
+At the end of the run, this names each file and directory of the checkout that changed since `layout.sh` was first read,
+and each that is gone, ignored files and files the user had already edited included, which `git status` does not show
+(in `.git`, only the hooks and the configuration are looked at); a newline in a name is shown as `?`. Each is explained
+in the report: the run's doing, or the user's own.
+
+```sh
+find "$CHECKOUT/" -name .git -prune -o -cnewer "$S/started" -print0 | tr '\n\000' '?\n'
+gitown > "$S/git-end"; diff "$S/git-was" "$S/git-end"  # < as it was, > as it is; nothing where nothing changed
+! grep '^INCOMPLETE: ' "$S/git-was" "$S/git-end"  # one of these: not everything was compared, and the report says so
+xargs -0 sh -c 'for f; do [ -e "$f" ] || [ -L "$f" ] || printf "GONE: %s\000" "$f"; done' sh < "$S/names" | tr '\n\000' '?\n'
+```
 
 ## The declared toolchain, installed session-locally
 
@@ -33,17 +248,35 @@ Record in the report that the environment lacked the version and that it was ins
 One script runs the gate and leaves a per-step log and exit code, so the same command serves baseline, probes and the final check.
 
 ```sh
+[ "$(cat .git/break-test-clone 2> /dev/null)" = "$(pwd -P)" ] ||  # as mkclone, or settle, marks each clone, at its top
+  { echo "NOT IN A CLONE of this run: nothing was run" >&2; exit 2; }
+: "${L:?set it to a directory under \$S/logs that is not there yet}"
+mkdir "$L" || exit 2                   # new: no earlier run's log in it
+mkdir "$L/tmp" && TMPDIR=$(CDPATH= cd "$L/tmp" && pwd) || exit 2; export TMPDIR  # new too: no earlier run's files
+export CI="${CI:-true}"                # as in layout.sh
 GATE=0
-step() { name=$1; shift; printf '### %s: %s\n' "$name" "$*" | tee -a "$L/gate.log"
-  rc=0; "$@" > "$L/$name.log" 2>&1 || rc=$?; printf '### %s rc=%s\n' "$name" "$rc" | tee -a "$L/gate.log"
+say() {  # in a ( ), so that a reader that stops reading does not stop the gate; a run without its record is not green
+  (printf '%s\n' "$1") 2> /dev/null; printf '%s\n' "$1" >> "$L/gate.log" || { GATE=1; echo "gate.log NOT WRITTEN" >&2; }; }
+step() { name=$1; shift; say "### $name: $*"
+  rc=0; "$@" > "$L/$name.log" 2>&1 || rc=$?; say "### $name rc=$rc"
   [ "$rc" = 0 ] || GATE=1; }           # every step runs and is logged; any failure fails the gate
-step install   npm ci
+if h=$(git rev-parse HEAD) && st=$(git status --porcelain); then
+  say "### commit $h, $(printf '%s' "$st" | grep -c .) files changed, in $PWD"
+else GATE=1; say "### commit and changed files NOT KNOWN: git cannot read the clone, in $PWD"; fi
+m=.git/break-test-ran; { [ ! -e $m ] && [ ! -e $m.gate ]; } ||
+  say "### NOT A NEW CLONE: a gate or tests ran here before; a pass can rest on what they left"
+true > $m.gate || { GATE=1; say "### $m.gate could not be made"; }  # now: a gate cut short leaves its build too
+# not the user's cache, which can have what the registry no longer gives; under `newhome` a new one: what earlier runs
+# fetched with the user's token or registry would hide here that a clean machine cannot
+step install   npm ci --cache "${BT_CACHE:-$L/../npm-cache}"
 step prepare   node scripts/prepare-fetchproof.mjs
 step typecheck npm run typecheck
 step lint      npm run lint
 step build     npm run build
+[ -e $m ] || { true > $m && sleep 1; } ||  # `fresh` names what changes in the clone from the first gate's tests on
+  { GATE=1; say "### $m could not be made"; }
 step test1     npx vitest run --reporter=json --outputFile="$L/tests1.json" --reporter=default
-printf '### gate rc=%s\n' "$GATE" | tee -a "$L/gate.log"
+say "### gate rc=$GATE"
 exit "$GATE"                           # the script's own exit status is the gate's
 ```
 
@@ -52,41 +285,86 @@ exit "$GATE"                           # the script's own exit status is the gat
 Save the set of failing test identifiers per run and compare sets, never counts.
 
 ```python
-# summarize.py <json> [out.txt]: prints totals, writes sorted "file::full test name" per failure
-import json, sys
+# summarize.py <json> [out.txt]: prints totals, writes sorted "file::full test name" per failure,
+# and "file (the file)" for one that failed with no failed test: it did not load, or a hook failed. Run it in the top
+# directory of the clone the tests ran in: files are named from there, so that two clones' sets compare. A newline in a
+# name is written \n, and a backslash \\, so that no two names are written alike
+import json, os, sys
 f = json.load(open(sys.argv[1])); names = []
 for t in f["testResults"]:
-    fn = t["name"].split("/tests/")[-1]
-    names += [fn + "::" + a["fullName"] for a in t["assertionResults"] if a["status"] == "failed"]
+    fn = os.path.relpath(t["name"])
+    failed = [fn + "::" + a["fullName"].replace("\\", "\\\\").replace("\n", "\\n") for a in t["assertionResults"] if a["status"] == "failed"]
+    names += failed or [fn + " (the file)"] * (t["status"] == "failed")
 print(f["numTotalTests"], f["numPassedTests"], f["numFailedTests"])
-if len(sys.argv) > 2: open(sys.argv[2], "w").write("\n".join(sorted(names)) + "\n")
+if len(sys.argv) > 2: open(sys.argv[2], "w").write("".join(n + "\n" for n in sorted(names)))
 ```
 
 ```sh
-comm -13 baseline-fail.txt probe-fail.txt    # new failures under the probe
-comm -23 baseline-fail.txt probe-fail.txt    # baseline failures the probe made pass (also a signal)
+# LC_ALL=C: the order summarize.py wrote them in
+LC_ALL=C comm -13 baseline-fail.txt probe-fail.txt    # new failures under the probe
+LC_ALL=C comm -23 baseline-fail.txt probe-fail.txt    # baseline failures the probe made pass (also a signal)
 ```
 
-Run three baseline runs and `diff` the three files; identical files mean no intermittent test in the baseline.
+Run three baseline runs and `diff` the three files; identical files mean that none was seen to be intermittent.
+The sets hold failed tests and files. What else fails the test step (an unhandled error, a coverage threshold, a hook in a
+file whose tests failed too) is only in the step's log: where the baseline fails already, compare the errors in the logs
+as well, since the exit status is the same.
 
 ## Order and flakiness
 
 ```sh
-npx vitest run --sequence.shuffle --sequence.seed=1
-npx vitest run --sequence.shuffle --sequence.seed=20261003
-for i in $(seq 1 10); do npx vitest run tests/a.test.ts tests/b.test.ts --reporter=json --outputFile="$L/t$i.json"; done
-cat "$L"/fail*.txt | sort | uniq -c | sort -rn      # how many of the runs each failure appeared in
+# --retry=0: a configured retry would hide the failures looked for here; so does one written on a test itself: switch it
+# off in the clone too, or say that it was on
+fresh && npx vitest run --retry=0 --sequence.shuffle --sequence.seed=1
+fresh && npx vitest run --retry=0 --sequence.shuffle --sequence.seed=20261003
+mkdir "$L" && {  # L: a new directory under $S/logs, or nothing is run or counted; summarize.py: the one above
+  for i in $(seq 1 10); do rc=0
+    fresh && npx vitest run tests/a.test.ts tests/b.test.ts --retry=0 --reporter=json --outputFile="$L/t$i.json" || rc=$?
+    python3 -I "$S/summarize.py" "$L/t$i.json" "$L/flaky$i.txt" || rc="$rc, no report"
+    [ "$rc" = 0 ] || [ -s "$L/flaky$i.txt" ] || echo "(the run itself: exit $rc)" > "$L/flaky$i.txt"; done
+  echo "$(ls "$L" | grep -c '^flaky') of 10 runs are on record; how many of them each failure appeared in:"
+  for f in "$L"/flaky*.txt; do sort -u "$f"; done | sort | uniq -c | sort -rn; }
 ```
 
 Run one suite at a time on the machine. If two must overlap, any new failure is reproduced alone before it counts.
 
+Whether a check that runs only sometimes now runs less often (SKILL.md section 2, *Intermittent execution*): how often
+chance alone would give a fall at least this large if the change made no difference, from the four counts (a one-sided
+Fisher exact test):
+
+```sh
+python3 -I -c 'import sys; from math import comb
+a, n, b, m = map(int, sys.argv[1:])  # it ran in A of N runs of the untouched code, and in B of M of the changed
+if not (0 <= a <= n > 0 and 0 <= b <= m > 0): sys.exit("not counts: A of N, B of M")
+p = sum(comb(m, k) * comb(n, a + b - k) for k in range(b + 1) if k <= a + b) / comb(n + m, a + b)
+print(round(p, 4), "weakened" if p <= 0.05 else "not shown")' 20 30 10 30
+```
+
+It prints `0.0097 weakened`: with no real change, a fall this large or larger comes about 1 time in 100. At 0.05 or less,
+before rounding, it says `weakened`: treat the gate so. That is evidence that the check runs less often, not proof, and it does not say why. The test
+takes the runs to be independent and alike but for the change, so alternate the two, give each run a fresh state, and
+look for what else differs between them (a warm cache, the machine's load, the time of day) before blaming the change.
+`2 3 1 3` gives `0.5`, `20 30 18 30` gives `0.3946` (a fall, unresolved), and `3 3 0 3` gives `0.05`, the least that
+three runs of each can give.
+
+Extended once, to 60 of each, when the first 30 leave a fall unresolved, the comparison finds a true fall from 9 in 10
+to 1 in 2, or from 2 in 3 to 1 in 3, more than 19 times in 20, and one from 5 in 10 to 4 in 10 about 3 times in 10
+(computed exactly). A check that did not change is called weakened about 1 time in 20 and left unresolved about 1 time
+in 4. That is for each such check: with three of them, about 6 in 10 fixes that change nothing leave at least one
+unresolved. No fall in the counts is therefore no proof that there is none: report the counts.
+
 ## Timezone, locale, bare environment, limits
 
 ```sh
-TZ=Pacific/Kiritimati LANG=C LC_ALL=C npx vitest run
-TZ=America/St_Johns LANG=de_DE.UTF-8 LC_ALL=de_DE.UTF-8 npx vitest run
-env -i PATH="$PATH" HOME=/nonexistent npx vitest run
-( ulimit -n 256; NODE_OPTIONS=--max-old-space-size=512 npx vitest run )
+# +1400, then -0330 or -0230: +0000 is a zone that is missing here, but for programs with zones of their own (Node)
+for z in Pacific/Kiritimati America/St_Johns; do TZ=$z date +%z; done
+locale -a | grep -iE '^de_DE\.utf-?8$' || echo "no de_DE here: NOT PROBED, but for programs with locales of their own (Node)"
+fresh && TZ=Pacific/Kiritimati LANG=C LC_ALL=C npx vitest run
+fresh && TZ=America/St_Johns LANG=de_DE.UTF-8 LC_ALL=de_DE.UTF-8 npx vitest run
+# HOME below a file: not even root can make it. A read there answers ENOTDIR, where a missing home answers ENOENT: a
+# failure that a HOME which is only absent does not give is this probe's own. TMPDIR stays, or the tests write in /tmp
+fresh && env -i PATH="$PATH" TMPDIR="$TMPDIR" CI="$CI" HOME="${S:?}/layout.sh/none" npx vitest run
+fresh && ( ulimit -n 256 && NODE_OPTIONS=--max-old-space-size=512 npx vitest run )
 ```
 
 ## No network, loopback up
@@ -103,10 +381,14 @@ fcntl.ioctl(s, SIOCSIFFLAGS, struct.pack('16sh', b'lo', flags | IFF_UP))
 ```
 
 ```sh
+fresh && ( newhome || exit 2  # a download that an earlier run kept would hide here.
+# Where the install step keeps things at home (Go, Cargo, Maven, a browser for the tests), run it again at this line, while
+# still online: without them, or without a tool of yours that lives at home, the run fails for the probe's reason.
+# Use a clone that has had its install and nothing else: where the gate ran, a step that fetches once has its file already
 unshare -rn bash -c "python3 $S/lo-up.py || exit 2
   command -v curl >/dev/null || { echo 'NOT PERFORMED: no curl for the control'; exit 2; }
   if curl -sS --max-time 5 https://registry.npmjs.org/ >/dev/null 2>&1; then echo 'NOT PERFORMED: the network is reachable'; exit 2; fi
-  echo offline; node scripts/prepare-fetchproof.mjs && npx vitest run --reporter=json --outputFile=$OUT"
+  echo offline; node scripts/prepare-fetchproof.mjs && npx vitest run --reporter=json --outputFile=$OUT" )
 ```
 
 The `curl` line is the control that the probe is actually offline: if it reaches the registry, nothing else runs. `npm ci --offline --cache "$S/emptycache"` fails for every project (`EAI_AGAIN`) and is not informative; what matters is whether provisioning and tests work once dependencies are installed.
@@ -114,7 +396,8 @@ The `curl` line is the control that the probe is actually offline: if it reaches
 ## Another toolchain
 
 ```sh
-PATH=/opt/node22/bin:$PATH npm ci && ... full gate ...      # a version outside package.json#engines
+# a version outside package.json#engines; the clone is named, since npm ci anywhere else replaces the node_modules there
+(cd "${S:?}/clone-node22" && export PATH="/opt/node22/bin:$PATH" && node --version && npm ci --cache "$S/npm-cache" && ... full gate ...)
 ```
 
 Success here is a finding (the constraint is not enforced). The fix, `engine-strict=true` in a repository `.npmrc`, is verified both ways: the unsupported version must now fail at install with `EBADENGINE`, and the declared version must still install, twice.
@@ -122,8 +405,19 @@ Success here is a finding (the constraint is not enforced). The fix, `engine-str
 ## Generated files and line endings
 
 ```sh
-node scripts/generate-research-fixtures.mjs --inventory-only; node --import tsx scripts/capture-collector-golden.ts
-git status --porcelain && git diff --exit-code                 # in the throwaway clone
+fresh && true > "$TMPDIR/at" && was=$(git rev-parse HEAD) && sleep 1 && {  # in the throwaway clone, or nothing is run
+  g() { git -c core.excludesFile=/dev/null "$@"; }  # with the project's ignore rules alone: CI does not have yours
+  node scripts/generate-research-fixtures.mjs --inventory-only && node --import tsx scripts/capture-collector-golden.ts; rc=$?
+  find . -path ./.git -prune -o ! -type d -cnewer "$TMPDIR/at" -print | g check-ignore --stdin | sed 's/^/WRITTEN, BUT IGNORED: /'
+  [ "$rc" = 0 ] && g diff --exit-code "$was" && st=$(g status --porcelain --untracked-files=normal) && [ -z "$st" ] ||
+    { g status --porcelain --untracked-files=normal; echo "DRIFT, or a generator that failed" >&2; false; }; }  # against
+  # the commit it started from: a generator can commit what it writes
+```
+
+A file that the project has git ignore is not drift, since it is not meant to be committed, and does not change the
+status: it is named because no new clone has it, and the clean-checkout probe shows whether the build needs it.
+
+```sh
 git -C "$S/clone-autocrlf" ls-files --eol | awk '{print $2}' | sort | uniq -c   # how many files became CRLF
 ```
 
@@ -131,14 +425,71 @@ Then run, in the autocrlf clone, every check that hashes or byte-compares commit
 
 ## Fix application in the pinned-branch setup
 
-Verify the fix in a clone, then copy the file into the checkout and read the diff before committing:
+Verify the fix in a clone, then make a patch of it and read it. Stage nothing in the clone before; where the fix puts a
+directory in a file's place, or a file in a directory's, name what it removes first:
 
 ```sh
-cp "$S/clone-probe/scripts/x.mjs" /path/to/checkout/scripts/x.mjs
-git -C /path/to/checkout diff --stat && git -C /path/to/checkout add scripts/x.mjs && git -C /path/to/checkout commit -F msg.txt
+set -- scripts/x.mjs  # every file the fix adds, changes or deletes, from the top of the tree
+git -C "$S/clone-probe" update-index --add --remove -- "$@" &&
+  git -C "$S/clone-probe" diff-index --cached --binary --no-ext-diff HEAD -- "$@" > "$S/fix.patch" &&
+  [ -s "$S/fix.patch" ] && cat "$S/fix.patch" || { echo "NO PATCH" >&2; false; }
 ```
 
-Never run `git checkout -- <file>`, `stash`, `reset` or `clean` with the checkout as the working directory during the run. In the first run, one such command aimed at a clone ran in the checkout and reverted an uncommitted fix; it was restored from the clone's verified copy, which is why the copy-then-diff step above exists.
+This commits that patch on the branch `$B`, and applies it to the files of the checkout. The commit is made from the
+patch, in an index of its own, so nothing the user has staged, or saves meanwhile, gets into it. It is refused, and
+changes nothing, where the user has changed one of those files, staged or not: give them a copy of the patch with the
+report instead, and take the fix out of the clone before the next one (`git -C "$S/clone-probe" reset -q --hard && git
+-C "$S/clone-probe" clean -fdq`). Where git stops halfway (a file that cannot be written), what it wrote is removed,
+what it deleted is put back, and what is still different is shown (a directory it made can stay). Ask the user not to
+save one of those files, switch branches or commit there while it runs. If a branch is switched or a commit made all the
+same, the commit is on `$B` or not made, never on
+another branch, and the patch is taken back from the files, unless the branch that is out has it. The status says
+whether the fix was committed.
+
+```sh
+set -- scripts/x.mjs  # the same files again: this may be another shell
+co() { git -C "$CHECKOUT" -c core.hooksPath=/dev/null "$@"; }  # the user's hooks can build, reformat or stash there
+on_b() { [ "$(co symbolic-ref -q HEAD)" = "refs/heads/$B" ]; }
+oid() { if [ -L "$CHECKOUT/$1" ]; then readlink -n -- "$CHECKOUT/$1" | co hash-object --stdin; else  # oid FILE NAME: what
+  co hash-object --path="$2" -- "$1" 2> /dev/null; fi; }  # FILE holds, as git would store it under NAME
+put_back() {  # git deletes the old files, then writes the new: what holds the fix is git's own, and goes; the old come back
+  for f; do
+    n=$(co rev-parse -q --verify "$new:$f") && [ "$(oid "$f" "$f")" = "$n" ] || continue
+    d=$(mktemp -d "$CHECKOUT/$f.break-test.XXXXXX") || continue; a=${d#"$CHECKOUT/"}/was
+    mv -- "$CHECKOUT/$f" "$d/was"  # aside, into a directory of its own, and looked at again: the user can have saved the
+    if [ "$(oid "$a" "$f")" = "$n" ]; then rm -f -- "$d/was"; else mv -n -- "$d/was" "$CHECKOUT/$f"; fi  # file just now
+    rmdir "$d" || echo "BOTH KEPT: $f and $a" >&2
+  done
+  for f; do  # where a file was and the fix has a directory: that directory, once it is empty
+    [ ! -d "$CHECKOUT/$f" ] || [ "$(co cat-file -t "$old:$f" 2> /dev/null)" != blob ] ||
+      find "$CHECKOUT/$f" -depth -type d -empty -delete
+  done; co checkout-index -q -- "$@"; false
+}
+if owned && on_b && old=$(co rev-parse HEAD) && co diff --quiet --no-ext-diff --no-textconv HEAD -- "$@" &&
+  new=$(export GIT_INDEX_FILE="$S/fix.index"; co read-tree "$old" && co apply --cached --whitespace=nowarn "$S/fix.patch" &&
+    tree=$(co write-tree) && co commit-tree -p "$old" -F "$S/msg.txt" "$tree") &&
+  co apply --check --index --whitespace=nowarn "$S/fix.patch" &&
+  { co apply --index --whitespace=nowarn "$S/fix.patch" || put_back "$@"; }
+then
+  if co update-ref -m "commit: break-test fix" "refs/heads/$B" "$new" "$old"; then echo "committed $new on $B"; ok=1
+  else echo "NOT COMMITTED: $B has moved" >&2; ok=; fi
+  { [ "$ok" ] && on_b; } || co diff --quiet --cached --no-ext-diff HEAD -- "$@" ||
+    { co apply -R --index "$S/fix.patch" && echo "TAKEN BACK from the files: another branch is out, or $B has moved" >&2 ||
+      echo "NOT TAKEN BACK: another branch is out, or $B has moved, and the fix is in the files: git status" >&2; }
+  [ "$ok" ]
+else echo "NOT APPLIED: not your checkout, not on $B, or one of these files is changed or cannot be written:" >&2
+  co --no-optional-locks status --short -- "$@" >&2; false; fi
+```
+
+Commit the fix in the clone too, so that the next patch holds the next fix alone: `git -C "$S/clone-probe" -c
+core.hooksPath=/dev/null -c user.name=probe -c user.email=probe@localhost commit -q -F "$S/msg.txt"`. To undo a fix,
+make its reverse the patch, `git -C "$CHECKOUT" diff-tree -p -R --binary --no-ext-diff COMMIT^ COMMIT > "$S/fix.patch"`,
+with its files in the `set` line and a message of its own, and run the second block again; undo it in the clone too,
+with `git -C "$S/clone-probe" -c core.hooksPath=/dev/null -c user.name=probe -c user.email=probe@localhost revert
+--no-edit` of its commit there, so that the next fix is verified on what the branch has. Say in the report that the
+user's hooks did not run on these commits, and that they are not signed.
+
+Never run `git checkout -- <file>`, `stash`, `reset` or `clean` with the checkout as the working directory during the run. In the first run, one such command aimed at a clone ran in the checkout and reverted an uncommitted fix; it was restored from the clone's verified copy.
 
 ## Pinning the commit under test
 
@@ -162,7 +513,8 @@ anything is fetched, so an interrupted run leaves that status:
   status() { printf 'head %s\nbase %s\nstatus %s\n' "$HEAD_SHA" "$BASE_SHA" "$1" > "$S/provenance.tmp" \
     && mv -f "$S/provenance.tmp" "$S/provenance.txt"; }               # replaced whole, never left half-written
   status "UNVERIFIED: the run has not ended" || exit 2
-  git clone -q https://github.com/OWNER/REPO "$S/clone" || exit 2
+  mkdir -p "$S/git-template/hooks" "$S/git-template/info" || exit 2  # not the user's git template, as in mkclone
+  git clone -q --origin origin --template="$S/git-template" https://github.com/OWNER/REPO "$S/clone" || exit 2
   cd "$S/clone" || exit 2
   [ "$(git rev-parse --show-toplevel)" = "$(pwd -P)" ] || exit 2    # git works in this clone and nowhere else
   git fetch -q origin "refs/pull/N/head" || exit 2                   # works for a pull request from a fork too
@@ -182,6 +534,13 @@ The file keeps the head and base read at the start beside the status, and a VOID
 Exit 2 means the run could not set up or record its status; a provenance file, if one was written, still says
 UNVERIFIED.
 A result is for the recorded head, not for a later one, and not for the head's merge with a base that moved since.
+For a branch without a pull request, read the head at both ends with `git ls-remote https://github.com/OWNER/REPO
+refs/heads/BRANCH`: a `git fetch` in a clone that `mkclone` made reads the checkout's copy of the branch, not the
+host's. Where the checkout's branch has commits that the host's lacks, or there is no host, ask the user which head is
+meant, and without an answer test the checkout's: read it with `git -C "$CHECKOUT" rev-parse refs/heads/BRANCH` at both
+ends, and say in the report that the host does not have it. Where the run's own fixes went on that branch, the end is
+VERIFIED when `git -C "$CHECKOUT" log --format=%H HEAD_SHA..BRANCH` lists the recorded fix commits and nothing else, and
+`git -C "$CHECKOUT" merge-base --is-ancestor HEAD_SHA BRANCH` holds: a branch that was set back has lost that head.
 
 ## Platforms CI runs and you cannot: removing the session's APIs
 
@@ -215,13 +574,16 @@ with open(os.environ.get("SHIM_LOG") or open(os.path.join(sys.prefix, "LOGPATH")
 
 ```sh
 # shim_venv NAME FILE: a venv of the gate's interpreter whose every start loads FILE. --system-site-packages keeps
-# what the tests import (pytest, the project's dependencies) visible; the venv itself is under $S.
+# what the tests import (pytest, the project's dependencies) visible; the venv itself is under $S. Make it again, with the
+# clone's own python3, in each clone that a test is run in: it sees the packages, and the code, of the clone it was made in
 shim_venv() {
-  python3 -m venv --without-pip --system-site-packages "$S/venv-$1" || return 1
+  python3 -m venv --clear --without-pip --system-site-packages "$S/venv-$1" || return 1
   SP=$("$S/venv-$1/bin/python" -c 'import sysconfig; print(sysconfig.get_path("purelib"))') || return 1
-  cp "$2" "$SP/_bt_shim.py" && echo 'import _bt_shim' > "$SP/_bt_shim.pth" && echo "$SP/_bt_shim.py"
+  { echo 'import _bt_shim'; python3 -I -c 'import site, sys  # where python3 is a venv itself: what it has, .pth files too
+for d in site.getsitepackages() if sys.prefix != sys.base_prefix else ():
+    print(f"import site; site.addsitedir({d!r})")'; } > "$SP/_bt_shim.pth" || return 1
+  cp "$2" "$SP/_bt_shim.py" && echo "$SP/_bt_shim.py"
 }
-SHIM=$(shim_venv no_waitid "$S/no_waitid.py")
 ```
 
 A process that skips the shim writes nothing, so the log cannot show what it missed: the probe covers the processes the
@@ -236,7 +598,8 @@ if a role lacks starts of its own, or any start kept an API or came from another
 
 ```bash
 ROLES='{"runner": {"argv": {"1": "-m", "2": "pytest"}}, "worker": {"argv": {"2": ".*/worker[.]py"}, "count": 1}}'
-if D=$(mktemp -d "$S/shim.XXXXXX"); then                       # a fresh directory: no earlier evidence in it
+SHIM=$(shim_venv no_waitid "$S/no_waitid.py")                  # each time, in the clone the test runs in
+if fresh && D=$(mktemp -d "$S/shim.XXXXXX"); then              # a fresh directory: no earlier evidence in it
   echo "$D/shim.log" > "$S/venv-no_waitid/LOGPATH"             # for a start whose environment was cleared
   RESULT=0
   SHIM_LOG="$D/shim.log" "$S/venv-no_waitid/bin/python" -m pytest tests/test_process_supervisor.py || RESULT=$?
@@ -244,7 +607,7 @@ if D=$(mktemp -d "$S/shim.XXXXXX"); then                       # a fresh directo
   [ "$CHECK" = 0 ] && echo "the shim took effect in the starts listed (no others are known to); tests exit $RESULT" \
     || echo "NOT PERFORMED: a role has no start of its own, or a start kept an API (the tests' result says nothing)"
 else
-  echo "NOT PERFORMED: no fresh directory"
+  echo "NOT PERFORMED: not in a clone of this run, or no fresh directory"
 fi
 ```
 
@@ -294,13 +657,16 @@ it is not a run on that platform.
 The defect this looks for is a signal to an id whose owner is gone; sending it could reach an unrelated process of the
 user's (a git clone does not isolate processes). So the recipe records the targets and sends nothing. It is installed
 like the shim above (`shim_venv recorder "$S/recorder.py"`, which reaches `-I` and `-E -s` starts), in a test harness
-whose every signalling call goes through the wrapped functions, or the probe is not performed: read the
-code first, because a function reference taken before the wrapper was loaded, a child that does not load it, native
-code or another program can still send. A nonzero signal is not sent and the call returns as if it had succeeded, even
-for a pid that no longer exists: the record shows what was targeted and when, and nothing about how the code behaves
-after a real signal or a real error. Behaviour under real signals is checked only inside an isolation that already
-exists and is verified for the purpose (a disposable virtual machine or container whose only workload is the run),
-never by making this recorder send.
+whose every signalling call goes through the wrapped functions, or the probe is not performed: read the code first,
+because a function reference taken before the wrapper was loaded, a child that does not load it, native code or another
+program can still send. A nonzero signal is not sent and the call returns as if it had succeeded, even for a pid that no
+longer exists: the record shows what was targeted and when, and nothing about how the code behaves after a real signal
+or a real error. Code that then waits for the process to end can wait for ever, and what it meant to end goes on: so the
+run has a time limit, in a containment (SKILL.md, section 2). A run that the limit cut short is not rerun from the
+start, where it would wait again: its record is read for the tests it reached, and each test after the one that waited
+is run alone, or is NOT PROBED. Behaviour under real signals is checked only inside an isolation that already exists and
+is verified for the purpose (a disposable virtual machine or container whose only workload is the run), never by making
+this recorder send.
 
 Signal 0 sends nothing (it asks whether the process exists), so it goes to the real function and the code sees the true
 answer. The recorder converts the target and the signal to integers once and passes on only those integers; a call
@@ -458,16 +824,17 @@ wrappers, and change its start line to list what is still present.
 ```bash
 RUN=baseline    # a new name for each invocation: the baseline, the repro, each control, the run after a fix
 ROLES='{"runner": {"argv": {"1": "-m", "2": "pytest"}}}'        # every interpreter start that must record
-REC=$(shim_venv recorder "$S/recorder.py")                     # once per session
-if D=$(mktemp -d "$S/$RUN.XXXXXX"); then                       # a fresh directory: no earlier evidence in it
+REC=$(shim_venv recorder "$S/recorder.py")                     # each time, in the clone the test runs in
+if fresh && D=$(mktemp -d "$S/$RUN.XXXXXX"); then              # a fresh directory: no earlier evidence in it
   echo "$D/signals" > "$S/venv-recorder/LOGPATH"                # for a start whose environment was cleared
   RESULT=0
-  SIGNAL_LOG="$D/signals" "$S/venv-recorder/bin/python" -m pytest tests/test_process_supervisor.py || RESULT=$?
+  SIGNAL_LOG="$D/signals" timeout -k 10 600 "$S/venv-recorder/bin/python" -m pytest tests/test_process_supervisor.py || RESULT=$?
   CHECK=0; python3 -I "$S/startup_check.py" "$D/signals" "$REC" "$ROLES" || CHECK=$?
   [ "$CHECK" = 0 ] && echo "$RUN: recorded in $D/signals for the starts listed; tests exit $RESULT" \
     || echo "$RUN: NOT PERFORMED (a role without the recorder, or a line reported lost)"
+  case $RESULT in 124 | 137) echo "$RUN: CUT SHORT by the time limit or a kill (pytest's own exits are single digits): the tests after that one did not run" ;; esac
 else
-  echo "$RUN: NOT PERFORMED (no fresh directory)"
+  echo "$RUN: NOT PERFORMED (not in a clone of this run, or no fresh directory)"
 fi
 ```
 
@@ -481,21 +848,36 @@ Say which interfaces were wrapped and which starts were listed.
 
 ## Contract probes
 
-Section 3A of SKILL.md. Each recipe here was run as written in a Linux container on 2026-12-03 (Python 3.13, a
-throwaway project), as a smoke test.
+Section 3A of SKILL.md. Each recipe here was run as written in a Linux container (Python 3.13, a throwaway project), as
+a smoke test: on 2026-12-03, and those added on 2026-12-07 and 2026-12-20 on those days. Several were changed in review
+after that: the hand-off, the `prctl` shim, `errno0`, the unprivileged run, `compare_runs.py` and `hide.sh`. Their
+present text was run as written on 2026-12-23 (the hand-off's, again changed, on 2026-12-24), by the gate script of
+StepenkoAnatoli/SkillsMDs pull request #8.
 
 **The reviewer's hand-off.** Snapshot the commit under test from its files alone: `git archive` writes the tree without
 the history, so later commit messages (which can name the very defects the review should find) do not come along.
 
 ```sh
-mkdir "$S/review" && git -C "$S/clone" archive "$HEAD" | tar -x -C "$S/review"
-git -C "$S/clone" diff "$BASE" "$HEAD" > "$S/review.diff"
+set -- .  # then one ':(exclude)DIR' for each directory that keeps counterexamples or earlier break-test reports, as in
+# set -- . ':(exclude)research/break-tests'
+git -c core.hooksPath=/dev/null clone -q --bare --template= --no-hardlinks "$S/clone" "$S/review.git" &&  # a copy of its own, for
+  mkdir -p "$S/review.git/info" &&  # attributes that give every file, and as committed: export-subst writes commit titles
+  echo '* -export-ignore -export-subst' >> "$S/review.git/info/attributes" &&
+  mkdir "$S/review" && git --git-dir="$S/review.git" archive --format=tar -o "$S/review.tar" "$HEAD" "$@" &&
+  env -u TAR_OPTIONS tar -xf "$S/review.tar" -C "$S/review" &&
+  from=$(git -C "$S/clone" merge-base "$BASE" "$HEAD") &&  # not the base itself: what it gained since is not the change's
+  git -C "$S/clone" diff --no-ext-diff --no-textconv --no-color "$from" "$HEAD" -- "$@" > "$S/review.diff" ||
+  { echo "NO HAND-OFF: the snapshot or the diff is incomplete" >&2; false; }
 ```
 
-`git archive` honours `export-ignore` attributes, so check that the snapshot holds every changed file and its callers
-(`git -C "$S/clone" check-attr export-ignore -- <files>`, or compare `git ls-tree -r --name-only "$HEAD"` with the
-snapshot) before the handoff. Brief the reviewer with the paths of these two, the section 3A text, and the gate's
-commands; nothing from the pull request's conversation or earlier reviews. Ask for one record per hypothesis, in `$S/hypotheses.md`:
+A tree that keeps the earlier runs' counterexamples names every earlier defect in their inventory, and a reviewer who
+reads it is no longer fresh. Tell the reviewer which directories were left out.
+
+`git archive` honours the `export-ignore` and `export-subst` attributes, which the copy's own `info/attributes` turns
+off (the clone, where the gate runs, keeps the project's); still check that the snapshot holds every changed file and
+its callers (compare `git ls-tree -r --name-only "$HEAD"` with it, the excluded directories apart) before the handoff.
+Brief the reviewer with the paths of these two, the section 3A text, and the gate's commands; nothing from the pull
+request's conversation or earlier reviews. Ask for one record per hypothesis, in `$S/hypotheses.md`:
 
 ```text
 H3  tools/cache.py:88  claim: "an entry is removed only while nobody holds it"
@@ -769,6 +1151,776 @@ needs a completion event of its own before the harness asks for the pending set.
 NOT PROBED with that reason. Exit 3 means the reuse was not established, and exit 4 means the probe failed; neither is
 a pass.
 
+**An outer policy's answer, at the call (step 2).** A policy outside the process (a container runtime's seccomp
+profile, a sandbox's) can answer a call with an errno, or with success without making it. Give that answer where the
+code makes the call. In Python, wrap the object the code calls, in a startup shim that acts only in the one process the
+hypothesis names, and keep the object's interface: the same object each time, its `argtypes`, `restype` and
+`errcheck` the real function's. Match an argument by the value the native function receives, and answer only a call
+the wrapper can answer as the policy would, with nothing of the library's own (argument conversion, result
+processing) skipped. Refuse any other: a value ctypes would refuse or cut to fit (an int too wide for a C int, a
+64-bit c_ulong for an int parameter) can make the native call receive another value than the one compared. For
+code that types the function or passes such values, use a real filter (below).
+Here `prctl(PR_SET_DUMPABLE, ...)` answers 0 and is not made:
+
+```python
+# $S/prctl_shim.py: prctl(PR_SET_DUMPABLE, ...) answers 0 and is not made, in a library loaded through ctypes.CDLL
+# after this runs. It answers only a call it can answer as a policy would, with nothing of ctypes' own skipped: the
+# documented shape prctl(option, arg2, arg3, arg4, arg5), untyped (no argtypes or errcheck set, restype the default
+# c_int), every argument a C int as passed (a Python int in the C int range, or a c_int: those types exactly, not a
+# subclass), so the value the native function receives is the value matched. While it is active, a call through a
+# typed prctl, a call whose option is passed in any other form, and a matched call in any other shape raise TypeError
+# before the real call: the probe then fails instead of misleading. Every other call, and every other name, goes to the
+# real function. MATCH = None is its neutral control: every call made, typed or not. Each answer and each refusal is
+# appended to the file BT_PRCTL_LOG names, if it names one: a refusal the code under test catches (except Exception)
+# still shows there, and so do answers and refusals in other processes the shim acts in.
+import ctypes
+import os
+
+MATCH = 4  # PR_SET_DUMPABLE
+LOG_LOST = 0  # lines BT_PRCTL_LOG did not get: nonzero means the log is not the whole record
+_Real = ctypes.CDLL
+
+
+def _c_int(a):  # the C int a native int parameter receives from A, where that is certain; else None
+    if type(a) is ctypes.c_int:  # the exact type: a subclass's value can say another number than ctypes passes
+        return a.value
+    if type(a) is int and -2 ** 31 <= a < 2 ** 31:
+        return a
+    return None
+
+
+_LOG_NAMED = os.environ.get("BT_PRCTL_LOG") or ""
+try:  # a relative name anchored where the shim was imported (link/.. left to the kernel); an absolute one as it is
+    _LOG_RESOLVED = os.path.join(os.getcwd(), _LOG_NAMED) if _LOG_NAMED and not os.path.isabs(_LOG_NAMED) else ""
+except OSError:  # none at import: fixed by the first line that finds a working directory, written or not
+    _LOG_RESOLVED = ""
+
+
+def _record(line):
+    global LOG_LOST, _LOG_RESOLVED
+    path = os.environ.get("BT_PRCTL_LOG")
+    if path:
+        try:
+            if not os.path.isabs(path) and path == _LOG_NAMED:  # resolved once: the same pathname for the whole process
+                _LOG_RESOLVED = _LOG_RESOLVED or os.path.join(os.getcwd(), path)
+                path = _LOG_RESOLVED
+            elif not os.path.isabs(path):  # a name the code set later: where it is used
+                path = os.path.join(os.getcwd(), path)
+            with open(path, "a", encoding="utf-8", errors="backslashreplace") as log:  # no locale default: no
+                log.write(f"{os.getpid()} {line}\n")                                  # EncodingWarning to raise
+        except Exception as error:  # the answer or refusal stands; the log is incomplete: LOG_LOST counts it, and
+            LOG_LOST += 1           # stderr says so where it can
+            try:  # straight to descriptor 2: a buffered write that failed would fail again at exit (status 120)
+                why = getattr(error, "strerror", None) or error
+                os.write(2, f"prctl_shim: BT_PRCTL_LOG {path}: {why}: not logged: {line}\n"
+                         .encode("utf-8", errors="backslashreplace"))  # a path's non-UTF-8 bytes too
+            except Exception:  # the note is best effort: nothing here may replace the answer or the refusal
+                pass
+
+
+def _refuse(why):
+    _record("refused: " + why)
+    raise TypeError("prctl_shim " + why)
+
+
+class _Prctl:
+    answered = 0
+
+    def __init__(self, real):
+        object.__setattr__(self, "_real", real)
+
+    def __call__(self, /, *args, **kwargs):  # keywords too, self=0 among them: ctypes accepts them untyped
+        if MATCH is None:
+            return self._real(*args, **kwargs)
+        real = self._real
+        if real.argtypes is not None or real.errcheck is not None or real.restype is not ctypes.c_int:
+            _refuse("cannot answer through a typed prctl: ctypes converts the values first")
+        option = _c_int(args[0]) if args else None
+        if option is None:
+            _refuse("cannot tell which option this call passes: pass it as an int in C int range")
+        if option != MATCH:
+            return real(*args, **kwargs)
+        if len(args) != 5 or kwargs or any(_c_int(a) is None for a in args):
+            _refuse("answers only prctl(option, arg2, arg3, arg4, arg5), five C ints, as a policy would")
+        type(self).answered += 1
+        _record(f"answered prctl({MATCH}, ...)")
+        return 0
+
+    def __getattr__(self, name):  # argtypes, restype, errcheck: the real function's
+        return getattr(self._real, name)
+
+    def __setattr__(self, name, value):
+        setattr(self._real, name, value)
+
+    def __delattr__(self, name):  # del lib.prctl.errcheck: the real function's, back to its default
+        delattr(self._real, name)
+
+
+class _CDLL(_Real):
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        try:
+            self.prctl = _Prctl(self["prctl"])  # one wrapper, kept: lib.prctl is the same object each time
+        except AttributeError:  # a library without prctl is left as it is
+            pass
+
+
+ctypes.CDLL = _CDLL
+```
+
+It covers a library loaded through `ctypes.CDLL` after it runs, and `prctl` reached as that library's attribute; not
+`lib["prctl"]`, `ctypes.cdll` (whose loader kept the class it was made with), `ctypes.PyDLL`, `ctypes.pythonapi`, a
+library loaded before it, or one loaded through a name bound to the class before it ran (`from ctypes import CDLL`). It
+replaces the class, so `isinstance(lib, ctypes.CDLL)` is false for a library loaded any of those other ways. Check that
+the code's call site is one it covers, and that the answer was given: count the answers (`shim._Prctl.answered`, this
+process's, a forked child starting from its parent's count: read a child's answers from the log, by its pid, the pid as
+the child sees it: children each in a PID namespace of its own, `unshare -p`, can log the same pid, so give each a log
+of its own there), and read the real state back. A refusal raises `TypeError`, which the code under test may catch
+(`except Exception`) and then take another branch, so name a file in `BT_PRCTL_LOG` and read it after the run. A
+`refused` line means the run did not model the policy, whatever its outcome, and the `answered` lines count answers in
+every process the shim acted in. About that log:
+
+- Name it by an absolute path. A relative one named at import is read as it was where the shim was imported (one named
+  only later, or another, is read in the working directory of each line), or, with no working directory then, in the
+  first working directory a line finds (a line before any is lost), whether or not that line could be written there.
+- However it is named, it stays that path name, not that file: each line opens the name again, so the directory and the
+  file must keep their identity for the run. One renamed or replaced sends later lines to whatever has the name then,
+  with nothing lost or said, an absolute name too.
+- A line the shim cannot write is counted in `shim.LOG_LOST` and said on standard error where it can be, and the answer
+  or refusal is given all the same. Read `LOG_LOST` too: a log with lines missing reads as fewer refusals.
+- `LOG_LOST` counts what this process lost, a forked child starting from its parent's count. A child that cannot write
+  the log (another uid: make the file writable by it) says so only on its own standard error.
+- A new program started in another working directory (`subprocess` with `cwd=`) imports the shim itself, so it reads a
+  relative name there and writes a whole log of its own, with nothing lost or said. A forked child does not: it keeps
+  the name its parent resolved.
+- A child started without `BT_PRCTL_LOG` (`env={}`, `env -i`) is answered and not logged at all, so count the answers the
+  run must have made.
+
+The neutral control is the same shim with `MATCH = None`, under
+which every call is made and the state changes:
+
+```sh
+cd "${S:?}" && : > prctl.log && BT_PRCTL_LOG="$S/prctl.log" python3 -I -c '
+import ctypes, sys; sys.path.insert(0, sys.argv[1]); import prctl_shim as shim
+shim.MATCH = None if sys.argv[2] == "None" else int(sys.argv[2])
+libc = ctypes.CDLL(None, use_errno=True)
+print(libc.prctl(4, 0, 0, 0, 0), libc.prctl(ctypes.c_int(4), 0, 0, 0, 0), "answered", shim._Prctl.answered,
+      "dumpable", libc.prctl(3, 0, 0, 0, 0), "same object", libc.prctl is libc.prctl)
+if shim.MATCH is not None:  # a c_int subclass whose value says another number than ctypes passes: refused
+    class Option(ctypes.c_int):
+        value = property(lambda self: str(ctypes.c_int.value.__get__(self)))
+    try:
+        libc.prctl(Option(4), 0, 0, 0, 0)
+    except TypeError:
+        print("a c_int subclass: TypeError, dumpable", libc.prctl(3, 0, 0, 0, 0))' "$S" 4
+rc=$?  # the run's own status, kept past the summary line
+echo "log: $(grep -c ' answered' prctl.log) answered, $(grep -c ' refused' prctl.log) refused"
+(exit "$rc")
+```
+
+It prints `0 0 answered 2 dumpable 1 same object True`, `a c_int subclass: TypeError, dumpable 1` and `log: 2 answered,
+1 refused`, and exits with the Python's status (a shim it cannot import is 1, not the summary line's 0); with `None` for the last `4`, `0 0 answered 0 dumpable 0 same object True` and `log: 0 answered, 0 refused`.
+While it is active, a call through a typed prctl (`argtypes`, `errcheck` or a `restype` of its own: a `c_ubyte` would
+turn 260 into 4) raises `TypeError`, as do a call whose option is passed in another form (`2**32 + 4`, which the native
+call would receive as 4, or a `c_int` subclass whose `value` says another number than ctypes passes) and a matched call
+that is not five C ints (`1 << 100`, a string, two arguments, 1025 of them, a keyword argument); every other call,
+keywords included, goes to the real function unchanged; the state is then left as it was.
+
+This models the answer, not the mechanism. Where the mechanism matters, install a real filter. A filter binds the
+thread that installs it and every thread and process that thread starts afterwards, not threads already running. So
+install it in the thread that makes the call, before the call: a worker that was running already makes its calls
+unanswered (`SECCOMP_FILTER_FLAG_TSYNC` binds the process's running threads too; `errno0` does not use it, so call
+`errno0` in the worker, or in the thread that starts it, before it does). To keep the filter from threads and processes
+the probe does not mean, match it on the call's arguments, or start them before it is installed. Here `getdents64`
+answers 0 (an empty listing, no error) on descriptors from a minimum up only (a 64-bit x86_64 interpreter, read from
+its own executable, since `uname`'s machine follows the personality, `i686` under `setarch i686`: elsewhere, i386 and
+x32 included, errno0 refuses, with `errno0.nnp` already read, and a 32-bit or x32 program the process starts is not
+matched; 6 in the check below, where 3 to 5 are free). A descriptor is a C `int`: the filter reads the argument's low
+32 bits, lets a negative one through, and compares the rest unsigned. Every listing it matches answers empty, not only
+the one the probe means: CPython's `os.listdir(fd)` lists a duplicate of the descriptor, which takes the lowest free
+number, higher or lower than the one given: occupy every descriptor below the minimum (as the check below does), or
+confirm which descriptor the call received. The interpreter's own module search lists directories too. So import every
+module the run needs before installing it, and show that the answer reached the call meant. With `CAP_SYS_ADMIN` (root,
+unless its capabilities were dropped, as in many containers) it is installed alone; without it the kernel requires
+`NO_NEW_PRIVS` as well, which every descendant inherits. `errno0.nnp` says whether it is in effect, set here or
+inherited from the parent, and `errno0.nnp_set` whether the helper set it; the report says both:
+
+```python
+# $S/errno0.py: SECCOMP_RET_ERRNO with data 0 for one system call (x86_64) whose first argument, a C int such as a
+# descriptor, is at least MIN: the call returns 0 and is not made. The low 32 bits are read as the int; a negative one
+# (sign bit set) is let through, and the rest are compared unsigned. The filter binds the calling thread and every
+# thread and process it starts afterwards; threads already running are not filtered (no SECCOMP_FILTER_FLAG_TSYNC). With
+# CAP_SYS_ADMIN (root, unless its capabilities were dropped) it is installed alone; without, the kernel asks for
+# NO_NEW_PRIVS too, which every descendant inherits: a setuid or file-capability program then runs without its
+# privileges. errno0.nnp_set is True when it had to set NO_NEW_PRIVS (also when the filter then failed: it cannot be
+# unset, and the error says so); errno0.nnp is whether NO_NEW_PRIVS is in effect afterwards, set here or inherited.
+import ctypes, os, struct
+
+
+def errno0(nr, minimum=0):
+    ins = [(0x20, 0, 0, 4), (0x15, 0, 6, 0xC000003E),  # arch is x86_64, else allow
+           (0x20, 0, 0, 0), (0x15, 0, 4, nr),           # this call, else allow
+           (0x20, 0, 0, 16), (0x45, 2, 0, 0x80000000),  # its first argument's low 32 bits; negative: allow
+           (0x35, 0, 1, minimum),                       # >= MINIMUM (unsigned, now that it is not negative), else allow
+           (0x06, 0, 0, 0x00050000), (0x06, 0, 0, 0x7FFF0000)]  # SECCOMP_RET_ERRNO | 0; SECCOMP_RET_ALLOW
+
+    class Prog(ctypes.Structure):
+        _fields_ = [("len", ctypes.c_ushort), ("filter", ctypes.c_void_p)]
+    code = ctypes.create_string_buffer(b"".join(struct.pack("HBBI", *i) for i in ins))
+    prog = Prog(len(ins), ctypes.addressof(code))
+    libc = ctypes.CDLL(None, use_errno=True)
+    errno0.nnp_set = False
+    errno0.nnp = libc.prctl(39, 0, 0, 0, 0) == 1  # known before any refusal below, then read again after
+    with open("/proc/self/exe", "rb") as exe:  # the interpreter's own ABI: uname's machine follows the personality
+        head = exe.read(20)
+    if head[:6] != b"\x7fELF\x02\x01" or head[18:20] != b"\x3e\x00":  # ELF64, little-endian, EM_X86_64: not i386, x32
+        raise OSError(95, "errno0 models x86_64 calls only, which this interpreter does not make: not installed")
+    if libc.prctl(22, 2, ctypes.byref(prog), 0, 0):  # SECCOMP_MODE_FILTER, with CAP_SYS_ADMIN and no NO_NEW_PRIVS
+        if ctypes.get_errno() != 13 or libc.prctl(38, 1, 0, 0, 0):
+            raise OSError(ctypes.get_errno(), "the filter was not installed")
+        errno0.nnp_set = True  # EACCES: no CAP_SYS_ADMIN, so NO_NEW_PRIVS first; it cannot be unset
+        if libc.prctl(22, 2, ctypes.byref(prog), 0, 0):
+            errno0.nnp = True
+            raise OSError(ctypes.get_errno(), "the filter was not installed, and NO_NEW_PRIVS is now set")
+    errno0.nnp = libc.prctl(39, 0, 0, 0, 0) == 1  # PR_GET_NO_NEW_PRIVS: in effect now, set here or inherited
+    errno0.keep = (code, prog)
+```
+
+```sh
+cd "${S:?}" && python3 -I -c '
+import ctypes, os, sys; sys.path.insert(0, sys.argv[1]); from errno0 import errno0
+held = [os.open("/", os.O_RDONLY) for _ in range(3)]  # the three lowest free (a parent, or ctypes, can hold some)
+low, minimum = held[0], held[-1] + 1                  # every descriptor below MINIMUM is now taken
+if os.path.lexists(f"/proc/self/fd/{minimum}"):       # the first listing below must get MINIMUM itself
+    sys.exit(f"NOT PROBED: descriptor {minimum}, the next after {held}, was open already")
+errno0(217, minimum)                                  # getdents64 on MINIMUM and up answers 0
+hidden = len(os.listdir("/proc"))
+print(f"listing on fd {minimum}:", hidden, "entries, no error")
+os.close(low)                                         # the next listing gets LOW, below MINIMUM
+shown = len(os.listdir("/proc")) > 0
+print(f"listing on fd {low}:", shown)
+libc, buf = ctypes.CDLL(None, use_errno=True), ctypes.create_string_buffer(4096)
+refused = (libc.syscall(217, -1, buf, 4096), ctypes.get_errno())
+print("fd -1:", refused[0], "errno", refused[1], "| no_new_privs:", errno0.nnp, "set here:", errno0.nnp_set)
+if (hidden, shown, refused) != (0, True, (-1, 9)): sys.exit("the filter did not answer as it should")' "$S"
+```
+
+It prints `listing on fd 6: 0 entries, no error`, then `listing on fd 3: True`, then `fd -1: -1 errno 9 | no_new_privs:
+False set here: False` with `CAP_SYS_ADMIN` (`True set here: True` without it, as an ordinary user or a root without it)
+(6 and 3 where descriptors 3 to 5 were free; the numbers are the descriptor after the three it takes, and the first of
+them, so 7 and 4 on a Python whose `import ctypes` keeps a descriptor open, as uv's builds of 3.14.6 and 3.15.0b4 do): a
+negative descriptor is let through; under `setpriv --no-new-privs` the last line ends `no_new_privs: True set here:
+False`. Started with the descriptor after those three already open (a parent can leave one so), it stops with `NOT
+PROBED: descriptor N, the next after [...], was open already`, exit 1, before the filter. Each such answer is worth a
+hypothesis wherever code observes its own state through a call: a readback, its own pid, a directory listing, its uid (`errno0` cannot be relied on for those that take no argument, a pid or a uid:
+it looks at the first argument, and answers by what is left in it).
+Look for an observation the kernel makes without an answer the policy picks, such as a path through `/proc/self`, or an
+entry the code knows must be listed.
+
+**An unprivileged run inside a disposable namespace.** Many claims hold only for an ordinary user: what a child of the
+same uid may trace, signal or read. Run as root in a PID and mount namespace of the run's own, bind the scratch
+directory to `/mnt` (another uid may not be able to reach `$S`), and drop to the uid for the command alone. Keep a
+command after it, so the shell, not the code under test, is the namespace's first process. `SNAP`, when set, is a tar
+of the code under test, from the hand-off's copy, which leaves no file out (`git --git-dir="$S/review.git" archive --format=tar
+-o "$S/snap.tar" "$HEAD"`):
+
+```sh
+id=$(python3 -I -S -c 'import grp, os, pwd  # a uid and gid with no account and no process here: not the user, nor a service
+used = {n for a in pwd.getpwall() for n in (a.pw_uid, a.pw_gid)} | {g.gr_gid for g in grp.getgrall()}
+for p in filter(str.isdigit, os.listdir("/proc")):  # each of its ids: real, effective, saved, filesystem, and its groups
+    try: used |= {int(n) for l in open(f"/proc/{p}/status", "rb") if l.startswith((b"Uid:", b"Gid:", b"Groups:")) for n in l.split()[1:]}
+    except OSError: pass  # it has ended
+print(next(n for n in range(47113, 60000) if n not in used))') ||
+  { printf '%s\n' "NOT PROBED: no free uid found"; exit 4; }
+u=$(mktemp -d "$S/u.XXXXXX") && mkdir "$u/tree" "$u/tmp" && chown "$id:$id" "$u/tree" "$u/tmp" "$u" ||  # new, and
+  { printf '%s\n' "NOT PROBED: cannot make a directory for uid $id under $S"; exit 4; }  # these three alone: no -R
+py=$(python3 -I -S -c "import sys; print(sys.executable + 'x')") && py=${py%x}  # x: a trailing newline kept; absolute,
+# the interpreter itself: a venv's link, not a shim; -I -S: no startup code, PYTHONPATH's or a venv's, runs as root
+case $py in /*) ;; *) printf '%s\n' "NOT PROBED: no interpreter path ('$py')"; exit 4 ;; esac
+m=$(cd -P /mnt && pwd -P && echo x) && m=${m%?x} ||  # x: a trailing newline kept
+  m=/mnt  # where the mount lands: /mnt can be a link (ostree's /mnt -> var/mnt)
+rest=$py res= n=0  # resolved one component at a time: every path a link leads through is kept out of /mnt
+while [ -n "$rest" ]; do
+  while case $rest in /*) true ;; *) false ;; esac; do rest=${rest#/}; done
+  c=${rest%%/*}; case $rest in */*) rest=${rest#*/} ;; *) rest= ;; esac
+  case $c in "" | .) continue ;; ..) res=${res%/*}; continue ;; esac
+  case $res/$c in /mnt | /mnt/* | "$m" | "$m"/*)
+    printf '%s\n' "NOT PROBED: $py is under /mnt, which this run mounts over"; exit 4 ;; esac
+  if [ -L "$res/$c" ]; then  # a link: its target walked in its place, from / or from here
+    n=$((n + 1)); l=$(readlink -- "$res/$c" && echo x) && [ "$n" -le 40 ] ||  # x: a trailing newline kept
+      { printf '%s\n' "NOT PROBED: $py: cannot resolve $res/$c (or more than 40 links)"; exit 4; }
+    l=${l%?x}; case $l in /*) res= ;; esac; rest=$l/$rest
+  else
+    res=$res/$c
+  fi
+done
+unshare -pfi --mount-proc --kill-child=SIGKILL env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin bash -c '  # no BASH_ENV
+  for f in /proc/"$BASHPID"/fd/*; do f=${f##*/}; [ "$f" -le 2 ] || eval "exec $f>&-"; done  # a descriptor open for
+  # writing outlives a read-only mount: none is inherited, and the code gets /dev/null and a file of its own below
+  fail() { printf "NOT PROBED: %s\n" "$1"; exit 4; }
+  id=$2 snap=$4
+  if [ -n "$snap" ]; then exec 6< "$snap" || fail "cannot read $snap"; fi  # opened here, where its path still leads to it
+  run() {  # run CMD...: as that uid, with nothing of root left to it
+    setsid -w setpriv --reuid="$id" --regid="$id" --clear-groups --no-new-privs \
+      env -i PATH=/usr/bin:/bin HOME=/mnt/tmp TMPDIR=/mnt/tmp "$@" 6<&- 7<&-
+  }
+  mount --make-rprivate / && mount --bind "$0" /mnt && cd /mnt/tree || fail "cannot mount $0 on /mnt"
+  while read -r _ _ _ _ point opts _; do  # every other mount read-only, its other options kept: a mount namespace
+    printf -v point %b "$point"           # alone leaves the whole filesystem writable (mountinfo writes a space \040)
+    case $point in "$3" | "$3"/* | /proc | /proc/*) continue ;; esac  # the run'"'"'s own two, and what they cover
+    mount -o "remount,bind,ro${opts#r[ow]}" none "$point" 2> /dev/null  # fails for one another mount covers: judged below
+  done < <(cat /proc/self/mountinfo)
+  "$1" -I -S -c "if 1:  # what counts is the result: no mount that a path still leads to can be written
+    import os, re, sys
+    for line in open(\"/proc/self/mountinfo\", \"rb\"):
+        point = re.sub(rb\"\\\\([0-7]{3})\", lambda m: bytes([int(m[1], 8)]), line.split()[4])
+        if any(point == own or point.startswith(own + b\"/\") for own in (os.fsencode(sys.argv[1]), b\"/proc\")): continue
+        try: flags = os.statvfs(point).f_flag
+        except (FileNotFoundError, NotADirectoryError): continue  # covered by another mount
+        if not flags & os.ST_RDONLY: sys.exit(f\"{point} can still be written\")" "$3" || fail "not every other mount is read-only"
+  [ ! -d /dev/shm ] || mount -t tmpfs -o nosuid,nodev,mode=1777 none /dev/shm || fail "cannot mount /dev/shm"
+  : > /mnt/out && exec 7< /mnt/out || fail "cannot make its output file"
+  if [ -n "$snap" ]; then  # unpacked by that uid itself, behind the same wall: its files are its own with no chown
+    run tar -xf - <&6 > /mnt/out 2>&1 || { cat <&7; fail "uid $id cannot unpack $snap"; }
+  fi
+  < /dev/null > /mnt/out 2>&1 run \
+    "$1" -c "import os; print(\"uid\", os.getuid(), \"pid\", os.getpid(), \"cwd\", repr(os.getcwd()))"
+  rc=$?; cat <&7; echo "rc=$rc"; exit "$rc"' "$u" "$py" "$id" "$m" "${SNAP:-}"  # the interpreter under test, by its path
+```
+
+It prints `uid 47113 pid 28 cwd '/mnt/tree'` (the first free uid from 47113, and a pid that varies with the number of
+mounts) and `rc=0`, and `unshare` exits with the command's status. The working directory is the physical one, by its
+`repr`: where `/mnt` is a link, the directory it leads to, `'/var/mnt/tree'` for ostree's, and a newline in it as `\n`.
+
+The interpreter is passed by its absolute path, read from `sys.executable` before `cd /mnt/tree`: a relative one, from a
+`.` in PATH, would name another file there; a version manager's shim, pyenv's or mise's, would choose another
+interpreter under `env -i`; and `env -i`'s PATH would choose `/usr/bin`'s, which need not be the one under test.
+
+These are NOT PROBED, never a pass:
+
+- exit 4: an interpreter under `/mnt`, or under where `/mnt` leads when it is a link, by its path or by where its links
+  lead, since the run mounts over it; as are an empty path and a setup that failed (the directory not made, or not given
+  to that uid, or `SNAP` not unpacked), no free uid, or a mount that
+  can still be written;
+- rc 126, `Permission denied`: an interpreter that uid cannot reach;
+- `Operation not permitted`: the run was started by an ordinary user. It needs root where it starts (creating the PID,
+  IPC and mount namespaces, and the bind mount, take `CAP_SYS_ADMIN`). `unshare` says so, or `chown` before it.
+
+A PID and mount namespace is not a sandbox: on its own it leaves the whole filesystem in reach. So the run has a uid
+with no account, not 1000, which on many machines is the user's own and could write their checkout, read their keys and
+reach their session's sockets (files of a removed account or of a container can still have its number, and be read);
+and every mount but `/mnt`, `/proc` and a new `/dev/shm` is read-only in it. A read-only mount stops neither a
+descriptor already open for writing nor root, so the code inherits none (its output goes to a file in the scratch
+directory, printed when it ends), has no terminal, and runs under `NO_NEW_PRIVS`: a setuid program such as `sudo` runs
+without its privileges. A probe about a setuid program needs `--no-new-privs` taken out, and then a disposable machine
+or container with nothing of the user's in it. The code can still read what every user may read, use the network and
+talk to services open to every user, so this is for the project's own code, not for hostile code. Before any of that,
+root runs two things: the `python3` that PATH finds, to pick the uid and to name the interpreter, and that interpreter,
+to check the mounts, both with no startup code (`-I -S`). So start the recipe with a PATH whose `python3` you would run
+as root: not a wrapper from the project under test. A test that writes to `/tmp` by name gets `Read-only file system`
+(`TMPDIR` names a directory it can write), and one that looks its own user up finds none (`whoami`, Python's
+`getpass.getuser()` and `pwd.getpwuid()`): that is the run's doing, not the project's. The run has an IPC namespace of
+its own (`-i`), so shared memory it leaves behind ends with it.
+
+The directory is new on each run, and only it and its two subdirectories change owner. Never hand a tree over with
+`chown -R`: it crosses a mount an earlier probe left inside, and a local `git clone` hard-links its object files to the
+repository it came from, so the owner of the user's own files changes with the clone's.
+
+Against the host's `/proc`, as an ordinary user and as CI runs one, use a mount namespace alone (`unshare -m`, which
+needs root as well). In a user namespace that maps only that uid (`unshare --user --map-current-user`, where `unshare
+--help` lists it), a check that reads ownership can refuse where it should pass. Files the uid writes to must be its
+own: an events file created by root cannot be appended to by another uid. There too, use a uid with no account and make the
+other mounts read-only, as above.
+
+**Kept counterexamples, rerun on every head (step 5).** Record each run as one tab-separated line: its name, its outcome
+(passed, skipped, failed), the reason's whole text, and what it left running, each field with a backslash, a tab, a
+newline and a carriage return written as `\\`, `\t`, `\n` and `\r` (a skip's reason is the message the runner printed
+for it, not its first words: `required command unavailable: git` and `... unshare` are two reasons). Compare the last
+run's lines with this run's:
+
+```python
+# $S/compare_runs.py OLD NEW [COUNT]: each file has one tab-separated line per run: its name, its outcome (passed,
+# skipped, failed), the reason's whole text, and what it left running (a backslash, tab, newline and carriage return
+# in a field written as \\, \t, \n and \r). Prints each run whose line changed, the runs OLD had that NEW lacks
+# (exit 1 if any), each new run, and each that failed in both alike. A usage error, a report it cannot write, a file
+# that cannot be read, one with no record or a BOM, or one with a line of another shape (an empty line is allowed), a
+# backslash in a field that is not one of those escapes, a skipped run with no reason (empty, or only spaces and escaped
+# tabs, newlines and carriage returns), or a name twice, is refused: exit 2. So is an OLD that does not hold COUNT runs,
+# when COUNT is given.
+import os, re, sys
+
+
+def encoded(text, stream):  # the stream's own encoding, escaped where it cannot say a character; UTF-8 where it
+    try:                       # cannot be used so (an unknown codec, or one like idna that takes no error handler)
+        return text.encode(getattr(stream, "encoding", None) or "utf-8", errors="backslashreplace")
+    except (UnicodeError, LookupError):
+        return text.encode("utf-8", errors="backslashreplace")
+
+
+def say(message):  # a diagnostic, best effort, straight to descriptor 2: nothing buffered that could fail again at
+    try:           # exit and turn exit 2 into 120
+        os.write(2, encoded(f"{message}\n", sys.stderr))
+    except OSError:
+        pass
+
+
+ESCAPED = re.compile(r"(?:[^\\]|\\[\\tnr])*")  # a field: no backslash but \\, \t, \n and \r
+OUTCOMES = ("passed", "skipped", "failed")
+
+
+def decoded(field):  # each escape read once, from the left: \\\t is a backslash and a tab
+    return re.sub(r"\\([\\tnr])", lambda m: {"t": "\t", "n": "\n", "r": "\r"}.get(m[1], m[1]), field)
+
+
+def load(path):
+    try:
+        with open(path, encoding="utf-8", errors="surrogateescape", newline="\n") as source:
+            lines = source.readlines()
+    except OSError as error:  # missing or unreadable: no comparison was made, so not exit 1 (a change)
+        say(f"{path}: cannot be read: {error.strerror or error}")
+        sys.exit(2)
+    if not any(line != "\n" for line in lines) or lines[0].startswith("\ufeff"):  # nothing recorded, or a BOM
+        say(f"{path}: no record, or a byte order mark before the first: refused")
+        sys.exit(2)
+    runs = {}
+    if not lines[-1].endswith("\n"):  # every record ends with a newline: a last line without one was cut short
+        say(f"{path}:{len(lines)}: cut short, no newline at its end: refused")
+        sys.exit(2)
+    for number, line in enumerate(lines, 1):
+        if line.startswith("\ufeff"):  # a byte order mark on any line (a file joined from one written with it)
+            say(f"{path}:{number}: a byte order mark: refused")
+            sys.exit(2)
+        if line in ("\n", ""):  # an empty line; one of spaces or tabs is not a record, and is refused below
+            continue
+        fields = line.rstrip("\n").split("\t")  # lines end at \n alone: a raw \r stays in its field, and is refused
+        if (len(fields) != 4 or not fields[0] or fields[1] not in OUTCOMES or "\r" in line
+                or not all(ESCAPED.fullmatch(f) for f in fields)):
+            say(f"{path}:{number}: not a record (name, outcome, reason, left running): {line!r}")
+            sys.exit(2)
+        if fields[1] == "skipped" and not decoded(fields[2]).strip():  # a skip says why it skipped
+            say(f"{path}:{number}: {fields[0]} skipped with no reason: refused")
+            sys.exit(2)
+        if fields[0] in runs:
+            say(f"{path}:{number}: {fields[0]} recorded twice")
+            sys.exit(2)
+        runs[fields[0]] = fields[1:]
+    return runs
+
+
+if len(sys.argv) not in (3, 4) or not all(re.fullmatch("[0-9]{1,9}", c) for c in sys.argv[3:]) or sys.stdout is None:
+    say("usage: compare_runs.py OLD NEW [COUNT], with a standard output")  # no comparison
+    sys.exit(2)
+old, new = load(sys.argv[1]), load(sys.argv[2])
+if len(sys.argv) == 4 and len(old) != int(sys.argv[3]):  # OLD cut short at a line's end reads as fewer runs
+    say(f"{sys.argv[1]}: {len(old)} runs, not {sys.argv[3]}: refused")
+    sys.exit(2)
+changed = [n for n in sorted(new) if n in old and old[n] != new[n]]
+missing = sorted(old.keys() - new.keys())
+report = [f"{n}: was {old[n]}, now {new[n]}" for n in changed] + [f"{n}: not rerun" for n in missing]
+report += [f"{n}: new, {new[n]}" for n in sorted(new.keys() - old.keys())]
+report += [f"{n}: still {new[n]}" for n in sorted(new) if new[n][0] == "failed" and old.get(n) == new[n]]
+report.append(f"{len(new.keys() & old.keys())} compared, {len(changed)} changed, {len(new.keys() - old.keys())} new, "
+              f"{sum(new[n][0] == 'failed' for n in new)} failed now")
+data = encoded("".join(line + "\n" for line in report), sys.stdout)
+try:  # written to the descriptor, each byte accounted for: a buffered or unbuffered write can lose it silently
+    sys.stdout.flush()
+    while data:
+        data = data[os.write(sys.stdout.fileno(), data):]  # BlockingIOError (a full nonblocking pipe) is an OSError
+except OSError as error:  # the report did not reach its reader (a full disk, a closed or full pipe): not exit 1
+    say(f"compare_runs.py: could not write the report: {error.strerror or error}")
+    sys.exit(2)  # nothing is left in stdout's buffer (written with os.write), so the flush at exit cannot fail
+sys.exit(1 if changed or missing else 0)
+```
+
+A changed line is not a failure by itself: a fix can change a reason's text. Each one is read and explained in the
+report. Nor is exit 0 a pass: it says that no line changed, and a counterexample that still fails has not changed.
+Compare each outcome with the one the inventory expects on a fixed head. A usage error, a report that cannot be written,
+a file that cannot be read, one with no record or a byte order mark, or a damaged file (a line of another shape, one of
+only spaces or tabs among them, a raw carriage return, a backslash that is not one of the four escapes, a lone one at a
+field's end included, a skipped run whose reason is empty or only blanks, or a name recorded twice) is refused with exit
+2, so it cannot read as unchanged; a passed or failed run may have an empty reason. Bytes that are not UTF-8 are kept
+and compared as they are. A file cut short inside its last line (no newline at its end) is refused, as is a byte order
+mark on any line. A file cut short at a line's end cannot be told from one with fewer runs: its lost runs read as new
+(exit 0) or not rerun, so give COUNT, the number of runs OLD should hold (recorded when it was made, or the inventory's
+then): another number is exit 2. On a nonblocking standard output, a write that would block is exit 2, not waited for,
+so a report larger than the pipe is exit 2 unless its reader keeps up, which can let it through: give it a blocking
+output, or a file. Exit 2 is the script's: where Python cannot start at all (an unknown `PYTHONIOENCODING`, say), it
+exits 1 before the script runs, so run it with `python3 -I`, which ignores such variables.
+
+**A stand-in probed where the real case is unavailable (step 2).** Where the test's case for the real condition needs
+a tool (`unshare` for a namespace, say), make that tool absent and run the regression against the stand-in. Links to
+the other commands in a new PATH directory are not enough: a command reached through a link starts from the link's
+directory, so one that finds its own files beside itself (a virtual environment's `python` its `pyvenv.cfg`, a
+launcher its configuration) behaves differently. Overlay the directories that hold the tool instead, each with itself
+plus a whiteout for the tool, in a mount namespace of the run's own:
+
+```sh
+# $S/hide.sh [-n] [--] TOOL CMD...: CMD run with TOOL absent. In a mount namespace of CMD's own, each PATH directory
+# that holds TOOL is overlaid with itself plus a whiteout for TOOL, and the working directory is taken again through
+# the overlays: TOOL is then not there in those directories (a lookup, a run by name, by a path in one of them or as
+# ./TOOL from one: ENOENT, as for a missing command), while PATH, and every other file at its own path, stay as they
+# were. A copy of TOOL outside them, or the target of a link to it, still runs by its own path. -n is its neutral
+# control: the same namespace and the same overlays, with no whiteout, so TOOL is still there. A write into an
+# overlaid directory goes to the namespace's own tmpfs, and is gone when CMD ends. The script's own commands come from
+# the system's directories, never from PATH or an exported bash function of the same name (dropped first, so CMD does
+# not get it either); CMD gets the environment it was given (PATH and OLDPWD as they were, unset if they were unset;
+# IFS, SHLVL, _ and PWD as a shell sets them, and under dash no entry whose name is not a shell name), since every
+# name the script sets starts _hide_ (one of those in the environment is NOT PROBED). S, the scratch directory, must
+# be exported. Needs root where it starts (the namespace, the mounts, the whiteout), and directory names, S's too,
+# without a space, tab, newline, backslash, comma, colon or double quote. Its verdict is a line on standard error that
+# starts "hide:": NOT PROBED (exit 4) or "could not" (exit 3) when CMD did not run; "running CMD" just before the
+# shell execs CMD: tried, not started, for a CMD that cannot start (not found, not executable) exits 127 or 126 from
+# that shell, its message after the line; otherwise the exit status is CMD's own.
+_hide_pc=${POSIXLY_CORRECT-} _hide_pcset=${POSIXLY_CORRECT+1}  # bash: an assignment, which no function can replace,
+POSIXLY_CORRECT=1  # puts it in POSIX mode, where unset, a special builtin, comes before a function of any name
+unset -f [ cd chmod chown command echo env grep ls mkdir mknod mktemp mount printf pwd read test type unshare \
+  : . break continue eval exec exit export readonly return set shift times trap unset  # imported (bash): dropped
+if [ -n "$_hide_pcset" ]; then POSIXLY_CORRECT=$_hide_pc; else unset POSIXLY_CORRECT; fi  # as it was
+_hide_neutral=; [ "$1" = -n ] && { _hide_neutral=1; shift; }
+[ "$1" = -- ] && shift  # then TOOL, even one named -n or --
+[ $# -ge 2 ] || { echo "hide: NOT PROBED: usage: hide.sh [-n] [--] TOOL CMD..., with a command to run" >&2; exit 4; }
+_hide_tool=$1; shift
+case $1 in -*)  # exec reads it as its own option where /bin/sh is bash ("exec --" runs nothing, status 0)
+  printf '%s\n' "hide: NOT PROBED: the command '$1' starts with -: give it by its path (./$1)" >&2; exit 4 ;;
+esac
+[ -n "${PATH+x}" ] ||  # a shell started without PATH gives itself a default; one that does not cannot say what to hide
+  { echo "hide: NOT PROBED: PATH is unset, and this shell has no default for it" >&2; exit 4; }
+_hide_orig=$PATH; PATH=/usr/sbin:/usr/bin:/sbin:/bin
+{ env -0 > /dev/null && printf '_hide_\0' | grep -zq '^_hide_'; } 2> /dev/null ||
+  { echo "hide: NOT PROBED: no env -0 or grep -z here" >&2; exit 4; }
+if env -0 | grep -zq '^_hide_'; then  # its own names, inherited (one entry each, newlines in a value inside it)
+  echo "hide: NOT PROBED: the environment has a name that starts _hide_, which this script uses" >&2; exit 4
+fi
+case ${S:-} in
+  /*) ;;
+  *) echo "hide: NOT PROBED: S is not set to an absolute path: export S, the scratch directory" >&2; exit 4 ;;
+esac
+case $_hide_tool in
+  */* | "" | mount | mknod | mkdir | chown | chmod)  # not a name, or one this script still runs after an overlay
+    printf '%s\n' "hide: NOT PROBED: '$_hide_tool' is not a command name this script can hide" >&2; exit 4 ;;
+esac
+_hide_u=$(command -v unshare) && _hide_m=$(command -v mount) && _hide_k=$(command -v mknod) &&
+  _hide_d=$(command -v mkdir) && _hide_co=$(command -v chown) && _hide_cm=$(command -v chmod) ||
+  { echo "hide: NOT PROBED: no unshare, mount, mknod, mkdir, chown or chmod" >&2; exit 4; }
+"$_hide_u" -m /bin/true 2> /dev/null || { echo "hide: NOT PROBED: no mount namespace here" >&2; exit 4; }
+grep -qw overlay /proc/filesystems || { echo "hide: NOT PROBED: no overlayfs here" >&2; exit 4; }
+case $S in *[" ""	"\\,:\"]* | *"
+"*)  # the overlay's upper and work directories are under it, in the same options
+  echo "hide: NOT PROBED: S has a space, tab, newline, backslash, comma, colon or double quote in its name" >&2
+  exit 4 ;;
+esac
+_hide_t=$(mktemp -d "$S/hide.XXXXXX") || { echo "hide: could not make a directory under S" >&2; exit 3; }
+exec "$_hide_u" -m /bin/sh -c '
+  _hide_m=$1 _hide_k=$2 _hide_d=$3 _hide_t=$4 _hide_tool=$5 _hide_orig=$6 _hide_neutral=$7 _hide_co=$8 _hide_cm=$9
+  shift 9
+  _hide_pwd=${PWD-} _hide_pwdset=${PWD+1} _hide_old=${OLDPWD-} _hide_oldset=${OLDPWD+1}  # CMD gets them back
+  _hide_fail() { printf "hide: could not %s\n" "$1" >&2; exit 3; }  # every setup failure: a verdict line, exit 3
+  _hide_here=$(pwd -P && echo x) || _hide_fail "read the working directory"
+  _hide_here=${_hide_here%?x}  # x: a trailing newline in the name is kept
+  case $_hide_here in //*) _hide_here=/${_hide_here#"${_hide_here%%[!/]*}"} ;; esac  # bash keeps a leading //
+  "$_hide_m" --make-rprivate / || _hide_fail "make its mounts private"  # shared, they reach the host
+  "$_hide_m" -t tmpfs none "$_hide_t" || _hide_fail "mount its tmpfs"
+  _hide_rest=$_hide_orig _hide_n=0 _hide_list="
+"
+  _hide_entry() {  # one form of a PATH entry, as a lookup reads it: listed if it holds the tool, else checked
+    _hide_p=$1
+    if [ -d "${_hide_p:-.}/$_hide_tool" ]; then  # a whiteout would hide the directory and all it holds
+      printf "hide: NOT PROBED: %s is a directory, not a command\n" "${_hide_p:-.}/$_hide_tool" >&2; exit 4
+    fi
+    if [ -e "${_hide_p:-.}/$_hide_tool" ] || [ -L "${_hide_p:-.}/$_hide_tool" ]; then  # a link loop, or dangling
+      _hide_dir=$(CDPATH= cd -P -- "${_hide_p:-.}" && pwd -P && echo x) ||  # as [ -e ] reads it: link/..
+        _hide_fail "enter $_hide_p"
+      _hide_dir=${_hide_dir%?x}
+      case $_hide_dir in //*) _hide_dir=/${_hide_dir#"${_hide_dir%%[!/]*}"} ;; esac  # bash keeps a leading //
+      [ "$_hide_dir" != / ] ||  # every mount is inside it, and an overlay of / would hide them all
+        { printf "%s\n" "hide: NOT PROBED: the PATH entry $_hide_p is /, which this script will not overlay" >&2
+          exit 4; }
+      case $_hide_dir in *[" ""	"\\,:\"]* | *"
+"*)  # mountinfo writes these escaped (\040); the options cannot carry a comma or a double quote; lowerdir splits at :
+        printf "hide: NOT PROBED: the directory %s has a %s in its name\n" "$_hide_dir" \
+          "space, tab, newline, backslash, comma, colon or double quote" >&2
+        exit 4 ;;
+      esac
+      case $_hide_list in *"
+$_hide_dir
+"*) ;;  # listed already, through another entry (/bin and /usr/bin): once, in the control as well
+      *) _hide_list="$_hide_list$_hide_dir
+" ;;
+      esac
+    else  # absent: only ENOENT; ELOOP stops a run by name, and ENOTDIR can be what it answers last
+      _hide_why=$(LC_ALL=C ls -d -- "${_hide_p:-.}/$_hide_tool" 2>&1)
+      case $_hide_why in
+        *": No such file or directory") ;;
+        *) printf "hide: NOT PROBED: the PATH entry %s cannot be searched: %s\n" "$_hide_p" "$_hide_why" >&2; exit 4 ;;
+      esac
+    fi
+  }
+  while :; do  # first the list, then the overlays: a whiteout must not change which entries qualify
+    _hide_e=${_hide_rest%%:*}
+    case $_hide_e in "~" | "~/"*) [ -n "${HOME:-}" ] ||  # bash would read the account'"'"'s home: not this script
+      { printf "%s\n" "hide: NOT PROBED: the PATH entry $_hide_e starts with ~ and HOME is not set" >&2; exit 4; } ;;
+    esac
+    case $_hide_e in  # a leading ~: bash reads the home directory, other programs (execvp, Python) the name itself
+      "~") _hide_entry "$HOME"; _hide_entry "~" ;;
+      "~/"*) _hide_entry "$HOME/${_hide_e#"~/"}"; _hide_entry "$_hide_e" ;;
+      "~"*) printf "%s\n" "hide: NOT PROBED: the PATH entry $_hide_e names another home than HOME" >&2; exit 4 ;;
+      -) _hide_entry ./- ;;  # a directory named -, not cd'"'"'s OLDPWD
+      *) _hide_entry "$_hide_e" ;;
+    esac
+    case $_hide_rest in *:*) _hide_rest=${_hide_rest#*:} ;; *) break ;; esac
+  done
+  while IFS= read -r _hide_dir; do  # the same list in the control: each name has no newline, so one per line
+    [ -n "$_hide_dir" ] || continue
+    while IFS=" " read -r _hide_x _hide_x _hide_x _hide_x _hide_point _hide_x; do  # a mount inside the directory:
+      case $_hide_point in "${_hide_dir%/}"/*)  # the overlay would show what lies beneath it
+        printf "%s\n" "hide: NOT PROBED: a mount at $_hide_point, inside $_hide_dir" >&2; exit 4 ;;
+      esac
+    done < /proc/self/mountinfo
+    _hide_n=$((_hide_n + 1))
+    _hide_up=$_hide_t/u$_hide_n _hide_wk=$_hide_t/w$_hide_n
+    "$_hide_d" "$_hide_up" "$_hide_wk" || _hide_fail "make the overlay'"'"'s directories under $_hide_t"
+    "$_hide_co" --reference="$_hide_dir" "$_hide_up" && "$_hide_cm" --reference="$_hide_dir" "$_hide_up" ||
+      _hide_fail "give the overlay the owner and mode of $_hide_dir"  # the merged directory shows the upper one
+    if [ -z "$_hide_neutral" ]; then
+      "$_hide_k" "$_hide_up/$_hide_tool" c 0 0 || _hide_fail "make the whiteout for $_hide_tool"
+    fi
+    _hide_id=  # the mount the kernel resolves it to, by its id; an inherited descriptor 9 is restored after the group
+    { while IFS=":	 " read -r _hide_x _hide_v; do
+        [ "$_hide_x" != mnt_id ] || _hide_id=$_hide_v
+      done < /proc/self/fdinfo/9; } 9< "$_hide_dir" || _hide_fail "open $_hide_dir"
+    _hide_mo= _hide_so= _hide_got=  # its ro, nosuid, nodev, noexec kept
+    while IFS=" " read -r _hide_v _hide_x _hide_x _hide_x _hide_x _hide_o _hide_x; do
+      if [ -n "$_hide_id" ] && [ "$_hide_v" = "$_hide_id" ]; then  # the last field: the filesystem'"'"'s own options
+        _hide_got=1 _hide_mo=$_hide_o _hide_so=${_hide_x##* }
+      fi
+    done < /proc/self/mountinfo
+    [ -n "$_hide_got" ] || _hide_fail "find the mount $_hide_dir is on"
+    _hide_fl=
+    for _hide_x in ro nosuid nodev noexec nosymfollow; do
+      case ,$_hide_mo, in *,$_hide_x,*) _hide_fl=$_hide_fl,$_hide_x ;; esac
+    done
+    case ,$_hide_so, in *,ro,*)  # a read-only filesystem under a rw mount: ro as well
+      case $_hide_fl, in *,ro,*) ;; *) _hide_fl=$_hide_fl,ro ;; esac ;;
+    esac
+    "$_hide_m" -t overlay overlay -o "lowerdir=$_hide_dir,upperdir=$_hide_up,workdir=$_hide_wk$_hide_fl" "$_hide_dir" ||
+      _hide_fail "overlay $_hide_dir"
+  done <<_HIDE_LIST_
+$_hide_list
+_HIDE_LIST_
+  [ "$_hide_n" -gt 0 ] ||
+    { printf "%s\n" "hide: NOT PROBED: no PATH directory holds $_hide_tool: nothing to hide" >&2; exit 4; }
+  CDPATH= cd -P -- "$_hide_here" || _hide_fail "enter the working directory again"  # through the overlays
+  if [ -n "$_hide_pwdset" ]; then PWD=$_hide_pwd; else unset PWD; fi  # as CMD would have had them
+  if [ -n "$_hide_oldset" ]; then OLDPWD=$_hide_old; else unset OLDPWD; fi
+  PATH=$_hide_orig
+  if [ -z "$_hide_neutral" ]; then  # found by neither the POSIX lookup nor bash'"'"'s, which reads ~ in PATH
+    _hide_hit=$(command -v -- "$_hide_tool") || _hide_hit=  # a file only: a builtin of that name (kill) is not one
+    case $_hide_hit in */*) ;; *) _hide_hit= ;; esac
+    if [ -n "$_hide_hit" ] || { [ -x /bin/bash ] &&  # no BASH_ENV, and no bashrc (read for ssh, SHLVL unset): a
+        BASH_ENV= ENV= /bin/bash --norc -c "type -P -- \"\$0\"" "$_hide_tool" > /dev/null; }; then  # type of its own
+      _hide_fail "hide $_hide_tool: still found"
+    fi
+    case $_hide_list in *"
+$_hide_here
+"*) if [ -e "./$_hide_tool" ]; then _hide_fail "hide ./$_hide_tool"; fi ;; esac
+  fi
+  printf "%s\n" "hide: $_hide_n directories overlaid${_hide_neutral:+ (the neutral control)}; running CMD" >&2
+  exec "$@"' sh "$_hide_m" "$_hide_k" "$_hide_d" "$_hide_t" "$_hide_tool" "$_hide_orig" "$_hide_neutral" \
+  "$_hide_co" "$_hide_cm" "$@"
+```
+
+Start it with `sh`, not `bash`: bash under its own name first runs the file `BASH_ENV` names, before the script can do
+anything about it. `export S; sh "$S/hide.sh" unshare python3 tools/test_x.py -v Case.test` then runs with no `unshare`
+anywhere on PATH: a lookup finds nothing (`command -v` in bash and in dash, `shutil.which`), and a run by name, by its
+path in an overlaid directory (`/usr/bin/unshare` when `/usr/bin` holds it and is on PATH), or as `./unshare` from an
+overlaid working directory answers ENOENT, as for a missing command. An entry of the tool's name that is a link is
+hidden as well, a dangling one or a loop (which would answer ELOOP, not ENOENT), and a PATH entry where the tool is
+absent for another reason than ENOENT is NOT PROBED: a loop in the directory's own path (ELOOP stops a run by name
+there), or a file used as a directory (ENOTDIR, which a run by name answers when that entry comes last). Only the PATH
+directories hide.sh is given that hold the tool are overlaid, so a lookup by name through another PATH (one the command
+sets, `env -i`, sudo's `secure_path`) finds a copy in any other directory, and a relative entry (`bin`, `.`, an empty
+one) is overlaid as it resolves where hide.sh starts, so a command that changes directory looks it up somewhere not
+overlaid: a copy elsewhere, or the target of a link to it in one of them, still runs by its own path, and so does the
+tool itself through a descriptor of its directory opened before hide.sh started (`/proc/self/fd/N/TOOL`). Check that
+the code under test reaches the tool by name or through a path in an overlaid directory, and that the neutral control's
+run found it. The working directory is taken again by its path once the overlays are in place, since a process's
+working directory is the directory beneath an overlay mounted on it. Each PATH entry is taken as the kernel resolves
+it, the test for the tool included (`cd -P`, with CDPATH ignored: `link/..` is the directory above the link's target),
+and each name whole, a trailing newline included. Every other command runs from its own path, beside its own files,
+with PATH as it was: with PATH unset, the entries are those of the default the shell gives itself, which it does not
+export, so the command still gets no PATH (`env -u PATH sh "$S/hide.sh" -n unshare /usr/bin/env` prints none). The
+script refuses to hide `mount`, `mknod`, `mkdir`, `chown` or `chmod`, which it still runs once an overlay is in place,
+and is NOT PROBED without a command to run. A command whose name starts with `-` is NOT PROBED (bash's `exec`, where
+`/bin/sh` is bash, reads it as its own option: `exec --` runs nothing and returns 0): give it by its path, `./--`. A
+tool named `-n`, or `--`, goes after `--`: `sh "$S/hide.sh" -- -n CMD`, and in the control `sh "$S/hide.sh" -n -- -n
+CMD`. A tool that is also a shell builtin (`kill`, `printf`) is hidden as a file: a lookup that reports the builtin is
+not counted as still found, and the command's shell still runs the builtin. Each run leaves an empty directory under
+`$S` (its mount point, inside the namespace only). Read the skip's reason before the result: the real case must skip
+for the missing tool, and the stand-in's row must have run. The neutral control is `sh "$S/hide.sh" -n unshare ...`:
+the same namespace and the same overlays, with no whiteout, so the real case runs and catches the regression, and what
+the overlays alone change (a directory's device number, a rename across directories answering EXDEV) shows in both
+runs. Each overlay keeps the `ro`, `nosuid`, `nodev`, `noexec` and `nosymfollow` of the mount the kernel resolves its
+directory to (found by the mount id of the directory, opened: the one on top where mounts are stacked, or the one
+covering an older mount below it), and `ro` too where the filesystem itself is read-only under a `rw` mount, so a
+read-only or noexec directory stays so. It keeps the directory's owner and mode (setgid included), copied with GNU
+`chown` and `chmod --reference`; its ACLs, extended attributes and times, and the mount's other attributes (`noatime`,
+an idmapping), are the overlay's own, in both runs. The directories are listed before any is overlaid, so a whiteout
+cannot change which entries qualify (a link, later on PATH, to the tool it hides), and the control overlays the same
+ones. A write into an overlaid directory goes to the namespace's tmpfs and is gone when the run ends. The command gets
+the environment it was given, in both runs, apart from what a shell changes on the way, as for any command a shell
+starts: `IFS` reset to its default, `SHLVL`, `_`, `PWD` set to the working directory when it was unset or named
+another, and, where `/bin/sh` is dash, entries whose names are not shell names dropped (exported bash functions,
+`BASH_FUNC_f%%`, among them). Run by bash, it first drops every exported function named like a command it runs, or like
+a special builtin (it sets `POSIXLY_CORRECT` for that step, an assignment no function can intercept, so that `unset`
+comes before any function, then puts it back as it was): neither the script nor the command runs one, and its last
+lookup, by bash, reads no `BASH_ENV` and no bashrc (`--norc`: bash reads one under ssh, with SHLVL unset). A run that
+ends with no `hide:` line never reached the script: bash refused its environment first (it does, exit 2, for an
+exported function named like a special builtin, `exec`, when POSIXLY_CORRECT is set in it): read it as NOT PROBED,
+never as the command's status. Its messages print their text with `printf`, so a backslash in a name is shown as it is.
+Its own inner shell is `/bin/sh`, so running hide.sh from bash does not keep them: where the command needs one, pass it
+another way (a file the command reads, or a wrapper that defines it); the script's own names all start `_hide_`, and it
+puts PATH, PWD and OLDPWD back. A PATH entry with a leading `~` is read both ways: as bash reads it, as HOME, and as
+other programs (`execvp`, Python's `subprocess`) do, as a directory named `~`.
+
+The script's verdict is a line on standard error that starts `hide:`.
+
+- `NOT PROBED`, exit 4: the command did not run, because of one of these:
+  - not root, no namespace or overlayfs, or S not exported or not an absolute path;
+  - a mount inside a directory it would overlay, or `/` as a directory to overlay;
+  - a name starting `_hide_` in the environment, or a command whose name starts with `-`;
+  - in PATH, a `~user` entry, a `~` entry with HOME unset or empty, or an entry that cannot be searched;
+  - PATH unset in a shell that has no default for it, or no PATH directory holding the tool;
+  - an entry of the tool's name that is a directory;
+  - a directory to overlay, or an S, whose name has a space, tab, newline, backslash, comma, colon or double quote:
+    `/proc/self/mountinfo` writes some of these escaped, the overlay's options cannot carry others (a double quote is
+    read as quoting them), and `lowerdir` reads a colon as a separator.
+- `could not`, exit 3: a setup step failed, and the command did not run. In a chroot whose root is a plain directory, not
+  a mount, that is every run: its mounts cannot be made private.
+- `hide: ... running CMD`: printed just before the shell execs the command, so it says the command was tried, not that
+  it started. One that cannot start exits from that shell (not found: 127, not executable: 126), with the shell's
+  message after the line, so show that the test itself ran (its own output) before reading its result. Otherwise the
+  exit status is the command's own (pytest's 4 for a usage error stays pytest's).
+
+**Probe defects to avoid.** Each of these made a probe report something its condition did not cause:
+- a helper ended before it was in place (a group kill reached it before its interpreter started): wait on a file it
+  writes once it is ready, never on a fixed delay;
+- a target found by its command line before it became the target: a launcher (`setpriv`, `env`) carries the command
+  line of the program it will exec, and still runs as root. Match on the process's own state (its uid, its
+  executable);
+- a register compared at its full width: a 32-bit argument (a C `int` or `pid_t`) sits in a 64-bit register whose upper
+  half is not defined. Mask it to the argument's type;
+- a marker matched in the wrong data: a tracer looking for a result line in what its target reads also saw the
+  target's own source, which holds the same key;
+- a filter, a signal disposition or a limit set in one process and inherited by children the probe did not mean to
+  reach (see the filter above);
+- a check after the run that met the very race the probe exercised, and read a live process as dead;
+- a random-order harness that loaded the test module under a name of its own: the tests that patch the module through
+  `sys.modules` failed. Register it under the name the tests import;
+- commands nested in quotes inside a queued chain, which broke twice: put each probe's commands in a script file and
+  queue the files;
+- a filter's answer reaching the interpreter itself: after `errno0` on descriptors 6 and up, an import that had to list
+  a package's directory found nothing (`ModuleNotFoundError`). Import first.
+
 ## What the first run taught
 
 Each rule added to SKILL.md on 2026-10-03, and the observation behind it.
@@ -820,3 +1972,24 @@ ADR-0006).
 | The recorder's `LOGPATH` fallback and `child_state` | A #175 test starts a process with an environment of its own. The recorder read its log path only from `SIGNAL_LOG`, so that process would have gone unrecorded (found, and fixed with a path file, before that run). `child_state` showed whether each pid target was the sender's unreaped child immediately before the call. GPT's review of this revision found that the first version also read a group id as a pid, so groups now get their own fields. |
 | Snapshots from `git archive` for a blind reviewer | A clone carries later commits whose messages cite the reviews' findings. |
 | Failure 1's stable-handle trace; observers for claims that something did not happen | The pilot of section 3A (`research/2026-12-03-pilot-benchmark/` in the skills repository) missed two findings in which a pidfd was opened by pid after the pid could have been reused. GPT's review of the pilot asked the method to say when a handle is acquired, and to test negative guarantees with an observer. The trace was added after the pilot, so a later benchmark run is not blind to it for those two findings. |
+
+## What #179's break tests taught
+
+Each rule added to SKILL.md on 2026-12-07 and on 2026-12-20, and the observation behind it (Holdshort pull request
+#179, each break test on the head about to be merged). The rules of 2026-12-07 come from eleven break tests from
+2026-12-03 to -07: the first found a defect in the production change, and the other ten found 39 in the pull
+request's own tests. The rules of 2026-12-20 come from three more, on 77f09aa, f92b645 and 5b74ae4 (2026-12-16 to
+-19), which found four, three and one in the pull request's own tests.
+Rules added in the review of the skill itself have no row here: SKILL.md's *Provenance* lists them.
+
+| Rule | Observation (Holdshort #179) |
+|------|-------------------------------------|
+| Section 0 item 9: the run after a void one repeats section 3A on the change since | All eleven runs found something, so each one's fixes moved the head and made it void for the new one, and each next run, with a new fresh reviewer, found defects again. |
+| Step 2: an outer policy's answer, given at the call | Five false passes came from a call whose answer a policy made up: `PR_SET_DUMPABLE`, `PR_GET_DUMPABLE` and `geteuid()` answered 0 without being made (GPT's rounds 30 to 32), then `getdents64` answered 0, which emptied the `/proc` listing, and `getpid()` answered 1, which pointed an ownership check at pid 1 (the run on 4c109ee). Four were reproduced by answering at the `ctypes` or `os` call the test made. The `getdents64` case used a real filter: installed without matching an argument, it first also emptied the next child's startup listings, and the probe failed for that reason (a probe defect). |
+| Step 4: a limit wider than stated is a finding, fixed by stating it | In the run on 4c109ee, three counterexamples passed the test through limits its comments understated: a tracer attached before the runner became non-dumpable, a root service the run's uid could ask to start processes, and a user namespace that does not map root. Each was fixed by stating the limit in the test's comment; none was closed by a change to the test, though the run did not show that none could be. |
+| Step 5: keep the counterexamples and rerun them on every later head | Later runs reran the earlier counterexamples (72 compared after the fixes of the run on 4c109ee). After the fixes of the run on 1cd1d18, one outcome changed: a fix made a planted thread's import fail, and the test then failed instead of skipping. That was a failure, not a pass, and only the comparison showed it. |
+| Recipes: unprivileged runs in a disposable namespace; probe defects to avoid | From the run on e7eff8b on, several defects reproduced only as an ordinary user under a real-root PID namespace: a child of the same uid that traced the case or the runner, or a setuid helper's child that hid from a scan. The probe defects listed above occurred in the runs on e7eff8b to 4c109ee, each corrected before its result was read. |
+| Section 2 (2026-12-20): what each run executed, compared with CI | The project's regression gate stops at its first failure, and its first check is that the clone's hooks are installed. A fresh clone has none, and CI stands that check down. So in the runs on 77f09aa and f92b645, every run of that gate in a clone (each baseline's, and the 3.10, C-locale and 3.14 gate probes) executed one check of 75. The baselines recorded that one failure as the clone's and read the runs as matching. The run on f92b645 found this, and reran the gate probes with the hooks installed: the 3.14 one then failed where its void run had shown only the baseline's failure (see probe 4's row). |
+| Section 2 (2026-12-20): a run a time limit stopped, rerun | In the run on 5b74ae4, the background job that ran the queued probes reached its two-hour limit and was stopped during the last probe. Its containment then held no process; the probe was rerun alone from its start, and passed. |
+| Probe 4 (2026-12-20): the newest release and pre-release of a range with no upper bound | The project declares `requires-python = ">=3.10"`, and CI ran 3.10 and 3.12. On 3.15.0b4 (the run on 77f09aa), a test's stand-in for a Python without `os.pidfd_open` failed: 3.15's `subprocess` decides at import whether to use it, and the stand-in removed it after that import. On 3.14.6 (the run on f92b645), a test's import guard refused a module that 3.14's `ctypes` imports when a structure is made, and the project's pre-commit gate failed for anyone on Linux with 3.14. Neither showed on the versions CI ran. |
+| Step 2 (2026-12-20): a stand-in compared with the condition it replaces | One test stood in for a lock owner that the sweep under test cannot see. Its stand-in failed the four points in turn: it replaced a function no sweep still called (the run on 77f09aa); it refused reads of `/proc` through `open` and `os` but not through `pathlib` or `os.access` (f92b645); it answered EACCES where a process in another PID namespace answers ENOENT (f92b645); and it then hid all of `/proc`, the sweep's own entries included, where only the owner is missing (5b74ae4). Each time a realistic regression of the sweep passed the test; in the last three, it passed wherever the test's real case, a PID namespace, could not be made, and CI's regression job is such a place. The 3.15 stand-in in probe 4's row missed state taken at import. The probe defects of the runs on 77f09aa to 5b74ae4 are the last two in the list above. |
