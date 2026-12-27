@@ -28,7 +28,8 @@ newtmp() { nt_d=$(mktemp -d "${S:?}/tmp/XXXXXX") && TMPDIR=$nt_d && export TMPDI
 newhome() {  # (newhome && RUN), in ( ): an empty home, for a JVM too, which asks the account for its home, not HOME.
   # XDG_RUNTIME_DIR stays: it leads to services of yours (a rootless Docker), which a run can need. _JAVA_OPTIONS wins
   # over a command's own options and over what a project's CI sets in JAVA_TOOL_OPTIONS, which every JVM reads
-  nh_d=$(mktemp -d "${S:?}/tmp/home.XXXXXX") && unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME &&
+  nh_d=$(mktemp -d "${S:?}/tmp/home.XXXXXX") && unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME GOPATH GOBIN GOMODCACHE \
+    GOCACHE CARGO_HOME CARGO_INSTALL_ROOT GRADLE_USER_HOME &&  # where installs and downloads would still go to yours
     export HOME="$nh_d" XDG_CACHE_HOME="$nh_d/.cache" BT_CACHE="$nh_d/npm-cache" && nh_j="-Duser.home='$nh_d'" &&
     export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }$nh_j" _JAVA_OPTIONS="${_JAVA_OPTIONS:+$_JAVA_OPTIONS }$nh_j"
 }
@@ -204,9 +205,10 @@ each command that the gate calls, and a tool found there that the project neithe
 program that asks the account for its home (ssh, for one; not a JVM, which `newhome` tells the new one, and which says so
 on its standard error, `Picked up ...`: a test that fails on that line, or because it sets `user.home` itself, fails for
 the probe's reason); a project that names a place itself
-(`-Dmaven.repo.local`, or an `_JAVA_OPTIONS` of its own); and a variable that names a place for downloads or builds
-(`CARGO_HOME`, `GOPATH`, `GRADLE_USER_HOME`; `env | grep '=/'` shows them). Unset such a variable or option in the ( ), or
-say in the report that a pass can rest on what is there. The `ls` shows what the run kept in the new home (`.m2`,
+(`-Dmaven.repo.local`, or an `_JAVA_OPTIONS` of its own); and a variable that names a place for installs, downloads or
+builds, other than Go's, Cargo's and Gradle's, which `newhome` unsets (`env | grep '=/'` shows them). Unset such a variable
+or option in the ( ); where no step of the gate installs there, it is enough to say in the report that a pass can rest on
+what is there. The `ls` shows what the run kept in the new home (`.m2`,
 `.gradle`). Where a tool that keeps things at home left nothing there, find the place it used, or say in the report that a
 pass can rest on your own.
 
