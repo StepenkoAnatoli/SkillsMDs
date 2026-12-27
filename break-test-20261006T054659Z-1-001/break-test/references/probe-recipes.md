@@ -30,6 +30,8 @@ newhome() {  # (newhome && RUN), in ( ): an empty home, for a JVM too, which ask
   # over a command's own options and over what a project's CI sets in JAVA_TOOL_OPTIONS, which every JVM reads
   nh_d=$(mktemp -d "${S:?}/tmp/home.XXXXXX") && unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME GOPATH GOBIN GOMODCACHE \
     GOCACHE CARGO_HOME CARGO_INSTALL_ROOT GRADLE_USER_HOME &&  # where installs and downloads would still go to yours
+    PATH="$nh_d/go/bin:$nh_d/.cargo/bin:$nh_d/.local/bin:$PATH" &&  # first: a tool that a step installs is the one that
+    # a later step runs, not your older copy of it
     export HOME="$nh_d" XDG_CACHE_HOME="$nh_d/.cache" BT_CACHE="$nh_d/npm-cache" && nh_j="-Duser.home='$nh_d'" &&
     export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }$nh_j" _JAVA_OPTIONS="${_JAVA_OPTIONS:+$_JAVA_OPTIONS }$nh_j"
 }
@@ -200,8 +202,9 @@ a clone alone in its directory, set up as every clone, but for the steps that ke
 `L="$S/logs/final"` for the final gate. What a run needs of yours from your home, a tool or a git identity, give by a
 variable of its own, set before `newhome` (`RUSTUP_HOME`; `GIT_AUTHOR_NAME` and its like). A tool that
 keeps its runtimes at home, as uv does, can take another one there without failing: the install's log says which. Four
-things still lead to your own: PATH, with the tools in your home (`~/.local/bin`, `~/.cargo/bin`): ask `command -v` for
-each command that the gate calls, and a tool found there that the project neither declares nor installs is a finding; a
+things still lead to your own: PATH, with the tools in your home (`~/.local/bin`, `~/.cargo/bin`), which come after the
+new home's: ask `command -v`, in the ( ), for each command that the gate calls, and a tool found in your home that the
+project neither declares nor installs is a finding; a
 program that asks the account for its home (ssh, for one; not a JVM, which `newhome` tells the new one, and which says so
 on its standard error, `Picked up ...`: a test that fails on that line, or because it sets `user.home` itself, fails for
 the probe's reason); a project that names a place itself
