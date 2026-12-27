@@ -1922,7 +1922,7 @@ out53 = shell("sh", help108 + """mkdir "$S/used" && true > "$S/used/left"; mkclo
               env=dict(s31, GIT_TEMPLATE_DIR=os.path.join(d108, "tpl53")), cwd=s31["S"])[1].splitlines() if len(lay) == 4 else []
 check("session layout: a clone to be alone in its directory is not made in one that is there already, and has no ignore rules of the user's git template (R126-P1-F2, R126-P3-F1)", [l for l in out53 if not l.startswith(("NO CLONE", "mkdir"))] == ["rc 1", "left", "rc 0", "?? x.gen"], str(out53))
 check("text: the final gate is run as the clean-checkout probe was, and compared with it; what an empty home does not reach (R126-P1-F1, FB27-F1)", all(x in flat98 for x in ("as probe 1 ran it, the clone alone in its directory and the home directory empty", "since the final gate is run the same way and compared with it", "the recheck of a fix (section 4, step 6) and the final gate take an empty one",
-      "say in the report that a pass can rest on what is there")) and line52 is not None and "a program that asks the account for its home (ssh, for one; not a JVM" in rec99 and "`CARGO_HOME`, `GOPATH`, `GRADLE_USER_HOME`" in rec99, "")
+      "say in the report that a pass can rest on what is there")) and line52 is not None and "a program that asks the account for its home (ssh, for one; not a JVM" in rec99 and "other than Go's, Cargo's and Gradle's, which `newhome` unsets" in rec99, "")
 hand54 = [b for _, b in blocks if "NO HAND-OFF" in b]
 out54 = []
 for x in ("file", "dir", "hook"):
@@ -1988,9 +1988,9 @@ check("the empty home: a gate that fails leaves its status and the listing, unde
 v63 = [os.path.join(d108, "mine 63"), os.path.join(d108, "conda63"), os.path.join(s31["S"], "own63")]
 for v in v63:
     os.makedirs(os.path.join(v, "bin"), exist_ok=True)
-out63 = [shell("sh", help108 + 'printf "%s\\n" "$PATH" | tr : "\\n" | grep 63; echo "${VIRTUAL_ENV-none} ${CONDA_PREFIX-none} $PIP_REQUIRE_VIRTUALENV"', env=dict({k: v for k, v in s31.items() if k not in ("VIRTUAL_ENV", "CONDA_PREFIX")}, PATH=v63[i] + "/bin:" + v63[1] + "/bin:" + os.environ.get("PATH", os.defpath), VIRTUAL_ENV=v63[i], CONDA_PREFIX=v63[1]), cwd=d108)[1].splitlines() for i in (0, 2)] if len(lay) == 4 else []
+out63 = [shell("sh", help108 + 'printf "%s\\n" "$PATH" | tr : "\\n" | grep -E "(mine |conda|own)63/bin"; echo "${VIRTUAL_ENV-none} ${CONDA_PREFIX-none} $PIP_REQUIRE_VIRTUALENV"', env=dict({k: v for k, v in s31.items() if k not in ("VIRTUAL_ENV", "CONDA_PREFIX")}, PATH=v63[i] + "/bin:" + v63[1] + "/bin:" + os.environ.get("PATH", os.defpath), VIRTUAL_ENV=v63[i], CONDA_PREFIX=v63[1]), cwd=d108)[1].splitlines() for i in (0, 2)] if len(lay) == 4 else []
 check("session layout: an environment of the user's that is active is left out of the shell, one of the run's is not, and pip installs into neither theirs nor the machine's (BT16-H1)", [sorted(l.replace(d108, "D") for l in o) for o in out63] == [sorted(["none none 1", "LEFT OUT of this shell: D/mine 63", "LEFT OUT of this shell: D/conda63"]), sorted([(v63[2] + "/bin").replace(d108, "D"), (v63[2] + " none 1").replace(d108, "D"), "LEFT OUT of this shell: D/conda63"])], str(out63))
-inst64 = [l for l in ([b for _, b in blocks if "step install   npm ci" in b] + [""])[0].splitlines() if l.startswith("step install")]
+inst64 = [re.sub(r"\s+# .*", "", l) for l in ([b for _, b in blocks if "step install   npm ci" in b] + [""])[0].splitlines() if l.startswith("step install")]
 out64 = shell("sh", FRESH + "step() { echo \"$5\"; }; L=/l/a\n" + (inst64[0] if inst64 else "") + "\nfor i in 1 2; do (newhome && " + (inst64[0] if inst64 else "true") + "); done", env=s31, cwd=d108)[1].splitlines()
 check("the gate script: with an empty home its install has a new cache each time, else the run's (BT16-H4)", len(out64) == 3 and out64[0] == "/l/a/../npm-cache" and len(set(out64)) == 3 and all(re.fullmatch(re.escape(s31["S"]) + "/tmp/home[.][^/]+/npm-cache", l) for l in out64[1:]), str(out64))
 venv65 = re.findall(r"(?ms)^shim_venv[(][)] [{]\n.*?^}\n", text["references/probe-recipes.md"])
@@ -2000,6 +2000,11 @@ out65 = shell("sh", 'mkdir s65; for c in one two; do mkdir -p c65/$c/src && echo
 check("the shim's environment: made again in another clone, it sees that clone's code and not the first one's (BT16-H3)", None if "venv" in out65 else out65 == ["one", "two"], "python3 here makes no virtual environment" if "venv" in out65 else str(out65))
 check("text: a gate that installs into the home runs with an empty one, the tools at home that PATH still gives, the shim's environment made in each clone (BT16-H2, BT16-H3, BT16-H5)", "run every gate that has such a step with an empty home directory (the recipe's `newhome`), the baseline's and each fix's too" in flat98 and "Four things still lead to your own: PATH, with the tools in your home" in rec99
       and "once per session" not in rec99 and rec99.count("# each time, in the clone the test runs in") == 2, "")
+places66 = "GOPATH GOBIN GOMODCACHE GOCACHE CARGO_HOME CARGO_INSTALL_ROOT GRADLE_USER_HOME".split()
+out66 = shell("sh", FRESH + "(newhome && env) > in66; env > after66", env=dict(s31, RUSTUP_HOME="/mine/rustup", **{x: "/mine/" + x for x in places66}), cwd=d108)
+in66, after66 = (read_text(os.path.join(d108, f)) if os.path.isfile(os.path.join(d108, f)) else "" for f in ("in66", "after66"))
+check("the empty home: Go's, Cargo's and Gradle's own variables do not lead back to the user's, and a gate that installs into the home never runs with the user's (FB34-F1)", re.findall("(?m)^([A-Z_]+)=/mine/", in66) == ["RUSTUP_HOME"] and len(re.findall("(?m)^[A-Z_]+=/mine/", after66)) == 8
+      and "where no step of the gate installs there, it is enough to say in the report" in rec99 and "but not a gate that installs into the home, section 0, item 7: leave that step out, and say so" in flat98, f"{out66} {re.findall('(?m)^.*=/mine/.*', in66)}")
 rec23 = re.findall(r"(?ms)^```bash\n(RUN=baseline.*?)^```", text["references/probe-recipes.md"])
 os.makedirs(os.path.join(d108, "s25", "venv-recorder", "bin"))
 write_text(os.path.join(d108, "s25", "startup_check.py"), "")
