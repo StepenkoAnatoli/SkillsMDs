@@ -154,11 +154,11 @@ fresh() {  # fresh && RUN, before each run of tests or generators but the gate s
         awk 'NR <= 40; END { if (NR > 40) print NR - 40, "more directories: read the file" }'; } >&2
   else true > "$fr_m" && sleep 1; fi && newtmp  # the sleep: file times can be coarse, and only what is newer is named
 }
-renewed() (  # names each login of yours that a step in the box renewed, by the file that has the new one. Many services take
-  # a refresh token once: the one in your home is dead then
+renewed() (  # names each file of the layer that has a refresh token, is newer than your home's and differs from it: a login
+  # of yours that a step in the box renewed. Many services take such a token once: the one in your home is dead then
   cd "$S/home-layer/up" 2> /dev/null || exit 0
   grep -rilE 'refresh[-_ ]?token' . 2> /dev/null | while IFS= read -r re_f; do
-    [ ! -f "$HOME/$re_f" ] || cmp -s "$re_f" "$HOME/$re_f" || echo "RENEWED IN THE BOX: $PWD/${re_f#./}"; done
+    [ ! "$re_f" -nt "$HOME/$re_f" ] || [ ! -f "$HOME/$re_f" ] || cmp -s "$re_f" "$HOME/$re_f" || echo "RENEWED IN THE BOX: $PWD/${re_f#./}"; done
 )
 outside() (  # what is new or changed since the run began, by anyone, at places that no clone, TMPDIR or HOME replaces: files
   # and directories, three levels deep. What find says it cannot read was not looked at
@@ -199,6 +199,8 @@ settle() (  # settle DIR: a clone, at the commit it is for, made safe to set up:
   cd "$1" && { ! git config core.hooksPath > /dev/null ||  # a global hooks directory is the checkout's too: its own instead
     git config core.hooksPath "$(git rev-parse --absolute-git-dir)/hooks"; } &&
   [ ! -e "$(git rev-parse --git-path objects/info/alternates)" ] && leadsout . && yours &&
+  { [ ! -d .git/lfs ] || find .git/lfs -type f -links +1 -exec sh -c 'for f; do cp -p "$f" "$f.own" && mv -f "$f.own" "$f" ||
+    exit 1; done' sh {} +; } &&  # git-lfs hard-links what it takes from the checkout's store: a write here would be one there
   git remote set-url --push origin no-push &&  # a push from here must not reach the checkout, or the host
   git rev-parse --show-toplevel > .git/break-test-clone  # the mark that the gate and `fresh` ask for: no checkout has it
 )
@@ -270,7 +272,8 @@ call): a step that needs one is not run, and the report says so; and root's file
 or permissions`): this leaves those out, `export GIT_SSH_COMMAND="ssh -F $([ -e ~/.ssh/config ] && echo ~/.ssh/config || echo none)"`.
 `$S/home-layer` takes a copy of each file of your home that a run changes or only touches, a whole Go build cache for one:
 keep `$S` off a small tmpfs. A login of yours that a step renews is renewed there too, and yours can be dead by then: a step
-that uses one (a cloud's or a host's command-line tool) is run only with the user's yes, or with an empty home (`newhome`).
+that uses one (a cloud's or a host's command-line tool) is run only with the user's yes, or with an empty home (`newhome`),
+and not with your home where `boxed true` says that it is READ-ONLY: the new login would be kept nowhere.
 A service that listens at a socket three or more directories down in your home is not reached (git's credential cache).
 
 `NO BOX` comes where the system gives no mount namespace (macOS, most containers, a Linux that restricts them). Then
@@ -353,8 +356,8 @@ mkclone clone-fix && cd "$S/clone-fix" && git switch -q -c "$B" && git log -1 --
 
 Commit there in the box too, `boxed git commit -m "..."`: a commit runs the hooks that the clone's setup can have put there.
 So can `revert`, `switch`, `checkout`, `merge`, `rebase` and `bisect`: in a clone that is set up, each of them goes in the box.
-Where a fix changes a file that git-lfs keeps, no fetch and no bundle carries its content: after the commit and before the
-`recheck`, `git -C "$S/clone-fix" lfs push "file://$CHECKOUT" "$B"` puts it into the checkout's store, and nothing else there.
+A fix that changes a file which git-lfs keeps is not made: no fetch, bundle or `recheck` carries its content. It is reported,
+with the changed file beside the report.
 
 A later shell goes back to that clone with `cd`, not with `mkclone`. What earlier runs left can let a fix's repro
 pass: in the clone, beside it, or in your home directory. So once the fix is committed there, `recheck "$S/clone-fix"`
@@ -433,11 +436,13 @@ find "$CHECKOUT/" -name .git -prune -o -cnewer "$S/started" -print0 | tr '\n\000
 gitown > "$S/git-end"; diff "$S/git-was" "$S/git-end"  # < as it was, > as it is; nothing where nothing changed
 ! grep '^INCOMPLETE: ' "$S/git-was" "$S/git-end"  # one of these: not everything was compared, and the report says so
 xargs -0 sh -c 'for f; do [ -e "$f" ] || [ -L "$f" ] || printf "GONE: %s\000" "$f"; done' sh < "$S/names" | tr '\n\000' '?\n'
-renewed  # each file that it names is a login of the user's
+renewed  # and again before `$S/home-layer` is removed, where a box was open since
 ```
 
 Show the user what `renewed` names before `$S/home-layer` is removed: with their yes copy each file over their own (`cp`, which
-keeps the mode of theirs), or they log in again. With no answer, leave `$S/home-layer` where it is, and say so in the report.
+keeps the mode of theirs), or they log in again. It does not know every login: after a step that used one with the user's yes,
+`$S/home-layer` stays, whatever `renewed` prints, until they say that the tool still knows them. With no answer, leave it where
+it is, and say so in the report.
 
 ## The declared toolchain, installed session-locally
 
