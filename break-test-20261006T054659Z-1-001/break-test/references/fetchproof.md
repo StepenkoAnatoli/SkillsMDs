@@ -59,7 +59,7 @@ The ledger is a dotfile and must travel with the corpus:
 
 ```sh
 cd "${S:?}/clone-fix" && git add docs/research/<project>/ && git add -f docs/research/<project>/research/raw/.fetches.jsonl &&
-  git commit -m "research: <topic>"
+  git -c core.hooksPath=/dev/null commit -m "research: <topic>"  # without the hooks that the clone's setup can have put there
 ```
 
 Commit the corpus before the report commit that cites its `E-nn` rows.
