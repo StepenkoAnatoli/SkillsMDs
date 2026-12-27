@@ -1537,13 +1537,13 @@ if len(lay) == 4 and len(pin) == 2 and "owned() (" in lay[0]:
           len(said) == 5 and said[0] == f"the final gate runs on {said[2]}" and said[2] != base108 and said[1] == "rc 0"
           and said[3:] == ["rc 1", "NO FINAL CLONE of none"] and pulled == [said[2]], str(said))
     shell("sh", "sleep 0.05; echo KEY=test > .env; echo made > made; rm loose", cwd=os.path.join(d108, "co"))
-    late = [shell("sh", help108 + f"CHECKOUT={os.path.join(d108, c)}\n" + (found_by_time[0] if found_by_time else "false"), env=envp, cwd=d108)[1].replace("GONE: ", "GONE:").split() for c in ("co", "link")]
+    late = [shell("sh", help108 + f"BT_BOX=; CHECKOUT={os.path.join(d108, c)}\n" + (found_by_time[0] if found_by_time else "false"), env=envp, cwd=d108)[1].replace("GONE: ", "GONE:").split() for c in ("co", "link")]
     check("session layout: what changed in the checkout is found by time, ignored files too, and what did not is not named (BT9-H9)",
           {os.path.relpath(p, os.path.join(d108, "co")) for p in late[0] if not p.startswith("GONE:")} == {".", ".env", "made", "scripts", "scripts/x.mjs", "gone"}, str(late))
     shell("sh", "mkdir s7; touch 'co/two\nlines'; ln -s /nowhere co/dangling", cwd=d108)
     env7 = dict(envp, S=os.path.join(d108, "s7"), CHECKOUT=os.path.join(d108, "link"))
     shell("sh", help108 + "sleep 0.05; rm link/made 'link/two\nlines'; echo again > link/.env", env=env7, cwd=d108)
-    via = shell("sh", help108 + (found_by_time[0] if found_by_time else "false"), env=env7, cwd=d108)[1].replace("GONE: ", "GONE:").split()
+    via = shell("sh", help108 + "BT_BOX=\n" + (found_by_time[0] if found_by_time else "false"), env=env7, cwd=d108)[1].replace("GONE: ", "GONE:").split()
     check("session layout: a file that is gone is named, and a checkout reached through a link is looked at (R108-P1-F2, R108-P2-F2, FB9-F2, R109-P1-F1, R109-P2-F1)",
           [p for p in late[0] if p.startswith("GONE:")] == ["GONE:" + os.path.join(d108, "co", "loose")]
           and sorted(p.replace(os.path.join(d108, "link"), "") for p in via) == ["/", "/.env", "GONE:/made", "GONE:/two?lines"], f"{late} {via}")
@@ -1565,11 +1565,11 @@ if len(lay) == 4 and len(pin) == 2 and "owned() (" in lay[0]:
     env11 = dict(env3, S=os.path.join(d108, "s11"), CHECKOUT=os.path.join(d108, "co"), B="break-test/hk", HEAD_SHA=shell("sh", "mkdir s11; git -C co rev-parse HEAD", cwd=d108)[1].strip())
     shell("sh", "echo > .git/hooks/pre-rebase; chmod -x .git/hooks/pre-rebase; ln -s nowhere .git/hooks/broken", cwd=os.path.join(d108, "co"))
     hk, handed = [], shell("sh", help108 + "sleep 0.05\n" + lay[1] + f"echo k > k && git add k && {GITU} commit -q --no-verify -m k &&\n" + lay[2] + 'echo "rc $?"', env=env11, cwd=d108)[1]
-    tz = shell("sh", "export TZ=Pacific/Kiritimati TIME_STYLE=long-iso\n" + help108 + (found_by_time[0] if found_by_time else "false"), env=env11, cwd=d108)[1]
+    tz = shell("sh", "export TZ=Pacific/Kiritimati TIME_STYLE=long-iso\n" + help108 + "BT_BOX=\n" + (found_by_time[0] if found_by_time else "false"), env=env11, cwd=d108)[1]
     for body in ("true", "rm .git/hooks/broken", "ln -s nowhere .git/hooks/broken; echo > .git/hooks/post-merge; git config core.hooksPath .husky; rm .git/hooks/commit-msg",
                  "chmod +x .git/hooks/pre-rebase", "git config --unset core.hooksPath; mv .git/hooks ../hk; ln -s ../../hk .git/hooks; echo x >> ../hk/post-merge"):
         shell("sh", body, cwd=os.path.join(d108, "co"))
-        hk.append(sorted({f"{l[0]}{l.split()[1]}" for l in shell("sh", help108 + (found_by_time[0] if found_by_time else "false"), env=env11, cwd=d108)[1].splitlines() if l[:2] in ("< ", "> ")}))
+        hk.append(sorted({f"{l[0]}{l.split()[1]}" for l in shell("sh", help108 + "BT_BOX=\n" + (found_by_time[0] if found_by_time else "false"), env=env11, cwd=d108)[1].splitlines() if l[:2] in ("< ", "> ")}))
     os.makedirs(os.path.join(d108, "cdp", ".git"))
     write_text(os.path.join(d108, "cdp", ".git", "config"), "x")
     odd = shell("sh", f"export CDPATH={d108}/cdp\n" + help108 + 'gitown | grep -c hooks; git init -q "$S/bare"; mkdir "$S/kept"; mv "$S/bare/.git/hooks" "$S/bare/.git/config" "$S/kept/"; CHECKOUT="$S/bare"; gitown; echo "rc $?"', env=env11, cwd=d108)[1].splitlines()
@@ -1583,7 +1583,7 @@ if len(lay) == 4 and len(pin) == 2 and "owned() (" in lay[0]:
         shell("sh", before, cwd=os.path.join(d108, "co"))
         shell("sh", help108 + ":", env=env12, cwd=d108)
         shell("sh", after, cwd=os.path.join(d108, "co"))
-        out = shell("sh", help108 + (found_by_time[0] if found_by_time else "false"), env=env12, cwd=d108)[1].splitlines()
+        out = shell("sh", help108 + "BT_BOX=\n" + (found_by_time[0] if found_by_time else "false"), env=env12, cwd=d108)[1].splitlines()
         more15.append(sorted(f"{l[0]}{l.split()[1]}" for l in out if l[:2] in ("< ", "> ")) + [l.rsplit("/", 1)[-1] for l in out if ":INCOMPLETE: " in l])
     check("session layout: a hook or a setting put into the checkout's .git during the run, gone from it, of another mode, or a link to nothing, is named, and none in an honest run, nor after a change of time zone; one not read is said, the rest compared; CDPATH, or nothing to list, changes nothing (BT10-H8, R111-P1-F2, R111-P2-F2, FB12-F4, FB13-F4, R112-P1-F1, R112-P2-F1, R113-P1-F1, R113-P1-F2, R113-P2-F1, R113-P2-F2, FB14-F1, R114-P1-F1, R114-P2-F1, FB15-F1..F3, FB16-F3, R115-P1-F1, R115-P2-F1)",
           "rc 0" in handed.splitlines() and hk[0] == [] and not re.search("(?m)^[<>] ", tz) and hk[1] == ["<hooks/broken"] and hk[2] == ["<config", "<hooks/commit-msg", ">config", ">hooks/post-merge"]
@@ -2272,7 +2272,7 @@ out110 = shell("sh", "mkclone() { git init -q \"$S/$1\"; }; mkdir -p \"$S\" && g
 check("the clone that the fixes go on: its commits are not signed with the user's key, whatever their configuration says (BT20-H8)", out110[0] == 0 and out110[1].splitlines()[-1:] == ["1 U N"], f"{len(fix110)} {out110}")
 check("text: git-lfs content, a deep socket, a check that reads the whole tree, the layer before it is removed (BT20-H2, H3, H7, H9)", "A fix that changes a file which git-lfs keeps is not made: no fetch, bundle or `recheck` carries its content." in rec99
       and "A service that listens at a socket three or more directories down in your home is not reached (git's credential cache)." in rec99
-      and "is run only with the user's yes, or with an empty home (`newhome`), and not" in rec99 and "With no answer, leave it where it is, and say so in the report." in rec99
+      and "With no answer, leave `$S/home-layer` where it is, and say so in the report." in rec99
       and "is run on that last commit too, since those two came after the final gate." in flat98 and "can have the only valid copy of a login of the user's: it stays until what the recipe says of `renewed` (\"Session layout\") is done." in flat98, "not in the text")
 old111 = """mkdir -p "$HOME/.t" && echo '{"refresh_token":"A"}' > "$HOME/.t/c"; boxed sh -c ': >> "$HOME/.t/c"'; sleep 0.1; echo '{"refresh_token":"B"}' > "$HOME/.t/c"; cat "$S/home-layer/up/.t/c"; renewed; boxed sh -c 'echo "{\\"refresh_token\\":\\"C\\"}" > "$HOME/.t/c"'; renewed"""
 got111 = in82("old111", old111) if BOXES else None
@@ -2280,9 +2280,15 @@ check("session layout: renewed does not name a copy that is older than the user'
 lfs112 = shell("sh", """git init -q lfs112 && cd lfs112 && git remote add origin /x && mkdir -p .git/lfs/objects/aa ../store112 && echo one > ../store112/o && ln ../store112/o .git/lfs/objects/aa/o && echo own > .git/lfs/objects/aa/p &&
 """ + help108 + """settle "$PWD"; echo "rc $?"; echo two >> .git/lfs/objects/aa/o; cat ../store112/o .git/lfs/objects/aa/o .git/lfs/objects/aa/p; ls .git/lfs/objects/aa; find .git/lfs -links +1 -type f""", env=dict(s31, **OWNGIT), cwd=d108)
 check("session layout: a clone shares no file with the checkout's git-lfs store (BT21-H5)", [l for l in lfs112[1].splitlines() if not l.startswith(("LEFT OUT", "UNSET"))][-7:] == ["rc 0", "one", "one", "two", "own", "o", "p"], str(lfs112))
-check("text: when the layer over the home stays, a step that uses a login where the home is read-only, a fix to a git-lfs file (BT21-H2, H3, H4, H7)", "`$S/home-layer` stays, whatever `renewed` prints, until they say that the tool still knows them." in rec99
-      and "not with your home where `boxed true` says that it is READ-ONLY: the new login would be kept nowhere." in rec99
+check("text: when the layer over the home stays, a step that uses a login where the home is read-only, a fix to a git-lfs file (BT21-H2, H3, H4, H7)", "A login of yours that a step renews is renewed there alone, or nowhere where the box cannot write its file, and yours can be dead by then." in rec99
       and "renewed # and again before `$S/home-layer` is removed, where a box was open since" in rec99 and "It is reported, with the changed file beside the report." in rec99, "not in the text")
+got113 = in82("in113", """mkdir -p "$HOME/.t" && echo '{"refresh_token":"A"}' > "$HOME/.t/c" && sleep 0.1; boxed sh -c 'echo "{\\"refresh_token\\":\\"B\\"}" > "$HOME/.t/c"'; echo 'renewed; echo "rc $?"' | boxed 2>&1; renewed; BT_BOX=agreed; renewed""") if BOXES else None
+check("session layout: renewed says so where it is run in the box, and does not answer with nothing (BT22-H1)", None if got113 is None else got113 == ["NOT LOOKED AT: in the box your home has the layer's files. Run renewed outside it", "rc 1"] + ["RENEWED IN THE BOX: T/s/home-layer/up/.t/c"] * 2, none82 if got113 is None else str(got113))
+reg114 = re.search(r"`git config --local --get-regexp '([^']+)'` there prints it", rec99)
+check("text: no step that uses a login that renews itself is run with the user's home, no file is copied over theirs, and a clone's own filter runs in the box (BT22-H2, H3, H4)", "So no step that uses such a login (a cloud's or a host's command-line tool) is run with your home: it gets an empty one (`newhome`) and a login that the user makes for the run, or it is not run, and the report says so." in rec99
+      and "never copy the file over theirs, which can have a newer login than it, or other settings." in rec99 and "`renewed` names what a step renewed all the same; it does not know every login." in rec99
+      and reg114 is not None and all(re.search(reg114[1], k) for k in ("filter.nbstripout.clean", "include.path", "includeif.gitdir:/x.path", "core.fsmonitor")) and not re.search(reg114[1], "core.hookspath")
+      and "so does every git command that reads the clone's files: `add`, `status`, `diff`, `reset`, and `recheck`." in rec99, "not in the text")
 os.makedirs(os.path.join(d108, "none80"))
 write_text(os.path.join(d108, "none80", "unshare"), "#!/bin/sh\necho not permitted >&2\nexit 1\n")
 os.chmod(os.path.join(d108, "none80", "unshare"), 0o755)
