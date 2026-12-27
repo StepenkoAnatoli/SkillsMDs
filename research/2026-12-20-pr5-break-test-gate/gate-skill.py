@@ -2005,6 +2005,13 @@ out66 = shell("sh", FRESH + "(newhome && env) > in66; env > after66", env=dict(s
 in66, after66 = (read_text(os.path.join(d108, f)) if os.path.isfile(os.path.join(d108, f)) else "" for f in ("in66", "after66"))
 check("the empty home: Go's, Cargo's and Gradle's own variables do not lead back to the user's, and a gate that installs into the home never runs with the user's (FB34-F1)", re.findall("(?m)^([A-Z_]+)=/mine/", in66) == ["RUSTUP_HOME"] and len(re.findall("(?m)^[A-Z_]+=/mine/", after66)) == 8
       and "where no step of the gate installs there, it is enough to say in the report" in rec99 and "but not a gate that installs into the home, section 0, item 7: leave that step out, and say so" in flat98, f"{out66} {re.findall('(?m)^.*=/mine/.*', in66)}")
+for d in ("old67/bin", "s67/tmp"):
+    os.makedirs(os.path.join(d108, d), exist_ok=True)
+write_text(os.path.join(d108, "old67", "bin", "tool67"), "#!/bin/sh\necho older\n")
+os.chmod(os.path.join(d108, "old67", "bin", "tool67"), 0o755)
+out67 = shell("sh", FRESH + """for d in go/bin .cargo/bin .local/bin; do (newhome && mkdir -p "$HOME/$d" && printf '#!/bin/sh\\necho head\\n' > "$HOME/$d/tool67" && chmod +x "$HOME/$d/tool67" && tool67); done; (newhome && tool67); tool67""",
+              env=dict(s31, S=os.path.join(d108, "s67"), PATH=os.path.join(d108, "old67", "bin") + ":" + os.environ.get("PATH", os.defpath)), cwd=d108)[1].split()
+check("the empty home: a tool that a step of the gate installs there is the one that a later step runs, not the user's older copy (FB35-F1)", out67 == ["head"] * 3 + ["older"] * 2 and "which come after the new home's: ask `command -v`, in the ( )," in rec99, str(out67))
 rec23 = re.findall(r"(?ms)^```bash\n(RUN=baseline.*?)^```", text["references/probe-recipes.md"])
 os.makedirs(os.path.join(d108, "s25", "venv-recorder", "bin"))
 write_text(os.path.join(d108, "s25", "startup_check.py"), "")
