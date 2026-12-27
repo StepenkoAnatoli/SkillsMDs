@@ -2207,6 +2207,49 @@ check("text: hooks of every git command in a clone, a property that names a daem
       and "Where that prints a line, build nothing until the user has ended those daemons" in rec99 and "not with `kill` and that number, which can name another process by then." in rec99
       and "a program that needs its set-uid bit (`sudo`; `newuidmap`, which rootless Podman and Buildah call): a step that needs one is not run, and the report says so;" in rec99
       and '`git -C "$S/clone-probe" remote set-url origin https://github.com/OWNER/REPO` (pushes stay closed).' in rec99 and "a `--require` in `NODE_OPTIONS`, say): a clone would run its code." in rec99, "not in the text")
+got102 = [in82("bash102" + str(u), """printf '%s\\n' 'false &> "$TMPDIR/o"; echo "rc $?"; if [[ a = a ]]; then echo yes; fi; set -o pipefail; false | true; echo "rc $?"' | boxed""", user=u) for u in (False, True)] if BOXES and shutil_which("bash") else None
+check("the box: a script on its input is bash's, so that a failing run whose output goes to a file with &> is not read as passed (BT19-H2)", None if got102 is None else got102 == [["rc 1", "yes", "rc 1"]] * 2, (none82 + ", or no bash") if got102 is None else str(got102))
+os.makedirs(os.path.join(d108, "find103"))
+write_text(os.path.join(d108, "find103", "find"), "#!/bin/sh\nfor a; do [ \"$a\" != -cnewer ] || { echo 'find: unrecognized: -cnewer' >&2; exit 1; }; done\nexec " + (shutil_which("find") or "false") + " \"$@\"\n")
+os.chmod(os.path.join(d108, "find103", "find"), 0o755)
+out103 = shell("sh", help108 + "echo READ", env=dict(s31, PATH=os.path.join(d108, "find103") + ":" + os.environ.get("PATH", os.defpath)), cwd=d108)
+got103 = in82("noexec103", """unshare -m sh -c 'mount -t tmpfs -o noexec none "$S/tmp" && mkdir "$S/tmp/s" && sed "s#^S=[^#]*#S=\\"$S/tmp/s\\" CHECKOUT=\\"$CHECKOUT\\"  #" "$S/layout.sh" > "$S/tmp/s/layout.sh" && S="$S/tmp/s" && export S && . "$S/layout.sh"; echo "rc $?"' """) if BOXES and os.getuid() == 0 else None
+check("session layout: a find that lacks -cnewer, and a scratch directory where nothing can be executed, stop it, each with its reason (BT19-H5, BT19-H11)", out103[0] == 1 and "NO LAYOUT: this find has no -cnewer or no -samefile, as BusyBox's has not." in out103[1] and "READ" not in out103[1].split("\n") and (got103 is None or (len(got103) == 2 and "rc 1" in got103 and any(l.startswith("NO LAYOUT: no file in ") for l in got103))), f"{out103} {got103}")
+cd104 = {"bash": """cd() { builtin cd "$@" && echo "now in $PWD"; }; f() { builtin cd "$@" && echo "now in $PWD"; }; [ -z "$ALIAS" ] || { unset -f cd; shopt -s expand_aliases; }
+[ -z "$ALIAS" ] || alias cd=f
+""", "zsh": "chpwd() { ls / }; chpwd_functions=(chpwd)\n"}
+out104 = {}
+write_text(os.path.join(d108, "lay104.sh"), help108)
+for sh104, set104 in cd104.items():
+    exe104 = shutil_which(sh104) or (os.environ.get("BT_ZSH") if sh104 == "zsh" else None)
+    for alias104 in ("", "y") if exe104 and sh104 == "bash" else ("",) if exe104 else ():
+        out104[sh104 + alias104] = shell(exe104, set104 + '. "$LAY104"; echo "rc $? $S $cor"\ncd / && echo done', env=dict(s31, ALIAS=alias104, LAY104=os.path.join(d108, "lay104.sh")), cwd=d108)[1].strip().splitlines()
+want104 = [f"rc 0 {os.path.realpath(s31['S'])} {os.path.realpath(s31['CHECKOUT'])}", "done"]
+check("session layout: a cd of the user's that prints is not read as a path (BT19-H10)", None if not out104 else all([l for l in o if not l.startswith(("LEFT OUT", "UNSET"))] == want104 for o in out104.values()), str(out104) if out104 else "neither bash nor zsh here")
+re105 = text["references/probe-recipes.md"]
+re105 = re105[re105.index("# $S/reuse.py MODE"):]
+re105 = re105[:re105.index("\n```")] + "\n"
+sent105 = "    os.killpg(old_id, signal.SIGTERM)"
+assert re105.count(sent105) == 1
+got105 = {}
+for name105, body105 in (("sends", sent105), ("refuses", '    if os.path.exists(f"/proc/{old_id}"):\n        raise RuntimeError("stale id refused")')):
+    write_text(os.path.join(d108, name105 + "105.py"), re105.replace(sent105, body105))
+    for mode105 in ("reuse", "control"):
+        got105[name105, mode105] = shell("sh", f"unshare --user --map-root-user --pid --fork --mount-proc python3 -I {os.path.join(d108, name105 + '105.py')} {mode105} 2>&1", cwd=d108)
+can105 = got105["sends", "control"][0] == 0 and hasattr(os, "pidfd_open")
+check("reuse.py: a refusal of the code under test is not reported as a signal that arrived, and one that arrived is (BT19-H4)", None if not can105 else [v[0] for v in got105.values()] == [1, 0, 0, 0] and "the code under test: RuntimeError | reached the replacement: []" in got105["refuses", "reuse"][1], "no user namespaces, or no pidfd_open, here" if not can105 else str(got105))
+gate106 = text["references/probe-recipes.md"]
+gate106 = gate106[gate106.index("## A gate script"):]
+gate106 = gate106[gate106.index("```sh\n") + 6:]
+gate106 = re.sub("(?ms)^step install .*?^say .### gate rc", "step test false &> $L/my.log\nsay \"### gate rc", gate106[:gate106.index("\n```")] + "\n", count=1)
+write_text(os.path.join(d108, "gate106.sh"), gate106)
+shell("sh", "git init -q gate106 && cd gate106 && git -c user.name=U -c user.email=u@u -c commit.gpgsign=false commit -q --allow-empty -m 1 && pwd -P > .git/break-test-clone", env=dict(os.environ, **OWNGIT), cwd=d108)
+out106 = shell("sh", 'sh "$G"; echo "rc $?"; grep "gate rc" "$L/gate.log"', env=dict(s31, G=os.path.join(d108, "gate106.sh"), L=os.path.join(d108, "gate106-log")), cwd=os.path.join(d108, "gate106")) if shutil_which("bash") else None
+log106 = read_text(os.path.join(d108, "gate106-log", "gate.log")).splitlines() if out106 else []
+check("the gate script: a failing step whose output goes to a file with &> fails the gate, though sh starts the script (BT19-H2)", None if out106 is None else "rc 1" in out106[1].splitlines() and log106[-3:] == ["### test: false", "### test rc=1", "### gate rc=1"], "no bash here" if out106 is None else f"{out106} {log106}")
+check("text: what boxed does not do without a box, the offline probe's uid, a stopped replacement (BT19-H1, H3, H7)", "`boxed` only starts RUN then: it neither ends what a run leaves nor keeps two runs apart. Section 2 of SKILL.md says what a run without a containment needs." in rec99
+      and "run what fails or is skipped here alone again under `unshare -r`, which leaves the network. What stays is this probe's own." in rec99
+      and "one that is stopped gives no report (exit 4)." in rec99, "not in the text")
 os.makedirs(os.path.join(d108, "none80"))
 write_text(os.path.join(d108, "none80", "unshare"), "#!/bin/sh\necho not permitted >&2\nexit 1\n")
 os.chmod(os.path.join(d108, "none80", "unshare"), 0o755)
