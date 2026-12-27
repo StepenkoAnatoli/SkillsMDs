@@ -38,8 +38,9 @@ for ve in "${VIRTUAL_ENV-}" "${CONDA_PREFIX-}"; do [ -z "$ve" ] || own "$ve" || 
   PATH=$(printf '%s\n' "$PATH" | tr : '\n' | grep -vxF "$ve/bin" | paste -sd : -); echo "LEFT OUT of this shell: $ve" >&2
   if [ "$ve" = "${VIRTUAL_ENV-}" ]; then unset VIRTUAL_ENV; else unset CONDA_PREFIX CONDA_SHLVL CONDA_DEFAULT_ENV CONDA_PROMPT_MODIFIER; fi; }; done
 export PIP_REQUIRE_VIRTUALENV=1  # so that pip, with no environment, stops, and does not install into the machine's Python
-for ve in UV_PROJECT_ENVIRONMENT UV_SYSTEM_PYTHON UV_PYTHON CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR CARGO_BUILD_BUILD_DIR; do
-  # one place for all your checkouts: a clone's install or build would go into yours, and Cargo would take one clone's
+for ve in BASH_ENV UV_PROJECT_ENVIRONMENT UV_SYSTEM_PYTHON UV_PYTHON CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR CARGO_BUILD_BUILD_DIR; do
+  # BASH_ENV: each bash that a run starts reads that file first, and it can put an environment of yours back. The others give
+  # one place to all your checkouts: a clone's install or build would go into yours, and Cargo would take one clone's
   # build for another's, or for your own. UV_PYTHON stays where it is a version or a name, not a path
   eval "vp=\${$ve-}"; case $ve,$vp in *,) continue ;; UV_PYTHON,*/*) ;; UV_PYTHON,*) continue ;; esac
   own "$vp" || { unset "$ve"; echo "UNSET in this shell: $ve=$vp" >&2; }; done
@@ -53,7 +54,7 @@ vq=$PATH:; PATH=; vg=; while [ -n "$vq" ]; do vp=${vq%%:*}; vq=${vq#*:}
   [ -n "$vg" ] || { vg="pip pip3"; PATH=$PATH:$S/guard; }  # before all that stays of yours
   for ve in "$vp"/pip[0-9]*; do [ ! -e "$ve" ] || vg="$vg ${ve##*/}"; done; PATH=$PATH:$vp; done; PATH=${PATH#:}
 for vp in $vg; do [ -x "$S/guard/$vp" ] || {  # a pip that is not the clone's own can be a link into an environment of yours
-  printf '%s\n' '#!/bin/sh' 'echo "NO PIP HERE: the clone has no environment, or one without pip, or its bin is not first on PATH. The next pip would write elsewhere: nothing was run" >&2; exit 3' > "$S/guard/$vp" && chmod +x "$S/guard/$vp" && [ -x "$S/guard/$vp" ]; } ||
+  printf '%s\n' '#!/bin/sh' 'echo "NO PIP HERE: the clone has no environment, or one without pip, or its bin is not first on PATH. The next pip would write elsewhere: nothing was run" >&2; exit 3' > "$S/guard/$vp" && chmod +x "$S/guard/$vp" && { "$S/guard/$vp" 2> /dev/null; [ "$?" = 3 ]; }; } ||
   { echo "NO LAYOUT: no file in $S can be executed (a noexec mount?): take another place for it" >&2; return 1 2> /dev/null || exit 1; }; done
 find "$S/guard" -prune -cnewer "$S/guard" -samefile "$S" > /dev/null 2>&1 || {  # what shows what a run changed
   echo "NO LAYOUT: this find has no -cnewer or no -samefile, as BusyBox's has not. With the user's yes, install GNU's (Alpine: findutils; and for the box, util-linux)" >&2; return 1 2> /dev/null || exit 1; }
@@ -153,6 +154,12 @@ fresh() {  # fresh && RUN, before each run of tests or generators but the gate s
         awk 'NR <= 40; END { if (NR > 40) print NR - 40, "more directories: read the file" }'; } >&2
   else true > "$fr_m" && sleep 1; fi && newtmp  # the sleep: file times can be coarse, and only what is newer is named
 }
+renewed() (  # names each login of yours that a step in the box renewed, by the file that has the new one. Many services take
+  # a refresh token once: the one in your home is dead then
+  cd "$S/home-layer/up" 2> /dev/null || exit 0
+  grep -rilE 'refresh[-_ ]?token' . 2> /dev/null | while IFS= read -r re_f; do
+    [ ! -f "$HOME/$re_f" ] || cmp -s "$re_f" "$HOME/$re_f" || echo "RENEWED IN THE BOX: $PWD/${re_f#./}"; done
+)
 outside() (  # what is new or changed since the run began, by anyone, at places that no clone, TMPDIR or HOME replaces: files
   # and directories, three levels deep. What find says it cannot read was not looked at
   [ -e "$S/started" ] || { echo "NOT LOOKED AT: $S/started is not there" >&2; exit 1; }
@@ -262,7 +269,9 @@ and, for an ordinary user, a program that needs its set-uid bit (`sudo`; `newuid
 call): a step that needs one is not run, and the report says so; and root's files shown as nobody's, on which `ssh` can refuse the system's own settings (`Bad owner
 or permissions`): this leaves those out, `export GIT_SSH_COMMAND="ssh -F $([ -e ~/.ssh/config ] && echo ~/.ssh/config || echo none)"`.
 `$S/home-layer` takes a copy of each file of your home that a run changes or only touches, a whole Go build cache for one:
-keep `$S` off a small tmpfs.
+keep `$S` off a small tmpfs. A login of yours that a step renews is renewed there too, and yours can be dead by then: a step
+that uses one (a cloud's or a host's command-line tool) is run only with the user's yes, or with an empty home (`newhome`).
+A service that listens at a socket three or more directories down in your home is not reached (git's credential cache).
 
 `NO BOX` comes where the system gives no mount namespace (macOS, most containers, a Linux that restricts them). Then
 nothing but the rest of this section keeps a clone's install out of your own tools, and that does not see every way that
@@ -338,11 +347,14 @@ The fixes go on a branch of a clone of their own, which starts at the head under
 
 ```sh
 mkclone clone-fix && cd "$S/clone-fix" && git switch -q -c "$B" && git log -1 --format='fixes start at %H' &&
-  for k in user.name user.email; do if v=$(git -C "$CHECKOUT" config "$k"); then git config "$k" "$v"; fi; done
+  for k in user.name user.email; do if v=$(git -C "$CHECKOUT" config "$k"); then git config "$k" "$v"; fi; done &&
+  git config commit.gpgsign false  # a signature is the user's own to give: the report says that these commits have none
 ```
 
 Commit there in the box too, `boxed git commit -m "..."`: a commit runs the hooks that the clone's setup can have put there.
 So can `revert`, `switch`, `checkout`, `merge`, `rebase` and `bisect`: in a clone that is set up, each of them goes in the box.
+Where a fix changes a file that git-lfs keeps, no fetch and no bundle carries its content: after the commit and before the
+`recheck`, `git -C "$S/clone-fix" lfs push "file://$CHECKOUT" "$B"` puts it into the checkout's store, and nothing else there.
 
 A later shell goes back to that clone with `cd`, not with `mkclone`. What earlier runs left can let a fix's repro
 pass: in the clone, beside it, or in your home directory. So once the fix is committed there, `recheck "$S/clone-fix"`
@@ -421,7 +433,11 @@ find "$CHECKOUT/" -name .git -prune -o -cnewer "$S/started" -print0 | tr '\n\000
 gitown > "$S/git-end"; diff "$S/git-was" "$S/git-end"  # < as it was, > as it is; nothing where nothing changed
 ! grep '^INCOMPLETE: ' "$S/git-was" "$S/git-end"  # one of these: not everything was compared, and the report says so
 xargs -0 sh -c 'for f; do [ -e "$f" ] || [ -L "$f" ] || printf "GONE: %s\000" "$f"; done' sh < "$S/names" | tr '\n\000' '?\n'
+renewed  # each file that it names is a login of the user's
 ```
+
+Show the user what `renewed` names before `$S/home-layer` is removed: with their yes copy each file over their own (`cp`, which
+keeps the mode of theirs), or they log in again. With no answer, leave `$S/home-layer` where it is, and say so in the report.
 
 ## The declared toolchain, installed session-locally
 
@@ -1215,7 +1231,9 @@ stays bound to the original, and one opened by the old pid after the reuse binds
 # $S/reuse.py MODE: run as pid 1 of a fresh PID namespace (below). MODE "reuse" hands a reaped group's id to a
 # harmless replacement; "control" gives the replacement another id. The code under test then acts on the old id.
 # Exit 0: nothing reached the replacement. 1: something did. 3: the case was not set up. 4: the probe failed.
+# 5: nothing did, but the code raised what no system call does: its own refusal, or a slip in how it was called. Read which.
 import os, select, signal, sys, time
+sys.excepthook = lambda *e: (sys.__excepthook__(*e), sys.stdout.flush(), os._exit(4))  # Python's own 1 is a result here
 
 def act_on_stale_id(old_id, handle):
     """Replace with the call into the code under test, made the way the code really makes it. `old_id` is the id as
@@ -1312,14 +1330,15 @@ try:
     print("pidfd opened before the reap is bound to:", bound_to(before),
           "| pidfd opened by the old pid after the reuse is bound to:", late)
     check_observer(own, r, w)
+    clean = True
     try:
         act_on_stale_id(old, before)
         acted = "returned"
-    except Exception as e:                             # the code's own refusal too: what counts is what it sent
-        acted = type(e).__name__
+    except BaseException as e:                         # SystemExit too: what counts first is what it sent
+        acted, clean = f"{type(e).__name__}: {e}", isinstance(e, OSError)
     got = ask(w, r, b"G")                              # everything the code sent is pending now
     print("the code under test:", acted, "| reached the replacement:", got)
-    sys.exit(0 if got == [] else 1)
+    sys.exit(1 if got != [] else 0 if clean else 5)
 finally:
     try:
         os.kill(new, signal.SIGKILL); os.waitpid(new, 0)
@@ -1348,7 +1367,7 @@ code's own acquisition sequence:
 The code must also have finished sending when the call returns. Code that signals from another thread or process
 needs a completion event of its own before the harness asks for the pending set. Without user namespaces (`unshare` fails), the case is
 NOT PROBED with that reason. Exit 3 means the reuse was not established, and exit 4 means the probe failed; neither is
-a pass.
+a pass. Exit 5 is one only where the exception that the line names is the code's own refusal of the stale id.
 
 **An outer policy's answer, at the call (step 2).** A policy outside the process (a container runtime's seccomp
 profile, a sandbox's) can answer a call with an errno, or with success without making it. Give that answer where the
