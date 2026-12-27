@@ -156,6 +156,7 @@ fresh() {  # fresh && RUN, before each run of tests or generators but the gate s
 }
 renewed() (  # names each file of the layer that has a refresh token, is newer than your home's and differs from it: a login
   # of yours that a step in the box renewed. Many services take such a token once: the one in your home is dead then
+  case ${BT_BOX-} in "" | agreed) ;; *) echo "NOT LOOKED AT: in the box your home has the layer's files. Run renewed outside it" >&2; exit 1 ;; esac
   cd "$S/home-layer/up" 2> /dev/null || exit 0
   grep -rilE 'refresh[-_ ]?token' . 2> /dev/null | while IFS= read -r re_f; do
     [ ! "$re_f" -nt "$HOME/$re_f" ] || [ ! -f "$HOME/$re_f" ] || cmp -s "$re_f" "$HOME/$re_f" || echo "RENEWED IN THE BOX: $PWD/${re_f#./}"; done
@@ -271,9 +272,10 @@ and, for an ordinary user, a program that needs its set-uid bit (`sudo`; `newuid
 call): a step that needs one is not run, and the report says so; and root's files shown as nobody's, on which `ssh` can refuse the system's own settings (`Bad owner
 or permissions`): this leaves those out, `export GIT_SSH_COMMAND="ssh -F $([ -e ~/.ssh/config ] && echo ~/.ssh/config || echo none)"`.
 `$S/home-layer` takes a copy of each file of your home that a run changes or only touches, a whole Go build cache for one:
-keep `$S` off a small tmpfs. A login of yours that a step renews is renewed there too, and yours can be dead by then: a step
-that uses one (a cloud's or a host's command-line tool) is run only with the user's yes, or with an empty home (`newhome`),
-and not with your home where `boxed true` says that it is READ-ONLY: the new login would be kept nowhere.
+keep `$S` off a small tmpfs. A login of yours that a step renews is renewed there alone, or nowhere where the box cannot
+write its file, and yours can be dead by then. So no step that uses such a login (a cloud's or a host's command-line tool)
+is run with your home: it gets an empty one (`newhome`) and a login that the user makes for the run, or it is not run, and
+the report says so.
 A service that listens at a socket three or more directories down in your home is not reached (git's credential cache).
 
 `NO BOX` comes where the system gives no mount namespace (macOS, most containers, a Linux that restricts them). Then
@@ -356,6 +358,8 @@ mkclone clone-fix && cd "$S/clone-fix" && git switch -q -c "$B" && git log -1 --
 
 Commit there in the box too, `boxed git commit -m "..."`: a commit runs the hooks that the clone's setup can have put there.
 So can `revert`, `switch`, `checkout`, `merge`, `rebase` and `bisect`: in a clone that is set up, each of them goes in the box.
+Where the setup gave the clone a filter of its own (`git config --local --get-regexp '^(filter|include|core.fsmonitor)'` there
+prints it), so does every git command that reads the clone's files: `add`, `status`, `diff`, `reset`, and `recheck`.
 A fix that changes a file which git-lfs keeps is not made: no fetch, bundle or `recheck` carries its content. It is reported,
 with the changed file beside the report.
 
@@ -439,10 +443,10 @@ xargs -0 sh -c 'for f; do [ -e "$f" ] || [ -L "$f" ] || printf "GONE: %s\000" "$
 renewed  # and again before `$S/home-layer` is removed, where a box was open since
 ```
 
-Show the user what `renewed` names before `$S/home-layer` is removed: with their yes copy each file over their own (`cp`, which
-keeps the mode of theirs), or they log in again. It does not know every login: after a step that used one with the user's yes,
-`$S/home-layer` stays, whatever `renewed` prints, until they say that the tool still knows them. With no answer, leave it where
-it is, and say so in the report.
+`renewed` names what a step renewed all the same; it does not know every login. Show the user each name before `$S/home-layer`
+is removed: the login in their home can be dead, and the file named has a newer one. They log in again, or take it from there
+themselves: never copy the file over theirs, which can have a newer login than it, or other settings. With no answer, leave
+`$S/home-layer` where it is, and say so in the report.
 
 ## The declared toolchain, installed session-locally
 
