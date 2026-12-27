@@ -22,8 +22,11 @@ for ve in "${VIRTUAL_ENV-}" "${CONDA_PREFIX-}"; do case $ve in "" | "$S"/*) ;; *
   PATH=$(printf '%s\n' "$PATH" | tr : '\n' | grep -vxF "$ve/bin" | paste -sd : -); echo "LEFT OUT of this shell: $ve" >&2
   if [ "$ve" = "${VIRTUAL_ENV-}" ]; then unset VIRTUAL_ENV; else unset CONDA_PREFIX; fi ;; esac; done
 export PIP_REQUIRE_VIRTUALENV=1  # so that pip, with no environment, stops, and does not install into the machine's Python
-unset UV_PROJECT_ENVIRONMENT CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR CARGO_BUILD_BUILD_DIR  # one place for all your checkouts:
-# a clone's install or build would go into yours, and Cargo would take one clone's build for another's, or for your own
+for ve in UV_PROJECT_ENVIRONMENT CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR CARGO_BUILD_BUILD_DIR; do  # one place for all your
+  # checkouts: a clone's install or build would go into yours, and Cargo would take one clone's build for another's, or
+  # for your own. An environment's tools go from PATH too: they run what is installed there, your code, not the clone's
+  eval "vp=\${$ve-}"; vp=${vp%/}; [ -n "$vp" ] || continue; unset "$ve"; echo "UNSET in this shell: $ve=$vp" >&2
+  [ ! -e "$vp/pyvenv.cfg" ] || PATH=$(printf '%s\n' "$PATH" | tr : '\n' | grep -vxF "$vp/bin" | paste -sd : -); done
 FIX= FROM=$CHECKOUT  # what clones are made from: "$S/clone", the host's clone, instead where the checkout lacks that head
 export CI="${CI:-true}"  # as CI has it: without it vitest, for one, writes a missing snapshot and passes
 newtmp() { nt_d=$(mktemp -d "${S:?}/tmp/XXXXXX") && TMPDIR=$nt_d && export TMPDIR; }
@@ -138,6 +141,13 @@ one is outside, export `CARGO_TARGET_DIR` and `CARGO_BUILD_BUILD_DIR`, both as `
 names, in every shell that works on that clone, after `layout.sh`. Any other variable of yours that gives all your
 checkouts one place for an install or a build (`env | grep '=/'`) is unset there too.
 
+`UNSET in this shell` names each such variable that you had. Where the gate reads one of them, or calls a tool of the
+environment by its name (`pytest`, not `uv run pytest`), each clone gets one of its own, in every shell that works on it,
+after `layout.sh`: `export UV_PROJECT_ENVIRONMENT="$PWD/.venv" PATH="$PWD/.venv/bin:$PATH"`, or
+`export CARGO_TARGET_DIR="$PWD/target"`, in the project's directory of that clone. A step that names your place by its path
+(`/target/debug/app`) runs what is in yours, and passes on it: search the gate's commands and scripts for each path that
+`UNSET` or `cargo metadata` named, and report such a step as not run.
+
 A clone made so shares no object file, configuration or hooks directory with the checkout, where a worktree shares all
 three, so an install script that sets `core.hooksPath` or writes a hook writes only the clone's. The clone that "Pinning
 the commit under test" makes from the host has not been through `mkclone`: run `settle "$S/clone"` after its
@@ -213,8 +223,10 @@ a clone alone in its directory, set up as every clone, but for the steps that ke
 variable of its own, set before `newhome` (`RUSTUP_HOME`; `GIT_AUTHOR_NAME` and its like). A tool that
 keeps its runtimes at home, as uv does, can take another one there without failing: the install's log says which. Four
 things still lead to your own: PATH, with the tools in your home (`~/.local/bin`, `~/.cargo/bin`), which come after the
-new home's: ask `command -v`, in the ( ), for each command that the gate calls, and a tool found in your home that the
-project neither declares nor installs is a finding; a
+new home's: ask `command -v`, in the ( ), for each command that the gate calls. A tool found in your home that the
+project neither declares nor installs is a finding; one that a step of the gate installs must be found in the new home:
+where it is not (bun's go to `.cache/.bun/bin` there), run the gate again in a new clone with that directory of the new
+home first on PATH, set after `newhome`; a
 program that asks the account for its home (ssh, for one; not a JVM, which `newhome` tells the new one, and which says so
 on its standard error, `Picked up ...`: a test that fails on that line, or because it sets `user.home` itself, fails for
 the probe's reason); a project that names a place itself
@@ -273,6 +285,7 @@ GATE=0
 say() {  # in a ( ), so that a reader that stops reading does not stop the gate; a run without its record is not green
   (printf '%s\n' "$1") 2> /dev/null; printf '%s\n' "$1" >> "$L/gate.log" || { GATE=1; echo "gate.log NOT WRITTEN" >&2; }; }
 step() { name=$1; shift; say "### $name: $*"
+  hash -r                              # a tool that a step has just installed, not the one this shell found before
   rc=0; "$@" > "$L/$name.log" 2>&1 || rc=$?; say "### $name rc=$rc"
   [ "$rc" = 0 ] || GATE=1; }           # every step runs and is logged; any failure fails the gate
 if h=$(git rev-parse HEAD) && st=$(git status --porcelain); then
