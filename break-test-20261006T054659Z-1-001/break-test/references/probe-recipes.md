@@ -17,34 +17,48 @@ HEAD_SHA=FULL_COMMIT_ID B=break-test/YYYY-MM-DD  # the head under test (the pinn
 # (in the pinned-branch setup, the current branch)
 case $S,$CHECKOUT in /?*,/?*) [ -d "$CHECKOUT" ] ;; *) false ;; esac ||  # an unquoted space leaves both empty
   { echo "NO LAYOUT: S and CHECKOUT must be absolute paths, and CHECKOUT there: nothing was done" >&2; return 1 2> /dev/null || exit 1; }
-for ve in "${VIRTUAL_ENV-}" "${CONDA_PREFIX-}"; do case $ve in "" | "$S"/*) ;; *)  # an environment of yours, active here: a
+mkdir -p "$S/guard" && S=$(CDPATH= cd "$S" && pwd -P) ||  # by its real path, as tools name what is in it
+  { echo "NO LAYOUT: the scratch directory cannot be made" >&2; return 1 2> /dev/null || exit 1; }
+own() {  # own PATH: is it the run's, under $S, with its links and .. followed where it is a directory that is there
+  case $1 in /*) ow=$(CDPATH= cd "$1" 2> /dev/null && pwd -P) || ow=$1 ;; *) return 1 ;; esac
+  case $ow/ in */../*) return 1 ;; "$S"/*) ;; *) return 1 ;; esac
+}
+for ve in "${VIRTUAL_ENV-}" "${CONDA_PREFIX-}"; do [ -z "$ve" ] || own "$ve" || {  # an environment of yours, active here: a
   # clone's install would go into it, and a clone's tests would pass on what it has. It is left out of this shell
   PATH=$(printf '%s\n' "$PATH" | tr : '\n' | grep -vxF "$ve/bin" | paste -sd : -); echo "LEFT OUT of this shell: $ve" >&2
-  if [ "$ve" = "${VIRTUAL_ENV-}" ]; then unset VIRTUAL_ENV; else unset CONDA_PREFIX; fi ;; esac; done
+  if [ "$ve" = "${VIRTUAL_ENV-}" ]; then unset VIRTUAL_ENV; else unset CONDA_PREFIX; fi; }; done
 export PIP_REQUIRE_VIRTUALENV=1  # so that pip, with no environment, stops, and does not install into the machine's Python
 for ve in UV_PROJECT_ENVIRONMENT UV_SYSTEM_PYTHON UV_PYTHON CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR CARGO_BUILD_BUILD_DIR; do
   # one place for all your checkouts: a clone's install or build would go into yours, and Cargo would take one clone's
-  # build for another's, or for your own. UV_PYTHON stays where it is a version, not a path
-  eval "vp=\${$ve-}"; case $ve,$vp in *, | *,"$S"/* | UV_PYTHON,[!/]*) ;;
-    *) unset "$ve"; echo "UNSET in this shell: $ve=$vp" >&2 ;; esac; done
-vq=$PATH:; PATH=; while [ -n "$vq" ]; do vp=${vq%%:*}; vq=${vq#*:}; case $vp in "$S"/*) ;; /*)  # the tools of each Python
-  # environment go too, whatever put them on PATH: its pip writes into it, and the rest run what is there, not the clone's
-  [ ! -e "$vp/../pyvenv.cfg" ] || { echo "LEFT OUT of PATH: $vp" >&2; continue; } ;; esac; PATH=$PATH:$vp; done; PATH=${PATH#:}
+  # build for another's, or for your own. UV_PYTHON stays where it is a version or a name, not a path
+  eval "vp=\${$ve-}"; case $ve,$vp in *,) continue ;; UV_PYTHON,*/*) ;; UV_PYTHON,*) continue ;; esac
+  own "$vp" || { unset "$ve"; echo "UNSET in this shell: $ve=$vp" >&2; }; done
+vq=$PATH:; PATH=; vg=; while [ -n "$vq" ]; do vp=${vq%%:*}; vq=${vq#*:}
+  if own "$vp"; then [ "$vp" = "$S/guard" ] || PATH=$PATH:$vp; continue; fi
+  case $vp in /*) [ ! -e "$vp/../pyvenv.cfg" ] || {  # the tools of each Python environment go too, whatever put them on
+    echo "LEFT OUT of PATH: $vp" >&2; continue; } ;; esac  # PATH: they run what is installed there, not the clone's
+  [ -n "$vg" ] || { vg="pip pip3"; PATH=$PATH:$S/guard; }  # before all that stays of yours
+  for ve in "$vp"/pip[0-9]*; do [ ! -e "$ve" ] || vg="$vg ${ve##*/}"; done; PATH=$PATH:$vp; done; PATH=${PATH#:}
+for vp in $vg; do [ -x "$S/guard/$vp" ] || {  # a pip that is not the clone's own can be a link into an environment of yours
+  printf '%s\n' '#!/bin/sh' 'echo "NO PIP HERE: the clone has no environment, or one without pip, or its bin is not first on PATH. The next pip would write elsewhere: nothing was run" >&2; exit 3' > "$S/guard/$vp" && chmod +x "$S/guard/$vp"; }; done
 yours() {  # asks python and python3 whose they are here: a shim or a link can still lead to an environment of yours
   for yo_p in python python3; do
     yo_d=$("$yo_p" -Ic 'import sys; print("" if sys.prefix == sys.base_prefix else sys.prefix)' 2> /dev/null) || continue
     case $yo_d in "" | "$S"/*) ;; *) echo "YOURS: $yo_p, in $PWD, is that of your environment $yo_d" >&2; return 1 ;; esac; done
 }
-yours || { echo "NO LAYOUT: a clone's pip would write into it. Unset what leads there (PYENV_VERSION, a link on PATH), and read this again" >&2; return 1 2> /dev/null || exit 1; }
+yours || { echo "NO LAYOUT: a clone's pip would write into it. Take away what leads there (a wrapper on PATH; for pyenv, export PYENV_VERSION=system, or a version), and read this again" >&2; return 1 2> /dev/null || exit 1; }
 FIX= FROM=$CHECKOUT  # what clones are made from: "$S/clone", the host's clone, instead where the checkout lacks that head
 export CI="${CI:-true}"  # as CI has it: without it vitest, for one, writes a missing snapshot and passes
 newtmp() { nt_d=$(mktemp -d "${S:?}/tmp/XXXXXX") && TMPDIR=$nt_d && export TMPDIR; }
 newhome() {  # (newhome && RUN), in ( ): an empty home, for a JVM too, which asks the account for its home, not HOME.
   # XDG_RUNTIME_DIR stays: it leads to services of yours (a rootless Docker), which a run can need. _JAVA_OPTIONS wins
   # over a command's own options and over what a project's CI sets in JAVA_TOOL_OPTIONS, which every JVM reads
-  nh_d=$(mktemp -d "${S:?}/tmp/home.XXXXXX") && unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME GOPATH GOBIN GOMODCACHE \
-    GOCACHE CARGO_HOME CARGO_INSTALL_ROOT GRADLE_USER_HOME NPM_CONFIG_PREFIX &&  # where installs and downloads would still go
-    export npm_config_prefix="$nh_d/.local" &&  # to yours, as npm's -g and link do, beside its node, whatever the home is
+  nh_d=$(mktemp -d "${S:?}/tmp/home.XXXXXX") && unset GOPATH GOBIN GOMODCACHE GOCACHE CARGO_HOME CARGO_INSTALL_ROOT \
+    GRADLE_USER_HOME NPM_CONFIG_PREFIX XDG_BIN_HOME &&  # where installs and downloads would still go to yours
+    export XDG_CONFIG_HOME="$nh_d/.config" XDG_DATA_HOME="$nh_d/.local/share" XDG_STATE_HOME="$nh_d/.local/state" &&  # not
+    # unset: for root, yarn would take /usr/local/share. And npm's -g and link would go beside its node, whatever the home
+    # is (nvm refuses to run with this prefix: a step that calls nvm gets its node by PATH instead)
+    export npm_config_prefix="$nh_d/.local" PNPM_HOME="$nh_d/.local/bin" &&
     PATH="$nh_d/go/bin:$nh_d/.cargo/bin:$nh_d/.local/bin:$PATH" &&  # first: a tool that a step installs is the one that
     # a later step runs, not your older copy of it
     export HOME="$nh_d" XDG_CACHE_HOME="$nh_d/.cache" BT_CACHE="$nh_d/npm-cache" && nh_j="-Duser.home='$nh_d'" &&
@@ -71,7 +85,7 @@ fresh() {  # fresh && RUN, before each run of tests or generators but the gate s
 outside() (  # what is new or changed since the run began, by anyone, at places that no clone, TMPDIR or HOME replaces: files
   # and directories, three levels deep. What find says it cannot read was not looked at
   [ -e "$S/started" ] || { echo "NOT LOOKED AT: $S/started is not there" >&2; exit 1; }
-  find /tmp/ /var/tmp/ /dev/shm/ -mindepth 1 -maxdepth 3 \( -path "$S" -o -path "$CHECKOUT" \) -prune -o -cnewer "$S/started" -print
+  find /tmp/ /var/tmp/ /dev/shm/ -mindepth 1 -maxdepth 3 \( -samefile "$S" -o -samefile "$CHECKOUT" \) -prune -o -cnewer "$S/started" -print
 )
 mkdir -p "$S/tmp" "$S/logs" "$S/git-template/hooks" "$S/git-template/info" && newtmp ||
   { echo "NO LAYOUT: no temporary directory in $S/tmp" >&2; return 1 2> /dev/null || exit 1; }
@@ -141,7 +155,7 @@ mkclone clone-probe &&                                # probes
   { echo "STOP: no setup, probe or gate until each clone is made" >&2; false; }
 ```
 
-Each clone gets its own install, with its cache under `$S` (`npm_config_cache="$S/npm-cache" npm ci` in the clone). The first run linked the checkout's `node_modules` into a clone instead; a link lets a probe or an install script write into the user's checkout, and lets a clean-checkout probe pass on the checkout's state, so it is not used. A project that installs into a Python environment gets one for each clone, made in it (`python3 -m venv .venv`; with conda, unset `PIP_REQUIRE_VIRTUALENV` for it), never yours.
+Each clone gets its own install, with its cache under `$S` (`npm_config_cache="$S/npm-cache" npm ci` in the clone). The first run linked the checkout's `node_modules` into a clone instead; a link lets a probe or an install script write into the user's checkout, and lets a clean-checkout probe pass on the checkout's state, so it is not used. A project that installs into a Python environment gets one for each clone, made in it (`python3 -m venv .venv`, before Poetry's first install too; with conda, unset `PIP_REQUIRE_VIRTUALENV` for it), never yours.
 
 A build directory that your Cargo configuration gives to all your checkouts (`build.target-dir`, `build.build-dir`) does
 what the variables that `layout.sh` unsets do: a broken head's tests pass on another clone's build, and your own next
@@ -153,12 +167,23 @@ checkouts one place for an install or a build (`env | grep '=/'`) is unset there
 
 `UNSET in this shell` names each such variable that you had. Where the gate reads one of them, or calls a tool of the
 environment by its name (`pytest`, not `uv run pytest`), each clone gets one of its own, in every shell that works on it,
-after `layout.sh`: `export UV_PROJECT_ENVIRONMENT="$PWD/.venv" PATH="$PWD/.venv/bin:$PATH"`, or
+after `layout.sh`: `export VIRTUAL_ENV="$PWD/.venv" UV_PROJECT_ENVIRONMENT="$PWD/.venv" PATH="$PWD/.venv/bin:$PATH"`, or
 `export CARGO_TARGET_DIR="$PWD/target"`, in the project's directory of that clone. Where `UV_PYTHON` named the Python that
 the project is to have, the clone's environment is made with it (`uv venv --python` and that path). `YOURS` says that
-`python` still leads to an environment of yours, by pyenv's shims, say: no clone is made until it does not. A step that names your place by its path
+`python` still leads to an environment of yours, by pyenv's shims, say: no clone is made until it does not. `NO PIP HERE`
+is the answer of a bare `pip` where the clone's environment has none, as uv's have not (`uv venv --seed`, or `uv pip`).
+A step that names your place by its path
 (`/target/debug/app`) runs what is in yours, and passes on it: search the gate's commands and scripts for each path that
 `UNSET` or `cargo metadata` named, and report such a step as not run.
+
+`layout.sh` looks at variables and PATH, not at what your tools' own configuration says (`uv.toml`, `pip.conf`,
+`.yarnrc`). So ask each installer that the gate calls where it would write: in each clone, once its environment is made
+and before anything is installed, `uv pip install --dry-run -v -r /dev/null` (it names an `environment at`, or a
+`--target`), `pip config list` (a `target` or a `prefix`), `poetry env info -p`; in the ( ), after `newhome`, for what
+the gate installs globally, `npm prefix -g`, `yarn global dir`, `pnpm root -g`, `gem env home`. Go on only where that is
+in this clone, or in the new home. For uv, `export UV_PYTHON="$PWD/.venv/bin/python"` in that clone sends it there (it
+holds for every uv command after it: not where a part of the project pins another Python); any other gets its place by an
+option or a variable of its own. Where that cannot be, the step is not run, and the report says so.
 
 A clone made so shares no object file, configuration or hooks directory with the checkout, where a worktree shares all
 three, so an install script that sets `core.hooksPath` or writes a hook writes only the clone's. The clone that "Pinning
@@ -244,7 +269,7 @@ on its standard error, `Picked up ...`: a test that fails on that line, or becau
 the probe's reason); a project that names a place itself
 (`-Dmaven.repo.local`, or an `_JAVA_OPTIONS` of its own); a toolchain that installs beside itself, whatever the home is (`gem install`; npm's go to `.local` in the new home):
 give it a place in the ( ), `export GEM_HOME="$HOME/.gem" PATH="$HOME/.gem/bin:$PATH"`; and a variable that names a place for installs, downloads or
-builds, other than Go's, Cargo's and Gradle's, which `newhome` unsets (`env | grep '=/'` shows them). Unset such a variable
+builds, other than Go's, Cargo's, Gradle's, npm's and pnpm's, which `newhome` sees to (`env | grep '=/'` shows them). Unset such a variable
 or option in the ( ); where no step of the gate installs or builds there, it is enough to say in the report that a pass can rest on
 what is there. The `ls` shows what the run kept in the new home (`.m2`,
 `.gradle`). Where a tool that keeps things at home left nothing there, find the place it used, or say in the report that a
