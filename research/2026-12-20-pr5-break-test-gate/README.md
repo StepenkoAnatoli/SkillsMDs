@@ -23,6 +23,7 @@ exit "$status"
 - `pandoc` (3.x, its `gfm` reader) on PATH: the gate reads the history heading, the history table, the inventory's table and code fences through it, as CommonMark and GFM define them, and checks each table line as written; without it those checks are NOT PROBED with that reason (R91-F1 to R91-F3). `BT_PANDOC` names another pandoc, or one that is not there for a run without it.
 - `BT_VALIDATE` names skill-creator's `quick_validate.py` (it needs PyYAML, and runs under `/usr/bin/python3`). It is not copied here.
 - `BT_RELOC_PY`, optional: the directory of a relocatable Python (a python-build-standalone build, such as one `uv python install` makes). The checks that build a throwaway root with `/mnt` as a link use it; without it they are NOT PROBED.
+- `BT_ZSH`, optional: a zsh that is not on PATH, for the check that reads `layout.sh` with zsh; without any zsh it is NOT PROBED.
 - The recipes run under the first `python3` on PATH: put another version first to run them under it.
 - One check (BT2-H8, the interpreter under test) uses `/usr/bin/python3.11` and `/usr/bin/python3.12` as a version manager's two choices; it was written on a host that has both.
 - `TREE` and `WORK`: paths without spaces or shell metacharacters. Many of the older checks put them into shell commands as they are; the wrapper's own checks quote them.
