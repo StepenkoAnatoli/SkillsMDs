@@ -2004,7 +2004,7 @@ places66 = "GOPATH GOBIN GOMODCACHE GOCACHE CARGO_HOME CARGO_INSTALL_ROOT GRADLE
 out66 = shell("sh", FRESH + "(newhome && env) > in66; env > after66", env=dict(s31, RUSTUP_HOME="/mine/rustup", **{x: "/mine/" + x for x in places66}), cwd=d108)
 in66, after66 = (read_text(os.path.join(d108, f)) if os.path.isfile(os.path.join(d108, f)) else "" for f in ("in66", "after66"))
 check("the empty home: Go's, Cargo's and Gradle's own variables do not lead back to the user's, and a gate that installs into the home never runs with the user's (FB34-F1)", re.findall("(?m)^([A-Z_]+)=/mine/", in66) == ["RUSTUP_HOME"] and len(re.findall("(?m)^[A-Z_]+=/mine/", after66)) == 8
-      and "where no step of the gate installs there, it is enough to say in the report" in rec99 and "but not a gate that installs into the home, section 0, item 7: leave that step out, and say so" in flat98, f"{out66} {re.findall('(?m)^.*=/mine/.*', in66)}")
+      and "where no step of the gate installs or builds there, it is enough to say in the report" in rec99 and "but not a gate that installs into the home, section 0, item 7: leave that step out, and say so" in flat98, f"{out66} {re.findall('(?m)^.*=/mine/.*', in66)}")
 for d in ("old67/bin", "s67/tmp"):
     os.makedirs(os.path.join(d108, d), exist_ok=True)
 write_text(os.path.join(d108, "old67", "bin", "tool67"), "#!/bin/sh\necho older\n")
@@ -2012,6 +2012,11 @@ os.chmod(os.path.join(d108, "old67", "bin", "tool67"), 0o755)
 out67 = shell("sh", FRESH + """for d in go/bin .cargo/bin .local/bin; do (newhome && mkdir -p "$HOME/$d" && printf '#!/bin/sh\\necho head\\n' > "$HOME/$d/tool67" && chmod +x "$HOME/$d/tool67" && tool67); done; (newhome && tool67); tool67""",
               env=dict(s31, S=os.path.join(d108, "s67"), PATH=os.path.join(d108, "old67", "bin") + ":" + os.environ.get("PATH", os.defpath)), cwd=d108)[1].split()
 check("the empty home: a tool that a step of the gate installs there is the one that a later step runs, not the user's older copy (FB35-F1)", out67 == ["head"] * 3 + ["older"] * 2 and "which come after the new home's: ask `command -v`, in the ( )," in rec99, str(out67))
+one68 = "UV_PROJECT_ENVIRONMENT CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR CARGO_BUILD_BUILD_DIR".split()
+out68 = shell("sh", help108 + "env; echo end68", env=dict(s31, KEPT68="/mine/kept", **{k: "/mine/" + k for k in one68}), cwd=d108)[1].splitlines()
+check("session layout: a variable that gives all the user's checkouts one environment or build directory is unset in every shell that works on a clone, and a Cargo configuration that does so is asked for (R134-F1)", [l for l in out68 if "/mine/" in l] == ["KEPT68=/mine/kept"] and "end68" in out68
+      and "`cargo metadata --no-deps --format-version 1` must name a `target_directory`, and a `build_directory` where it names one, inside the clone." in rec99
+      and "export `CARGO_TARGET_DIR` and `CARGO_BUILD_BUILD_DIR`, both as `target` in the `workspace_root` that it names, in every shell that works on that clone, after `layout.sh`." in rec99, str([l for l in out68 if "/mine/" in l]))
 rec23 = re.findall(r"(?ms)^```bash\n(RUN=baseline.*?)^```", text["references/probe-recipes.md"])
 os.makedirs(os.path.join(d108, "s25", "venv-recorder", "bin"))
 write_text(os.path.join(d108, "s25", "startup_check.py"), "")
