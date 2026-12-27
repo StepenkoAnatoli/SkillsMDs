@@ -2237,7 +2237,7 @@ for name105, body105 in (("sends", sent105), ("refuses", '    if os.path.exists(
     for mode105 in ("reuse", "control"):
         got105[name105, mode105] = shell("sh", f"unshare --user --map-root-user --pid --fork --mount-proc python3 -I {os.path.join(d108, name105 + '105.py')} {mode105} 2>&1", cwd=d108)
 can105 = got105["sends", "control"][0] == 0 and hasattr(os, "pidfd_open")
-check("reuse.py: a refusal of the code under test is not reported as a signal that arrived, and one that arrived is (BT19-H4)", None if not can105 else [v[0] for v in got105.values()] == [1, 0, 0, 0] and "the code under test: RuntimeError | reached the replacement: []" in got105["refuses", "reuse"][1], "no user namespaces, or no pidfd_open, here" if not can105 else str(got105))
+check("reuse.py: a refusal of the code under test is not reported as a signal that arrived, and one that arrived is (BT19-H4)", None if not can105 else [v[0] for v in got105.values()] == [1, 0, 5, 0] and "the code under test: RuntimeError: stale id refused | reached the replacement: []" in got105["refuses", "reuse"][1], "no user namespaces, or no pidfd_open, here" if not can105 else str(got105))
 gate106 = text["references/probe-recipes.md"]
 gate106 = gate106[gate106.index("## A gate script"):]
 gate106 = gate106[gate106.index("```sh\n") + 6:]
@@ -2250,6 +2250,30 @@ check("the gate script: a failing step whose output goes to a file with &> fails
 check("text: what boxed does not do without a box, the offline probe's uid, a stopped replacement (BT19-H1, H3, H7)", "`boxed` only starts RUN then: it neither ends what a run leaves nor keeps two runs apart. Section 2 of SKILL.md says what a run without a containment needs." in rec99
       and "run what fails or is skipped here alone again under `unshare -r`, which leaves the network. What stays is this probe's own." in rec99
       and "one that is stopped gives no report (exit 4)." in rec99, "not in the text")
+os.makedirs(os.path.join(d108, "env107", "bin"))
+write_text(os.path.join(d108, "env107", "pyvenv.cfg"), "")
+write_text(os.path.join(d108, "env107", "bin", "pip"), "#!/bin/sh\necho \"$0 $*\" >> " + os.path.join(d108, "ran107") + "\n")
+os.chmod(os.path.join(d108, "env107", "bin", "pip"), 0o755)
+write_text(os.path.join(d108, "benv107"), "VIRTUAL_ENV=" + os.path.join(d108, "env107") + " PATH=" + os.path.join(d108, "env107", "bin") + ":$PATH; export VIRTUAL_ENV PATH\n")
+write_text(os.path.join(d108, "gate107.sh"), gate106.replace("step test false &> $L/my.log", "step pip pip install x"))
+write_text(os.path.join(d108, "lay107.sh"), help108)
+out107 = shell("bash", '. "$LAY107"; cd "$CL"; sh "$G"; echo "rc $?"; cat "$L/pip.log"', env=dict(s31, BASH_ENV=os.path.join(d108, "benv107"), LAY107=os.path.join(d108, "lay107.sh"), CL=os.path.join(d108, "gate106"), G=os.path.join(d108, "gate107.sh"), L=os.path.join(d108, "gate107-log")), cwd=d108) if shutil_which("bash") else None
+check("the gate script: a file that BASH_ENV names does not put the user's environment back on PATH (BT20-H1)", None if out107 is None else "UNSET in this shell: BASH_ENV=" in out107[1] and "rc 1" in out107[1].splitlines() and "NO PIP HERE" in out107[1] and not os.path.exists(os.path.join(d108, "ran107")), "no bash here" if out107 is None else str(out107))
+ren108 = """mkdir -p "$HOME/.t/d" && echo '{"refresh_token":"old"}' | tee "$HOME/.t/a.json" "$HOME/.t/d/refreshToken b" > "$HOME/.t/c.json" && echo x > "$HOME/.t/plain"; boxed sh -c 'cd "$HOME/.t"; echo "{\\"refresh_token\\":\\"new\\"}" | tee a.json own.json > "d/refreshToken b"; touch c.json; echo y > plain'; renewed; cat "$HOME/.t/a.json"; cp "$S/home-layer/up/.t/a.json" "$HOME/.t/a.json"; renewed"""
+got108 = [in82("ren108" + str(u), ren108, user=u) for u in (False, True)] if BOXES else None
+check("session layout: renewed names a login of the user's that a step in the box renewed, and nothing else that differs (BT20-H2)", None if got108 is None else [sorted(o) for o in got108] == [sorted(["RENEWED IN THE BOX: T/s/home-layer/up/.t/a.json", "RENEWED IN THE BOX: T/s/home-layer/up/.t/d/refreshToken b", '{"refresh_token":"old"}', "RENEWED IN THE BOX: T/s/home-layer/up/.t/d/refreshToken b"])] * 2, none82 if got108 is None else str(got108))
+got109 = {}
+for name109, src109 in (("exits", re105.replace(sent105, sent105 + "; raise SystemExit(0)")), ("leaves", re105.replace(sent105, "    raise SystemExit(0)")), ("slips", re105.replace(sent105, '    raise AttributeError("a slip")')), ("nopid", re105.replace('open("/proc/sys/kernel/ns_last_pid", "w")', 'open("/dev/null/ns_last_pid", "w")'))):
+    write_text(os.path.join(d108, name109 + "109.py"), src109)
+    got109[name109] = shell("sh", f"unshare --user --map-root-user --pid --fork --mount-proc python3 -I {os.path.join(d108, name109 + '109.py')} reuse 2>&1", cwd=d108)
+check("reuse.py: an exit or a slip of the code under test is not a pass, and a failure of the probe is not a result (BT20-H4)", None if not can105 else [v[0] for v in got109.values()] == [1, 5, 5, 4] and "the code under test: AttributeError: a slip |" in got109["slips"][1], "no user namespaces, or no pidfd_open, here" if not can105 else str(got109))
+fix110 = [b for _, b in blocks if b.startswith('mkclone clone-fix && cd "$S/clone-fix"')]
+out110 = shell("sh", "mkclone() { git init -q \"$S/$1\"; }; mkdir -p \"$S\" && git config --global commit.gpgsign true && git config --global user.name U && git config --global user.email u@u && git init -q \"$CHECKOUT\" && git -C \"$CHECKOUT\" commit --no-gpg-sign -q --allow-empty -m 0\n" + (fix110[0].replace("&& git log -1", "&& true git log -1") if len(fix110) == 1 else "false") + '\ncd "$S/clone-fix" && git commit -q --allow-empty -m 1 && git log -1 --format="%s %an %G?"', env=dict(os.environ, S=os.path.join(d108, "s110"), CHECKOUT=os.path.join(d108, "co110"), B="b110", GIT_CONFIG_GLOBAL=os.path.join(d108, "gc110"), GIT_CONFIG_NOSYSTEM="1"), cwd=d108)
+check("the clone that the fixes go on: its commits are not signed with the user's key, whatever their configuration says (BT20-H8)", out110[0] == 0 and out110[1].splitlines()[-1:] == ["1 U N"], f"{len(fix110)} {out110}")
+check("text: git-lfs content, a deep socket, a check that reads the whole tree, the layer before it is removed (BT20-H2, H3, H7, H9)", '`git -C "$S/clone-fix" lfs push "file://$CHECKOUT" "$B"` puts it into the checkout\'s store, and nothing else there.' in rec99
+      and "A service that listens at a socket three or more directories down in your home is not reached (git's credential cache)." in rec99
+      and "is run only with the user's yes, or with an empty home (`newhome`)." in rec99 and "With no answer, leave `$S/home-layer` where it is, and say so in the report." in rec99
+      and "is run on that last commit too, since those two came after the final gate." in flat98 and "can have the only valid copy of a login of the user's (the recipe's `renewed`, \"Session layout\")." in flat98, "not in the text")
 os.makedirs(os.path.join(d108, "none80"))
 write_text(os.path.join(d108, "none80", "unshare"), "#!/bin/sh\necho not permitted >&2\nexit 1\n")
 os.chmod(os.path.join(d108, "none80", "unshare"), 0o755)
