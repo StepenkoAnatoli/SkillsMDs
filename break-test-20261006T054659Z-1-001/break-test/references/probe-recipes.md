@@ -12,7 +12,7 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OB
 # would send the clones' git commands to the checkout. Fill the next four in once, as they are, not as commands: a new
 # shell that worked them out again could get another head, or none.
 S= CHECKOUT=; S="/path/to/scratch" CHECKOUT="/path/to/checkout"  # absolute paths, quoted; S a short one: a socket under
-# TMPDIR has about 100 characters
+# TMPDIR has about 100 characters; and not in your home: tools read the settings of every directory above a clone
 HEAD_SHA=FULL_COMMIT_ID B=break-test/YYYY-MM-DD  # the head under test (the pinned one, else the checkout's); the fix branch
 # (in the pinned-branch setup, the current branch)
 case $S,$CHECKOUT in /?*,/?*) [ -d "$CHECKOUT" ] ;; *) false ;; esac ||  # an unquoted space leaves both empty
@@ -44,11 +44,41 @@ for vp in $vg; do [ -x "$S/guard/$vp" ] || {  # a pip that is not the clone's ow
 yours() {  # asks python and python3 whose they are here: a shim or a link can still lead to an environment of yours
   for yo_p in python python3; do
     yo_d=$("$yo_p" -Ic 'import sys; print("" if sys.prefix == sys.base_prefix else sys.prefix)' 2> /dev/null) || continue
-    case $yo_d in "" | "$S"/*) ;; *) echo "YOURS: $yo_p, in $PWD, is that of your environment $yo_d" >&2; return 1 ;; esac; done
+    [ -z "$yo_d" ] || own "$yo_d" || { echo "YOURS: $yo_p, in $PWD, is that of your environment $yo_d" >&2; return 1; }; done
 }
 yours || { echo "NO LAYOUT: a clone's pip would write into it. Take away what leads there (a wrapper on PATH; for pyenv, export PYENV_VERSION=system, or a version), and read this again" >&2; return 1 2> /dev/null || exit 1; }
 FIX= FROM=$CHECKOUT  # what clones are made from: "$S/clone", the host's clone, instead where the checkout lacks that head
 export CI="${CI:-true}"  # as CI has it: without it vitest, for one, writes a missing snapshot and passes
+boxed() {  # boxed RUN, or boxed with a script on its input, which has this file read first. RUN can write in $S, /tmp,
+  # /var/tmp, /dev and /run, and nowhere else: not in the checkout, not in your tools, whatever they are set to. It has your
+  # home, but what it writes there goes to $S/home-layer. Status 125 and NO BOX: it could not be made, and RUN was not run
+  export BT_S="$S"
+  [ "$#" -gt 0 ] || { bx_f=$(mktemp "$S/tmp/box.XXXXXX") && { echo '. "$BT_S/layout.sh" || exit'; cat; } > "$bx_f" && set -- sh "$bx_f" || return 125; }
+  [ -z "${BT_BOX-}" ] || { "$@"; return; }  # in it already
+  bx_r=; [ "$(id -u)" = 0 ] && unshare -m true 2> /dev/null || bx_r=-r
+  mkdir -p "$S/home-layer/up" "$S/home-layer/work" && unshare $bx_r -m true 2> /dev/null ||
+    { echo "NO BOX: this system gives no mount namespace" >&2; return 125; }
+  BT_C=$CHECKOUT BX_I="$bx_r $(id -u) $(id -g)" BT_BOX=1 unshare $bx_r -m sh -c '
+    no() { echo "NO BOX: $1" >&2; exit 125; }
+    c=$(CDPATH= cd "$BT_C" && pwd -P) || no "the checkout is not there"
+    h=$(CDPATH= cd "${HOME:-/}" && pwd -P) || h=/; case $h/ in // | "$BT_S"/*) h=none ;; *)
+      ! grep -qF " $h/" /proc/self/mountinfo &&  # a disk of yours mounted in it would not be seen through the layer
+      mount -t overlay -o "lowerdir=$h,upperdir=$BT_S/home-layer/up,workdir=$BT_S/home-layer/work" overlay "$h" 2> /dev/null ||
+        { h=none; echo "YOUR HOME IS READ-ONLY in the box: a run that writes there needs newhome" >&2; } ;; esac
+    mount --bind "$c" "$c" || no "the checkout cannot be mounted"
+    for d in /tmp /var/tmp /dev/shm /run "$BT_S"; do [ ! -d "$d" ] || mount --rbind "$d" "$d" || no "$d cannot be mounted"; done
+    m=$(cat /proc/self/mountinfo) && printf "%s\n" "$m" | { while read -r n _ _ _ p o _; do p=$(printf "%b" "$p")
+      [ -e "$p" ] || continue  # hidden by a later mount, here and on the next line: it cannot be reached
+      v=$(sed -n "s/^mnt_id:[[:space:]]*//p" /proc/self/fdinfo/0 < "$p") 2> /dev/null && [ "$v" != "$n" ] && continue
+      [ "$p" = "$c" ] || case $p/ in "$h"/ | "$BT_S"/* | /tmp/* | /var/tmp/* | /dev/* | /proc/* | /sys/* | /run/*) continue ;; esac
+      mount -o "remount,bind,$o,ro" "$p" 2> /dev/null || no "$p stays writable"; done; } || exit 125
+    { [ ! -w / ] && [ ! -w "$c" ]; } || no "the checkout stays writable"
+    cd "$PWD" || no "$PWD is not there"
+    i=${BX_I#-r }; case $BX_I in -r*) unset BX_I; set -- unshare -U --map-user="${i% *}" --map-group="${i#* }" -- "$@"
+      unshare -U --map-user="${i% *}" --map-group="${i#* }" true 2> /dev/null || no "this system gives no second user namespace" ;; esac
+    exec "$@"' boxed "$@"
+}
+inbox() { [ -n "${BT_BOX-}" ] || { echo "NOT IN THE BOX: nothing was run. Start this with boxed" >&2; return 1; }; }
 newtmp() { nt_d=$(mktemp -d "${S:?}/tmp/XXXXXX") && TMPDIR=$nt_d && export TMPDIR; }
 newhome() {  # (newhome && RUN), in ( ): an empty home, for a JVM too, which asks the account for its home, not HOME.
   # XDG_RUNTIME_DIR stays: it leads to services of yours (a rootless Docker), which a run can need. _JAVA_OPTIONS wins
@@ -67,6 +97,7 @@ newhome() {  # (newhome && RUN), in ( ): an empty home, for a JVM too, which ask
 fresh() {  # fresh && RUN, before each run of tests or generators but the gate script's: what one run left can let the next
   # pass. It stops outside a clone of the run, names what changed there since the first run, and makes a new TMPDIR.
   # It does not see an ignored file that is gone, what is in the clone's .git (a tag, a hook), or what is beside the clone
+  inbox || return 1
   fr_t=$(git rev-parse --show-toplevel 2> /dev/null) && [ "$(cat "$fr_t/.git/break-test-clone" 2> /dev/null)" = "$fr_t" ] ||
     { echo "NOT IN A CLONE of this run: nothing was run" >&2; return 1; }  # settle's mark: a clone's own path
   fr_m=$fr_t/.git/break-test-ran  # made before the first run in this clone, and never moved
@@ -85,7 +116,7 @@ fresh() {  # fresh && RUN, before each run of tests or generators but the gate s
 outside() (  # what is new or changed since the run began, by anyone, at places that no clone, TMPDIR or HOME replaces: files
   # and directories, three levels deep. What find says it cannot read was not looked at
   [ -e "$S/started" ] || { echo "NOT LOOKED AT: $S/started is not there" >&2; exit 1; }
-  find /tmp/ /var/tmp/ /dev/shm/ -mindepth 1 -maxdepth 3 \( -samefile "$S" -o -samefile "$CHECKOUT" \) -prune -o -cnewer "$S/started" -print
+  find /tmp/ /var/tmp/ /dev/shm/ -mindepth 1 -maxdepth 3 \( -samefile "$S/." -o -samefile "$CHECKOUT/." \) -prune -o -cnewer "$S/started" -print
 )
 mkdir -p "$S/tmp" "$S/logs" "$S/git-template/hooks" "$S/git-template/info" && newtmp ||
   { echo "NO LAYOUT: no temporary directory in $S/tmp" >&2; return 1 2> /dev/null || exit 1; }
@@ -155,6 +186,25 @@ mkclone clone-probe &&                                # probes
   { echo "STOP: no setup, probe or gate until each clone is made" >&2; false; }
 ```
 
+All that runs in a clone, its setup first of all, runs in the box:
+
+```sh
+. "$S/layout.sh" && boxed <<'END'
+cd "$S/clone-probe" && npm_config_cache="$S/npm-cache" npm ci
+END
+```
+
+`fresh`, `newhome` and the rest are there in such a script, and `fresh` and the gate script stop outside the box. A step
+that ends on `Read-only file system` was about to change something outside `$S`: it needs a place of its own (below), or it
+is not run, and the report says so. Never run it outside the box. Outside it runs only what writes to the checkout on
+purpose (the hand-over, the fix commands of the pinned-branch setup, the report), and nothing of the project's.
+
+`NO BOX` comes where the system gives no mount namespace (macOS, most containers, a Linux that restricts them). Then
+nothing but the rest of this section keeps a clone's install out of your own tools, and that does not see every way that
+a tool can be set up: a known limit. Ask the user before anything runs in a clone, and tell them so. With their yes, or on
+a disposable machine that holds nothing of theirs, `export BT_BOX=agreed` in each shell, which lets `fresh` and the gate
+script run; without it nothing is run in a clone, and the report says so.
+
 Each clone gets its own install, with its cache under `$S` (`npm_config_cache="$S/npm-cache" npm ci` in the clone). The first run linked the checkout's `node_modules` into a clone instead; a link lets a probe or an install script write into the user's checkout, and lets a clean-checkout probe pass on the checkout's state, so it is not used. A project that installs into a Python environment gets one for each clone, made in it (`python3 -m venv .venv`, before Poetry's first install too; with conda, unset `PIP_REQUIRE_VIRTUALENV` for it), never yours.
 
 A build directory that your Cargo configuration gives to all your checkouts (`build.target-dir`, `build.build-dir`) does
@@ -177,27 +227,32 @@ A step that names your place by its path
 `UNSET` or `cargo metadata` named, and report such a step as not run.
 
 `layout.sh` looks at variables and PATH, not at what your tools' own configuration says (`uv.toml`, `pip.conf`,
-`.yarnrc`). So ask each installer that the gate calls where it would write: in each clone, once its environment is made
-and before anything is installed, `uv pip install --dry-run -v -r /dev/null` (it names an `environment at`, or a
-`--target`), `pip config list` (a `target` or a `prefix`), `poetry env info -p`; in the ( ), after `newhome`, for what
-the gate installs globally, `npm prefix -g`, `yarn global dir`, `pnpm root -g`, `gem env home`. Go on only where that is
-in this clone, or in the new home. For uv, `export UV_PYTHON="$PWD/.venv/bin/python"` in that clone sends it there (it
-holds for every uv command after it: not where a part of the project pins another Python); any other gets its place by an
-option or a variable of its own. Where that cannot be, the step is not run, and the report says so.
+`.yarnrc`). In the box, an install that would go to yours stops. Without it, ask each installer that the gate calls where
+it would write, with the options that the gate's own step gives it (`--system`), and go on only where all that it names is
+in this clone, or in the new home:
+- in each clone, once its environment is made and before anything is installed:
+  `uv pip install --dry-run -v -r /dev/null` (an `environment at`, a `--target`, a `--prefix`), `pip config list` (any
+  setting that is a path), `poetry env info -p`;
+- in the ( ), after `newhome`, for what the gate installs globally: `npm prefix -g`, `yarn global dir` and
+  `yarn global bin`, `pnpm root -g` and `pnpm bin -g`, `gem env`.
+
+For uv, `export UV_PYTHON="$PWD/.venv/bin/python"` in that clone sends it there (it holds for every uv command after it:
+not where a part of the project pins another Python); any other gets its place by an option or a variable of its own. Where
+that cannot be, the step is not run, and the report says so.
 
 A clone made so shares no object file, configuration or hooks directory with the checkout, where a worktree shares all
 three, so an install script that sets `core.hooksPath` or writes a hook writes only the clone's. The clone that "Pinning
 the commit under test" makes from the host has not been through `mkclone`: run `settle "$S/clone"` after its
 `git checkout --detach`, before any setup in it.
 
-A clone is not a sandbox. What runs in it has your permissions, and can write wherever you can. A link that is named
-`LEADS OUT` is one way that happens unasked: a script that writes through it writes the file it leads to. `mkclone`
+A clone is not a sandbox, and the box is none for hostile code: what runs there has your permissions, reads what you can
+read, uses the network and your services, and writes in `/tmp`. A link that is named `LEADS OUT` leads a script that writes
+through it to the file at its end, which the box protects only where that is not in one of those places. `mkclone`
 then renames the clone and returns 1. It looks at the links as they are then: a setup step can bring more (submodules),
 or turn a directory that a link leads to into a link of its own. Run `leadsout .` in the clone after such a step.
 A link to a toolchain is no reason to stop (a virtual environment's `bin/python` is one, in every Python project); a new
 link to anything else outside `$S` is: run nothing more in that clone. A filter that the user's global git configuration
-names (git-lfs's, for one) runs at the checkout of a clone, as in any clone they make. Run the project where the
-checkout cannot be written (a container without it, or the unprivileged run below), or ask the user.
+names (git-lfs's, for one) runs at the checkout of a clone, as in any clone they make.
 
 Do not work on a checkout that another user owns (you are root, say): git refuses to read it, "dubious ownership", and
 where it does not, even a `git status` can leave a file there that its owner cannot use. Work from a copy that you own:
@@ -313,6 +368,7 @@ Record in the report that the environment lacked the version and that it was ins
 One script runs the gate and leaves a per-step log and exit code, so the same command serves baseline, probes and the final check.
 
 ```sh
+[ -n "${BT_BOX-}" ] || { echo "NOT IN THE BOX: nothing was run. Start this with boxed, of layout.sh" >&2; exit 2; }
 [ "$(cat .git/break-test-clone 2> /dev/null)" = "$(pwd -P)" ] ||  # as mkclone, or settle, marks each clone, at its top
   { echo "NOT IN A CLONE of this run: nothing was run" >&2; exit 2; }
 : "${L:?set it to a directory under \$S/logs that is not there yet}"
