@@ -8,21 +8,29 @@ Shell recipes. Those before "Pinning the commit under test" were run, as written
 
 ```sh
 # $S/layout.sh: read it, with . "$S/layout.sh", in every shell that works on a clone
+[ -z "${ZSH_VERSION-}" ] || emulate sh  # zsh (macOS's own shell) reads this file, and the commands of these recipes, as sh does
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR  # these
 # would send the clones' git commands to the checkout. Fill the next four in once, as they are, not as commands: a new
 # shell that worked them out again could get another head, or none.
 S= CHECKOUT=; S="/path/to/scratch" CHECKOUT="/path/to/checkout"  # absolute paths, quoted; S a short one: a socket under
-# TMPDIR has about 100 characters; and not in your home: tools read the settings of every directory above a clone
+# TMPDIR has about 100 characters; and not in your home: tools read the settings of every directory above a clone. Made
+# with `mktemp -d /var/tmp/bt.XXXXXX`, it is closed to the machine's other accounts, which a copied .env must be
 HEAD_SHA=FULL_COMMIT_ID B=break-test/YYYY-MM-DD  # the head under test (the pinned one, else the checkout's); the fix branch
 # (in the pinned-branch setup, the current branch)
 case $S,$CHECKOUT in /?*,/?*) [ -d "$CHECKOUT" ] ;; *) false ;; esac ||  # an unquoted space leaves both empty
   { echo "NO LAYOUT: S and CHECKOUT must be absolute paths, and CHECKOUT there: nothing was done" >&2; return 1 2> /dev/null || exit 1; }
-mkdir -p "$S/guard" && S=$(CDPATH= cd "$S" && pwd -P) ||  # by its real path, as tools name what is in it
-  { echo "NO LAYOUT: the scratch directory cannot be made" >&2; return 1 2> /dev/null || exit 1; }
-case $S/ in "$(CDPATH= cd "$CHECKOUT" && pwd -P)"/*) echo "NO LAYOUT: S is in the checkout" >&2; return 1 2> /dev/null || exit 1 ;; esac
+mkdir -p "$S/guard" && S=$(CDPATH= cd "$S" && pwd -P) && [ -O "$S" ] && [ -O "$S/guard" ] ||  # by its real path, as tools
+  # name what is in it; and yours: another account could change the scripts there that you run
+  { echo "NO LAYOUT: the scratch directory cannot be made, or is another account's" >&2; return 1 2> /dev/null || exit 1; }
+cor=$(CDPATH= cd "$CHECKOUT" && pwd -P); case $S/ in "$cor"/*) echo "NO LAYOUT: S is in the checkout" >&2; return 1 2> /dev/null || exit 1 ;; esac
 own() {  # own PATH: is it the run's, under $S, with its links and .. followed where it is a directory that is there
   case $1 in /*) ow=$(CDPATH= cd "$1" 2> /dev/null && pwd -P) || ow=$1 ;; *) return 1 ;; esac
   case $ow/ in */../*) return 1 ;; "$S"/*) ;; *) return 1 ;; esac
+}
+inco() {  # inco PATH: does it lead into the checkout, by whatever name (a link, another spelling)
+  case $1 in /*) ;; *) return 1 ;; esac
+  ic=$(CDPATH= cd "$1" 2> /dev/null && pwd -P) || ic=$(CDPATH= cd "${1%/*}/" 2> /dev/null && pwd -P) || ic=$1
+  case $ic/ in "$cor"/* | "$CHECKOUT"/*) ;; *) return 1 ;; esac
 }
 for ve in "${VIRTUAL_ENV-}" "${CONDA_PREFIX-}"; do [ -z "$ve" ] || own "$ve" || {  # an environment of yours, active here: a
   # clone's install would go into it, and a clone's tests would pass on what it has. It is left out of this shell
@@ -35,10 +43,11 @@ for ve in UV_PROJECT_ENVIRONMENT UV_SYSTEM_PYTHON UV_PYTHON CARGO_TARGET_DIR CAR
   eval "vp=\${$ve-}"; case $ve,$vp in *,) continue ;; UV_PYTHON,*/*) ;; UV_PYTHON,*) continue ;; esac
   own "$vp" || { unset "$ve"; echo "UNSET in this shell: $ve=$vp" >&2; }; done
 for ve in PYTHONPATH NODE_PATH CLASSPATH RUBYLIB PERL5LIB; do  # what leads into the checkout: a clone would run its code
-  eval "vp=:\${$ve-}"; case $vp/ in *:"$CHECKOUT"/* | *:"$CHECKOUT":*) unset "$ve"; echo "UNSET in this shell: $ve=${vp#:}" >&2 ;; esac; done
+  eval "vg=\${$ve-}"; vq=$vg:; while [ -n "$vq" ]; do vp=${vq%%:*}; vq=${vq#*:}
+    ! inco "$vp" || { unset "$ve"; echo "UNSET in this shell: $ve=$vg" >&2; break; }; done; done
 vq=$PATH:; PATH=; vg=; while [ -n "$vq" ]; do vp=${vq%%:*}; vq=${vq#*:}
   if own "$vp"; then [ "$vp" = "$S/guard" ] || PATH=$PATH:$vp; continue; fi
-  case $vp/ in "$CHECKOUT"/*) ve=y ;; /*) ve=; [ ! -e "$vp/../pyvenv.cfg" ] || ve=y ;; *) ve= ;; esac  # the tools of the checkout and
+  case $vp in /*) ve=y; inco "$vp" || [ -e "$vp/../pyvenv.cfg" ] || ve= ;; *) ve= ;; esac  # the tools of the checkout and
   [ -z "$ve" ] || { echo "LEFT OUT of PATH: $vp" >&2; continue; }  # of each Python environment go: they run what is there
   [ -n "$vg" ] || { vg="pip pip3"; PATH=$PATH:$S/guard; }  # before all that stays of yours
   for ve in "$vp"/pip[0-9]*; do [ ! -e "$ve" ] || vg="$vg ${ve##*/}"; done; PATH=$PATH:$vp; done; PATH=${PATH#:}
@@ -65,36 +74,45 @@ boxed() {  # boxed RUN, or boxed with a script on its input, which has this file
     { echo "NO BOX: this system gives no mount and process namespaces, or has no unshare and flock that can make them" >&2; return 125; }
   mkdir -p "$S/home-layer/up" "$S/home-layer/work" || { echo "NO BOX: $S cannot be written" >&2; return 125; }
   bx_k=; ! setpriv --pdeathsig KILL true 2> /dev/null || bx_k="setpriv --pdeathsig KILL"  # as root it ends with its caller
-  ( flock -n 9 || { echo "BOX BUSY: process $(cat "$S/home-layer/pid") has one open: nothing was run" >&2; exit 125; }
+  ( flock -n 9 || { echo "BOX BUSY: process $(cat "$S/home-layer/pid") has one open: nothing was run. Wait for it, or endbox" >&2; exit 125; }
     sh -c 'echo "$PPID"' > "$S/home-layer/pid"
     BT_C=$CHECKOUT BX_I="$bx_r $(id -u) $(id -g)" BT_BOX=1 exec $bx_k unshare $bx_r -mpf --mount-proc --kill-child sh -c 'exec 9>&-  # the lock stays with unshare
     bx_no() { echo "NO BOX: $1" >&2; exit 125; }
     bx_w=$PWD; cd "$BT_S" && bx_c=$(CDPATH= cd "$BT_C" && pwd -P) || bx_no "the checkout is not there"
-    bx_h=$(CDPATH= cd "${HOME:-/}" && pwd -P) || bx_h=/; case $bx_h/ in // | "$BT_S"/*) bx_h=none ;; *)
+    bx_q=none bx_h=$(CDPATH= cd "${HOME:-/}" && pwd -P) || bx_h=/; case $bx_h/ in // | "$BT_S"/*) bx_h=none ;; *)
       bx_o="lowerdir=$bx_h,upperdir=$BT_S/home-layer/up,workdir=$BT_S/home-layer/work"
       ( cd "$bx_h" && ! grep -qF " $bx_h/" /proc/self/mountinfo &&  # a disk of yours mounted in it would not be seen through the layer
           { mount -t overlay -o "$bx_o,userxattr" overlay "$bx_h" || mount -t overlay -o "$bx_o" overlay "$bx_h"; } 2> /dev/null || exit 1
         find . -maxdepth 3 -type s 2> /dev/null | while IFS= read -r bx_d; do  # from here, under the layer: a service of yours that
           mount -c --bind "$bx_d" "$bx_h/$bx_d"; done; true ) ||  # listens in the home is reached at its own socket, not at a copy
-        { bx_h=none; echo "YOUR HOME IS READ-ONLY in the box: a run that writes there needs newhome" >&2; }
-      for bx_d in "$bx_h/.gradle/daemon" "$bx_h/.m2/mvnd/registry" "$bx_h/.kotlin/daemon"; do  # a build daemon of yours that
-        [ ! -d "$bx_d" ] || mount -t tmpfs none "$bx_d" || bx_no "$bx_d cannot be hidden"; done ;; esac  # runs would build outside
+        { bx_q=$bx_h bx_h=none; mount --rbind "$bx_q" "$bx_q" || bx_no "your home cannot be mounted"
+          echo "YOUR HOME IS READ-ONLY in the box: a run that writes there needs newhome" >&2; } ;; esac
     for bx_d in /tmp /var/tmp /dev/shm /run; do [ ! -d "$bx_d" ] || mount --rbind "$bx_d" "$bx_d" || bx_no "$bx_d cannot be mounted"; done
-    case $BT_S/ in "$bx_h"/*) bx_d=y ;; /tmp/* | /var/tmp/* | /dev/shm/*) bx_d= ;; *) bx_d=y ;; esac  # one mount with /tmp: a rename works
+    case $BT_S/ in "$bx_h"/* | "$bx_q"/*) bx_d=y ;; /tmp/* | /var/tmp/* | /dev/shm/*) bx_d= ;; *) bx_d=y ;; esac  # one mount with /tmp: a rename works
     [ -z "$bx_d" ] || mount -c --rbind . "$BT_S" || bx_no "the scratch directory cannot be mounted"  # from here, not through the layer
     case $bx_c/ in "$BT_S"/*) bx_c=none ;; *) mount --bind "$bx_c" "$bx_c" || bx_no "the checkout cannot be mounted" ;; esac
     bx_m=$(cat /proc/self/mountinfo) && printf "%s\n" "$bx_m" | { while read -r bx_n _ _ _ bx_p bx_o _; do bx_p=$(printf "%b" "$bx_p")
       [ -e "$bx_p" ] || continue  # hidden by a later mount, here and on the next line: it cannot be reached
       bx_v=$(sed -n "s/^mnt_id:[[:space:]]*//p" /proc/self/fdinfo/0 < "$bx_p") 2> /dev/null && [ "$bx_v" != "$bx_n" ] && continue
-      case $bx_p/ in "$bx_c"/ | /run/media/* | /run/host/* | /run/user/*/gvfs/* | /run/user/*/doc/*) ;;  # your disks and the host, under /run
-        "$bx_h"/* | "$BT_S"/* | /tmp/* | /var/tmp/* | /dev/* | /proc/* | /sys/* | /run/*) continue ;; esac
+      case $bx_p/ in "$BT_S"/*) continue ;; "$bx_c"/ | "$bx_q"/* | /run/media/* | /run/host/* | /run/user/*/gvfs/* | /run/user/*/doc/*) ;;
+        "$bx_h"/* | /tmp/* | /var/tmp/* | /dev/* | /proc/* | /sys/* | /run/*) continue ;; esac  # above: your disks and the host, under /run
       mount -o "remount,bind,$bx_o,ro" "$bx_p" 2> /dev/null || bx_no "$bx_p stays writable"; done; } || exit 125
-    { [ ! -w / ] && { [ "$bx_c" = none ] || [ ! -w "$bx_c" ]; }; } || bx_no "the checkout stays writable"
+    [ ! -w / ] || bx_no "/ stays writable"; for bx_d in "$bx_c" "$bx_q"; do [ "$bx_d" = none ] || [ ! -w "$bx_d" ] || bx_no "$bx_d stays writable"; done
+    bx_h=${HOME:-/}; for bx_d in "$bx_h/.gradle" "${GRADLE_USER_HOME:-/none}" "$bx_h/.kotlin" "$bx_h/.local/share/kotlin" "${XDG_DATA_HOME:-/none}/kotlin" "$bx_h/.m2/mvnd"; do
+      case $bx_d in */mvnd) bx_d=$bx_d/registry ;; *) bx_d=$bx_d/daemon ;; esac  # a build daemon of yours that runs would build outside
+      [ ! -d "$bx_d" ] || mount -t tmpfs none "$bx_d" || bx_no "$bx_d cannot be hidden"; done
+    unset SCCACHE_SERVER_UDS; export SCCACHE_SERVER_PORT=42260  # so would the compile server of your sccache
     cd "$bx_w" || bx_no "$bx_w is not there"
     bx_i=${BX_I#-r }; case $BX_I in -r*) set -- unshare -U --map-user="${bx_i% *}" --map-group="${bx_i#* }" -- "$@"
       unshare -U --map-user="${bx_i% *}" --map-group="${bx_i#* }" true 2> /dev/null || bx_no "this unshare gives no second user namespace" ;; esac
-    unset BX_I BT_C bx_w bx_c bx_h bx_o bx_d bx_m bx_i
-    "$@"' boxed "$@" ) 9> "$S/home-layer/lock"  # not exec: the first process takes in what the others leave
+    unset BX_I BT_C bx_w bx_c bx_h bx_q bx_o bx_d bx_m bx_i
+    "$@"; exit "$?"' boxed "$@" ) 9> "$S/home-layer/lock"  # the shell stays, as the first process, which takes in what the others
+}  # leave: as the last command, RUN would be that process itself where sh is bash
+endbox() {  # ends the box that is open, and all that is in it, once its process is seen to hold the lock: a number alone can
+  # have come to name another process of yours
+  eb_p=$(cat "$S/home-layer/pid" 2> /dev/null) && [ -n "$eb_p" ] && for eb_f in "/proc/$eb_p/fd"/*; do
+    [ ! "$eb_f" -ef "$S/home-layer/lock" ] || { kill -KILL "$eb_p"; return; }; done
+  echo "NOTHING ENDED: the process that has the box open is not known, or it has ended" >&2; return 1
 }
 inbox() { [ -n "${BT_BOX-}" ] || { echo "NOT IN THE BOX: nothing was run. Start this with boxed" >&2; return 1; }; }
 newtmp() { nt_d=$(mktemp -d "${S:?}/tmp/XXXXXX") && TMPDIR=$nt_d && export TMPDIR; }
@@ -220,13 +238,24 @@ that the user agreed to run in the checkout itself (SKILL.md, section 0, item 3)
 
 One box at a time. It is the containment that section 2 asks for: what a script starts, a build's daemon too, ends with
 it, so what must run together goes in one script. `BOX BUSY` names the process that has one open: wait for it, or end it
-and all that is in it with `kill -KILL` (it does not end on `TERM`). What a server of yours does for a run is done outside
-the box and stays after it: remove the containers that a run started through Docker before the next run. The box hides the
-registries of Gradle's, mvnd's and Kotlin's daemons, so that a build there does not go to one of yours that runs already.
+and all that is in it with `endbox`, not with `kill` and that number, which can name another process by then. What a server
+of yours does for a run is done outside the box and stays after it: remove the containers that a run started through Docker
+before the next run. The box hides the registries of Gradle's, mvnd's and Kotlin's daemons, so that a build there does not go
+to one of yours that runs already: in their usual places, and in those that `GRADLE_USER_HOME` and `XDG_DATA_HOME` name, not
+where a property names another. So before the first build with one of these, in the clone:
+
+```sh
+{ env; cat ~/.m2/mvnd.properties "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties" gradle.properties; } 2> /dev/null |
+  grep -E 'daemon\.registry\.base|mvnd\.(registry|daemonStorage)|runFilesPath'
+```
+
+Where that prints a line, build nothing until the user has ended those daemons (`gradle --stop`, `mvnd --stop`; Kotlin's by
+its process), and say so in the report.
 
 What a run meets only because of the box is not the project's failure: `Read-only file system`; `Invalid cross-device link`,
 for a rename or a hard link between `/tmp` and `$S`, or of a directory that your home had before; a shell as process 1;
-and, for an ordinary user, root's files shown as nobody's, on which `ssh` can refuse the system's own settings (`Bad owner
+and, for an ordinary user, a program that needs its set-uid bit (`sudo`; `newuidmap`, which rootless Podman and Buildah
+call): a step that needs one is not run, and the report says so; and root's files shown as nobody's, on which `ssh` can refuse the system's own settings (`Bad owner
 or permissions`): this leaves those out, `export GIT_SSH_COMMAND="ssh -F $([ -e ~/.ssh/config ] && echo ~/.ssh/config || echo none)"`.
 `$S/home-layer` takes a copy of each file of your home that a run changes or only touches, a whole Go build cache for one:
 keep `$S` off a small tmpfs.
@@ -245,7 +274,8 @@ build runs a clone's code. So in each clone of a Cargo project, before its first
 --format-version 1` must name a `target_directory`, and a `build_directory` where it names one, inside the clone. Where
 one is outside, export `CARGO_TARGET_DIR` and `CARGO_BUILD_BUILD_DIR`, both as `target` in the `workspace_root` that it
 names, in every shell that works on that clone, after `layout.sh`. Any other variable of yours that gives all your
-checkouts one place for an install or a build (`env | grep '=/'`) is unset there too.
+checkouts one place for an install or a build (`env | grep '=/'`) is unset there too, and so is any that leads into the
+checkout (`env | grep -F "$CHECKOUT"`: a `--require` in `NODE_OPTIONS`, say): a clone would run its code.
 
 `UNSET in this shell` names each such variable that you had. Where the gate reads one of them, or calls a tool of the
 environment by its name (`pytest`, not `uv run pytest`), each clone gets one of its own, in every shell that works on it,
@@ -295,7 +325,9 @@ was not looked at.
 
 A clone's `origin/main` is the checkout's own `main`, which can be behind the host's or ahead of it. Where a step of the
 gate compares with it (changed files, affected packages), give each clone the host's first: `git -C "$S/clone-probe" fetch
--q --no-tags https://github.com/OWNER/REPO +refs/heads/main:refs/remotes/origin/main`.
+-q --no-tags https://github.com/OWNER/REPO +refs/heads/main:refs/remotes/origin/main`. A submodule whose `url` in
+`.gitmodules` is relative (`../lib.git`) is looked for beside the checkout too, not on the host: give each clone the host's
+address before its setup, `git -C "$S/clone-probe" remote set-url origin https://github.com/OWNER/REPO` (pushes stay closed).
 
 The fixes go on a branch of a clone of their own, which starts at the head under test:
 
@@ -305,6 +337,7 @@ mkclone clone-fix && cd "$S/clone-fix" && git switch -q -c "$B" && git log -1 --
 ```
 
 Commit there in the box too, `boxed git commit -m "..."`: a commit runs the hooks that the clone's setup can have put there.
+So can `revert`, `switch`, `checkout`, `merge`, `rebase` and `bisect`: in a clone that is set up, each of them goes in the box.
 
 A later shell goes back to that clone with `cd`, not with `mkclone`. What earlier runs left can let a fix's repro
 pass: in the clone, beside it, or in your home directory. So once the fix is committed there, `recheck "$S/clone-fix"`
