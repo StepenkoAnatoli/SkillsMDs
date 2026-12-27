@@ -2124,7 +2124,8 @@ none82 = "no mounts of one's own here"
 move82 = """mkdir -p "$HOME/old/sub" && boxed sh -c 'mkdir "$HOME/new" && mv "$HOME/new" "$HOME/old/new" && mv "$HOME/old" "$HOME/moved" && rm -r "$HOME/moved" && ls "$HOME" | wc -l'; echo "rc $?"; ls "$HOME" """
 got82 = [in82("move" + str(u), move82, user=u) for u in (False, True)] if BOXES else None
 check("the box: directories in the home can be renamed and removed there, in an ordinary user's box too (FB40-F1)", None if got82 is None else got82 == [["0", "rc 0", "old"]] * 2, none82 if got82 is None else str(got82))
-end82 = """boxed sh -c 'sleep 82.5 & echo "$S/started" > "$S/started82"'; echo "rc $?"; sleep 0.2; ps -eo args | grep -c '^sleep 82[.]5'; (boxed sh -c 'touch "$S/open82"; sleep 2' & while [ ! -e "$S/open82" ]; do sleep 0.05; done; boxed echo RAN; echo "rc $?"; wait); boxed echo next"""
+mark82 = f"82.{os.getpid()}"  # this run's own: another run beside it, of a text whose box leaves this, is not counted
+end82 = """boxed sh -c 'sleep MARK82 & echo "$S/started" > "$S/started82"'; echo "rc $?"; sleep 0.2; ps -eo args | grep -c '^sleep MARK82$'; (boxed sh -c 'touch "$S/open82"; sleep 2' & while [ ! -e "$S/open82" ]; do sleep 0.05; done; boxed echo RAN; echo "rc $?"; wait); boxed echo next""".replace("MARK82", mark82)
 got83 = [in82("end" + str(u), "export S; " + end82, user=u) for u in (False, True)] if BOXES and shutil_which("ps") else None
 check("the box: what it started ends with it, a second one at the same time is refused, and the next one works (FB40-F2)", None if got83 is None else all([l for l in o if not l.startswith("NO BOX: another box of this run is open")] == ["rc 0", "0", "rc 125", "next"] and len(o) == 5 for o in got83), (none82 + ", or no ps") if got83 is None else str(got83))
 got84 = in82("names", """export c=1 h=2 d=3 m=4 i=5 p=6 n=7 o=8 v=9; boxed sh -c 'echo "$c $h $d $m $i $p $n $o $v ${BT_C-none} ${BX_I-none}"; export -p | grep -c "bx_"'""") if BOXES else None
