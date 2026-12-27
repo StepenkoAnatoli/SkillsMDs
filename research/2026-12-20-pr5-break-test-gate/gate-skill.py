@@ -34,6 +34,9 @@ def read_text(path):  # R94-F2, R95-F2/F3: every text the gate reads or writes i
         return f.read()
 
 
+os.environ["BT_BOX"] = "1"  # the recipes that are run here one by one stop outside the box; the box has checks of its own
+
+
 def write_text(path, body):
     with open(path, "w", encoding="utf-8", errors="surrogateescape") as f:
         return f.write(body)
@@ -2077,8 +2080,45 @@ want77 = [[f"P {g77}::", f"P {g77}:/a b", f"P {os.path.join(d108, 's76', 'c', '.
 check("session layout: PATH is as it was, but for the stop for pip; a second read changes nothing; a scratch directory reached through a link is known by its real path (FB38's follow-up 2)", all(re.findall("(?m)^P .*$", o) == [w, w] and f"S {os.path.join(d108, 's76')} {os.path.join(d108, 's76', 'c', '.venv')}" in o.splitlines() and "LEFT OUT" not in o for o, w in zip(out77, want77)), str(out77)[:900])
 out78 = shell("sh", FRESH + '(newhome && echo "$HOME" && env)', env=dict(s31, S=os.path.join(d108, "s67"), PNPM_HOME="/mine/pnpm", XDG_BIN_HOME="/mine/bin", XDG_DATA_HOME="/mine/data", XDG_CONFIG_HOME="/mine/config", XDG_STATE_HOME="/mine/state"), cwd=d108)[1].splitlines()
 check("the empty home: the places that yarn and pnpm take for global packages are in it (FB38-F3)", len(out78) > 1 and sorted(l.replace(out78[0], "H") for l in out78 if re.match("(PNPM_HOME|XDG_(BIN|DATA|CONFIG|STATE)_HOME)=", l)) == ["PNPM_HOME=H/.local/bin", "XDG_CONFIG_HOME=H/.config", "XDG_DATA_HOME=H/.local/share", "XDG_STATE_HOME=H/.local/state"], str([l for l in out78 if "HOME=" in l])[:600])
-check("text: each installer that the gate calls is asked where it would write, before anything is installed, and a clone's exports name its own environment to every tool (FB38-F2, R138-F3)", "So ask each installer that the gate calls where it would write: in each clone, once its environment is made and before anything is installed, `uv pip install --dry-run -v -r /dev/null`" in rec99
-      and "Go on only where that is in this clone, or in the new home. For uv, `export UV_PYTHON=\"$PWD/.venv/bin/python\"` in that clone sends it there (it holds" in rec99 and "`export VIRTUAL_ENV=\"$PWD/.venv\" UV_PROJECT_ENVIRONMENT=\"$PWD/.venv\" PATH=" in rec99, "not in the text")
+check("text: each installer that the gate calls is asked where it would write, before anything is installed, and a clone's exports name its own environment to every tool (FB38-F2, R138-F3)", "in each clone, once its environment is made and before anything is installed: `uv pip install --dry-run -v -r /dev/null`" in rec99
+      and "For uv, `export UV_PYTHON=\"$PWD/.venv/bin/python\"` in that clone sends it there (it holds" in rec99 and "`export VIRTUAL_ENV=\"$PWD/.venv\" UV_PROJECT_ENVIRONMENT=\"$PWD/.venv\" PATH=" in rec99, "not in the text")
+BOXES = shell("sh", 'r=; [ "$(id -u)" = 0 ] && unshare -m true 2> /dev/null || r=-r; unshare $r -m mount --bind /tmp /tmp', cwd=d108)[0] == 0  # mounts of one's own
+def box79(where):  # boxed as the text has it, a script on its input; the user's home, checkout and scratch directory in one directory of the name given
+    top = os.path.join(d108, "box " + where)
+    home, co, sc = os.path.join(top, "home"), os.path.join(top, "home/co" if where == "co in home" else "co"), os.path.join(top, "home/s" if where == "s in home" else "s")
+    for d in (home, co, sc):
+        os.makedirs(d, exist_ok=True)
+    write_text(os.path.join(home, "f"), "mine\n")
+    write_text(os.path.join(sc, "layout.sh"), help108)
+    env = dict({k: v for k, v in s31.items() if k not in ("BT_BOX", "BT_S")}, **OWNGIT, HOME=home, S=sc, CHECKOUT=co)
+    shell("sh", "git init -q . && echo a > a && git add a && git -c user.name=U -c user.email=u@u -c commit.gpgsign=false commit -q -m 1", env=env, cwd=co)
+    out = shell("sh", """. "$S/layout.sh" && cd "$S" && boxed <<'END'
+for f in "$CHECKOUT/a" "$CHECKOUT/.git/config" "$CHECKOUT/new"; do (echo x >> "$f") 2> /dev/null && echo "WROTE $f"; done; for d in / /usr /etc; do [ ! -w "$d" ] || echo "WRITABLE $d"; done
+echo theirs > "$HOME/f" && cat "$HOME/f"; echo s > "$S/f" && cat "$S/f"; pwd; boxed sh -c 'echo "in $BT_BOX"'; (newhome && echo n > "$HOME/n" && cat "$HOME/n"); exit 7
+END
+echo "rc $?"; cat "$HOME/f"; git -C "$CHECKOUT" status --porcelain; boxed sh -c 'exit 5'; echo "rc $?" """, env=env, cwd=co)[1]
+    return out.replace(top, "T").splitlines() == ["theirs", "s", "T/" + os.path.relpath(sc, top), "in 1", "n", "rc 7", "mine", "rc 5"] or out[-900:]
+for k, where in enumerate(("apart", "co in home", "s in home")):
+    said79 = box79(where) if BOXES else None
+    if k == 0:
+        check("the box: what runs in it writes nothing in the checkout or in the machine's directories, what it writes in the home goes to a layer of the run's, and its status is kept (FB39-F1 to F4, R139-F1)", True if said79 is True else None if said79 is None else False, "no mounts of one's own here" if said79 is None else "" if said79 is True else said79)
+    else:
+        both79 = said79 if k == 1 else (both79 if both79 is not True else said79)
+check("the box: with the checkout in the home, the scratch directory in the home, and names with a space (FB39-F4)", True if both79 is True else None if both79 is None else False, "no mounts of one's own here" if both79 is None else "" if both79 is True else both79)
+os.makedirs(os.path.join(d108, "none80"))
+write_text(os.path.join(d108, "none80", "unshare"), "#!/bin/sh\necho not permitted >&2\nexit 1\n")
+os.chmod(os.path.join(d108, "none80", "unshare"), 0o755)
+e80 = dict({k: v for k, v in s31.items() if k != "BT_BOX"}, PATH=os.path.join(d108, "none80") + ":" + os.environ.get("PATH", os.defpath))
+out80 = shell("sh", help108 + 'boxed sh -c "echo RAN"; echo "rc $?"; cd "$CO80" && fresh; echo "rc $?"; L="$S/L80" sh "$GATE80"; echo "rc $?"; ls -d "$S/L80" 2> /dev/null; export BT_BOX=agreed; boxed sh -c "echo agreed"; fresh 2> /dev/null; echo "rc $?"',
+              env=dict(e80, CO80=RUNCLONE, GATE80=os.path.join(d108, "gate80.sh")), cwd=d108)[1] if write_text(os.path.join(d108, "gate80.sh"), gs[0] if gs else "") else ""
+check("the box: where the system gives none, NO BOX and nothing is run; fresh and the gate script stop outside it, and run where the user agreed (FB39-F1 to F4)", out80.count("NO BOX: ") == 1 and "RAN" not in out80 and re.findall("(?m)^(rc [0-9]+|agreed)$", out80) == ["rc 125", "rc 1", "rc 2", "agreed", "rc 0"] and out80.count("NOT IN THE BOX: nothing was run.") == 2, out80[-700:])
+shell("sh", "rm -f .git/break-test-ran*", cwd=RUNCLONE)
+check("text: all that runs in a clone runs in the box, and without one the user is asked first; what an installer is asked, with the step's own options and for the executables too (FB39-F1 to F3)", "All that runs in a clone, its setup first of all, runs in the box:" in rec99 and "Ask the user before anything runs in a clone, and tell them so. With their yes, or on a disposable machine that holds nothing of theirs, `export BT_BOX=agreed` in each shell" in rec99
+      and "with the options that the gate's own step gives it (`--system`), and go on only where all that it names is in this clone, or in the new home:" in rec99 and "`yarn global bin`, `pnpm root -g` and `pnpm bin -g`, `gem env`." in rec99 and "(any setting that is a path)" in rec99
+      and "Any run in a clone where the recipe's box cannot be made (`NO BOX`), unless the machine is disposable" in flat98 and "runs in the recipe's box (`boxed`), where the user's files and tools cannot be written." in flat98, "not in the text")
+write_text(os.path.join(d108, "shim72", "python3"), "#!/bin/sh\necho \"$OWN81\"\n")
+out81 = [shell("sh", help108 + "yours; echo \"rc $?\"", env=dict(e72, S=os.path.join(d108, "s76"), OWN81=os.path.join(d108, x)), cwd=d108)[1].strip().splitlines()[-1] for x in ("lnk77/c/.venv", "s76/c/.venv")]
+check("session layout: a clone's own environment is known by its real path where the clone is named through a link (FB39's follow-up 1)", out81 == ["rc 0", "rc 0"], str(out81))
 rec23 = re.findall(r"(?ms)^```bash\n(RUN=baseline.*?)^```", text["references/probe-recipes.md"])
 os.makedirs(os.path.join(d108, "s25", "venv-recorder", "bin"))
 write_text(os.path.join(d108, "s25", "startup_check.py"), "")
