@@ -66,6 +66,9 @@ yours() {  # asks python and python3 whose they are here: a shim or a link can s
 yours || { echo "NO LAYOUT: a clone's pip would write into it. Take away what leads there (a wrapper on PATH; for pyenv, export PYENV_VERSION=system, or a version), and read this again" >&2; return 1 2> /dev/null || exit 1; }
 FIX= FROM=$CHECKOUT  # what clones are made from: "$S/clone", the host's clone, instead where the checkout lacks that head
 export CI="${CI:-true}"  # as CI has it: without it vitest, for one, writes a missing snapshot and passes
+cn=$(printf %s "$S" | cksum); export COMPOSE_PROJECT_NAME="bt${cn%% *}"  # the run's own: with the name that the project's file
+# gives, a clone's `docker compose` would replace the containers that you have running, and `down -v` delete their volumes
+export TURBO_CACHE=local:rw  # Turborepo stores what a probe built in the cache that your team shares, with --force too
 boxed() {  # boxed RUN, or boxed with a script on its input, for bash (for sh, where there is no bash), which has this file
   # read first. RUN can write in $S, /tmp, /var/tmp, /dev and /run, as root also the kernel's settings (/proc/sys, /sys),
   # and nowhere else: not in the checkout, not on your disks under /run/media, not in your tools, whatever they are set to. It has your home, but what it writes
@@ -125,7 +128,8 @@ newhome() {  # (newhome && RUN), in ( ): an empty home, for a JVM too, which ask
   # XDG_RUNTIME_DIR stays: it leads to services of yours (a rootless Docker), which a run can need. _JAVA_OPTIONS wins
   # over a command's own options and over what a project's CI sets in JAVA_TOOL_OPTIONS, which every JVM reads
   nh_d=$(mktemp -d "${S:?}/tmp/home.XXXXXX") && unset GOPATH GOBIN GOMODCACHE GOCACHE CARGO_HOME CARGO_INSTALL_ROOT \
-    GRADLE_USER_HOME NPM_CONFIG_PREFIX XDG_BIN_HOME &&  # where installs and downloads would still go to yours
+    GRADLE_USER_HOME NPM_CONFIG_PREFIX XDG_BIN_HOME KUBECONFIG DOCKER_CONFIG CLOUDSDK_CONFIG AZURE_CONFIG_DIR GH_CONFIG_DIR \
+    AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE &&  # where installs and downloads would still go to yours, and your logins
     export XDG_CONFIG_HOME="$nh_d/.config" XDG_DATA_HOME="$nh_d/.local/share" XDG_STATE_HOME="$nh_d/.local/state" &&  # not
     # unset: for root, yarn would take /usr/local/share. And npm's -g and link would go beside its node, whatever the home
     # is (nvm refuses to run with this prefix: a step that calls nvm gets its node by PATH instead)
@@ -254,7 +258,10 @@ One box at a time. It is the containment that section 2 asks for: what a script 
 it, so what must run together goes in one script. `BOX BUSY` names the process that has one open: wait for it, or end it
 and all that is in it with `endbox`, not with `kill` and that number, which can name another process by then. What a server
 of yours does for a run is done outside the box and stays after it: remove the containers that a run started through Docker
-before the next run. The box hides the registries of Gradle's, mvnd's and Kotlin's daemons, so that a build there does not go
+before the next run, those of the run's own project alone (`docker compose -p "$COMPOSE_PROJECT_NAME" down -v`), never by a
+name or a list that can hold the user's. Where the project gives a name of its own past that variable (`container_name`, `-p`,
+a tool that starts its containers itself), look at `docker ps -a` and `docker volume ls` before the first run: where one of
+that name is there, no step that uses it is run without the user's yes. The box hides the registries of Gradle's, mvnd's and Kotlin's daemons, so that a build there does not go
 to one of yours that runs already: in their usual places, and in those that `GRADLE_USER_HOME` and `XDG_DATA_HOME` name, not
 where a property names another. So before the first build with one of these, in the clone:
 
@@ -358,8 +365,8 @@ mkclone clone-fix && cd "$S/clone-fix" && git switch -q -c "$B" && git log -1 --
 
 Commit there in the box too, `boxed git commit -m "..."`: a commit runs the hooks that the clone's setup can have put there.
 So can `revert`, `switch`, `checkout`, `merge`, `rebase` and `bisect`: in a clone that is set up, each of them goes in the box.
-Where the setup gave the clone a filter of its own (`git config --local --get-regexp '^(filter|include|core.fsmonitor)'` there
-prints it), so does every git command that reads the clone's files: `add`, `status`, `diff`, `reset`, and `recheck`.
+So does every other git command there but the hand-over's and the bundle's: the setup can have given the clone filters and
+drivers of its own, which `add`, `status`, `diff` and `reset` run. `recheck` is a function: `echo 'recheck "$S/clone-fix"' | boxed`.
 A fix that changes a file which git-lfs keeps is not made: no fetch, bundle or `recheck` carries its content. It is reported,
 with the changed file beside the report.
 
