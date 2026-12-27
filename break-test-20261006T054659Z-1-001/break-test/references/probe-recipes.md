@@ -9,6 +9,7 @@ Shell recipes. Those before "Pinning the commit under test" were run, as written
 ```sh
 # $S/layout.sh: read it, with . "$S/layout.sh", in every shell that works on a clone
 [ -z "${ZSH_VERSION-}" ] || emulate sh  # zsh (macOS's own shell) reads this file, and the commands of these recipes, as sh does
+unalias cd 2> /dev/null || :; unset -f cd chpwd; unset chpwd_functions  # a cd of your own that prints would be read as a path
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR  # these
 # would send the clones' git commands to the checkout. Fill the next four in once, as they are, not as commands: a new
 # shell that worked them out again could get another head, or none.
@@ -52,7 +53,10 @@ vq=$PATH:; PATH=; vg=; while [ -n "$vq" ]; do vp=${vq%%:*}; vq=${vq#*:}
   [ -n "$vg" ] || { vg="pip pip3"; PATH=$PATH:$S/guard; }  # before all that stays of yours
   for ve in "$vp"/pip[0-9]*; do [ ! -e "$ve" ] || vg="$vg ${ve##*/}"; done; PATH=$PATH:$vp; done; PATH=${PATH#:}
 for vp in $vg; do [ -x "$S/guard/$vp" ] || {  # a pip that is not the clone's own can be a link into an environment of yours
-  printf '%s\n' '#!/bin/sh' 'echo "NO PIP HERE: the clone has no environment, or one without pip, or its bin is not first on PATH. The next pip would write elsewhere: nothing was run" >&2; exit 3' > "$S/guard/$vp" && chmod +x "$S/guard/$vp"; }; done
+  printf '%s\n' '#!/bin/sh' 'echo "NO PIP HERE: the clone has no environment, or one without pip, or its bin is not first on PATH. The next pip would write elsewhere: nothing was run" >&2; exit 3' > "$S/guard/$vp" && chmod +x "$S/guard/$vp" && [ -x "$S/guard/$vp" ]; } ||
+  { echo "NO LAYOUT: no file in $S can be executed (a noexec mount?): take another place for it" >&2; return 1 2> /dev/null || exit 1; }; done
+find "$S/guard" -prune -cnewer "$S/guard" -samefile "$S" > /dev/null 2>&1 || {  # what shows what a run changed
+  echo "NO LAYOUT: this find has no -cnewer or no -samefile, as BusyBox's has not. With the user's yes, install GNU's (Alpine: findutils; and for the box, util-linux)" >&2; return 1 2> /dev/null || exit 1; }
 yours() {  # asks python and python3 whose they are here: a shim or a link can still lead to an environment of yours
   for yo_p in python python3; do
     yo_d=$("$yo_p" -Ic 'import sys; print("" if sys.prefix == sys.base_prefix else sys.prefix)' 2> /dev/null) || continue
@@ -61,13 +65,13 @@ yours() {  # asks python and python3 whose they are here: a shim or a link can s
 yours || { echo "NO LAYOUT: a clone's pip would write into it. Take away what leads there (a wrapper on PATH; for pyenv, export PYENV_VERSION=system, or a version), and read this again" >&2; return 1 2> /dev/null || exit 1; }
 FIX= FROM=$CHECKOUT  # what clones are made from: "$S/clone", the host's clone, instead where the checkout lacks that head
 export CI="${CI:-true}"  # as CI has it: without it vitest, for one, writes a missing snapshot and passes
-boxed() {  # boxed RUN, or boxed with a script on its input, which has this file read first. RUN can write in $S, /tmp,
-  # /var/tmp, /dev and /run, as root also the kernel's settings (/proc/sys, /sys), and nowhere else: not in the checkout,
-  # not on your disks under /run/media, not in your tools, whatever they are set to. It has your home, but what it writes
+boxed() {  # boxed RUN, or boxed with a script on its input, for bash (for sh, where there is no bash), which has this file
+  # read first. RUN can write in $S, /tmp, /var/tmp, /dev and /run, as root also the kernel's settings (/proc/sys, /sys),
+  # and nowhere else: not in the checkout, not on your disks under /run/media, not in your tools, whatever they are set to. It has your home, but what it writes
   # there goes to $S/home-layer. When RUN ends, all that it started is ended. Status 125 and NO BOX: it could not be made,
   # and RUN was not run; with BOX BUSY: another one of this run is open
   export BT_S="$S"
-  [ "$#" -gt 0 ] || { bx_f=$(mktemp "$S/tmp/box.XXXXXX") && { echo '. "$BT_S/layout.sh" || exit'; cat; } > "$bx_f" && set -- sh "$bx_f" || return 125; }
+  [ "$#" -gt 0 ] || { bx_f=$(mktemp "$S/tmp/box.XXXXXX") && { echo '. "$BT_S/layout.sh" || exit'; cat; } > "$bx_f" && set -- "$(command -v bash || echo sh)" "$bx_f" || return 125; }
   [ -z "${BT_BOX-}" ] || { "$@"; return; }  # in it already
   bx_r=; [ "$(id -u)" = 0 ] && unshare -mpf --mount-proc --kill-child true 2> /dev/null || bx_r=-r
   command -v flock > /dev/null && unshare $bx_r -mpf --mount-proc --kill-child true 2> /dev/null ||
@@ -264,7 +268,8 @@ keep `$S` off a small tmpfs.
 nothing but the rest of this section keeps a clone's install out of your own tools, and that does not see every way that
 a tool can be set up: a known limit. Ask the user before anything runs in a clone, and tell them so. With their yes, or on
 a disposable machine that holds nothing of theirs, `export BT_BOX=agreed` in each shell, which lets `fresh` and the gate
-script run; without it nothing is run in a clone, and the report says so.
+script run; without it nothing is run in a clone, and the report says so. `boxed` only starts RUN then: it neither ends what a
+run leaves nor keeps two runs apart. Section 2 of SKILL.md says what a run without a containment needs.
 
 Each clone gets its own install, with its cache under `$S` (`npm_config_cache="$S/npm-cache" npm ci` in the clone). The first run linked the checkout's `node_modules` into a clone instead; a link lets a probe or an install script write into the user's checkout, and lets a clean-checkout probe pass on the checkout's state, so it is not used. A project that installs into a Python environment gets one for each clone, made in it (`python3 -m venv .venv`, before Poetry's first install too; with conda, unset `PIP_REQUIRE_VIRTUALENV` for it), never yours.
 
@@ -435,6 +440,8 @@ Record in the report that the environment lacked the version and that it was ins
 One script runs the gate and leaves a per-step log and exit code, so the same command serves baseline, probes and the final check.
 
 ```sh
+[ -n "${BASH_VERSION-}" ] || [ ! -f "$0" ] || ! command -v bash > /dev/null || exec bash "$0" "$@"  # by bash, where there
+# is one: dash sends a step that has &> to the background, where its failure is not seen
 [ -n "${BT_BOX-}" ] || { echo "NOT IN THE BOX: nothing was run. Start this with boxed, of layout.sh" >&2; exit 2; }
 [ "$(cat .git/break-test-clone 2> /dev/null)" = "$(pwd -P)" ] ||  # as mkclone, or settle, marks each clone, at its top
   { echo "NOT IN A CLONE of this run: nothing was run" >&2; exit 2; }
@@ -579,6 +586,9 @@ unshare -rn bash -c "python3 $S/lo-up.py || exit 2
   if curl -sS --max-time 5 https://registry.npmjs.org/ >/dev/null 2>&1; then echo 'NOT PERFORMED: the network is reachable'; exit 2; fi
   echo offline; node scripts/prepare-fetchproof.mjs && npx vitest run --reporter=json --outputFile=$OUT" )
 ```
+
+For an ordinary user these tests run as root of a namespace, who may read a file of mode 000, and whom a test can skip: run
+what fails or is skipped here alone again under `unshare -r`, which leaves the network. What stays is this probe's own.
 
 The `curl` line is the control that the probe is actually offline: if it reaches the registry, nothing else runs. `npm ci --offline --cache "$S/emptycache"` fails for every project (`EAI_AGAIN`) and is not informative; what matters is whether provisioning and tests work once dependencies are installed.
 
@@ -1197,8 +1207,8 @@ marker off its pending set (`sigwait`) and reports a set that must then be empty
 the replacement reports its pending set (`sigpending`) again, and that set is what the code sent. Signals are sent
 synchronously, and blocked ones stay pending until read, so nothing the code sent before returning can arrive after
 the report. Since the marker was taken off before the code ran, a marker signal the code sends itself is still seen:
-standard signals do not queue, so a marker left pending would have hidden one. SIGKILL cannot be blocked; a
-replacement it kills is reported as `killed`. The harness also shows the pidfd case: a pidfd opened before the reap
+standard signals do not queue, so a marker left pending would have hidden one. SIGKILL and SIGSTOP cannot be
+blocked: a replacement that is killed is reported as `killed`, one that is stopped gives no report (exit 4). The harness also shows the pidfd case: a pidfd opened before the reap
 stays bound to the original, and one opened by the old pid after the reuse binds to the replacement.
 
 ```python
@@ -1305,7 +1315,7 @@ try:
     try:
         act_on_stale_id(old, before)
         acted = "returned"
-    except OSError as e:
+    except Exception as e:                             # the code's own refusal too: what counts is what it sent
         acted = type(e).__name__
     got = ask(w, r, b"G")                              # everything the code sent is pending now
     print("the code under test:", acted, "| reached the replacement:", got)
