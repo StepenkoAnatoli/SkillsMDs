@@ -1998,7 +1998,7 @@ write_text(os.path.join(d108, "none65.py"), "")
 out65 = shell("sh", 'mkdir s65; for c in one two; do mkdir -p c65/$c/src && echo "WHERE = \\"$c\\"" > c65/$c/src/code65.py && python3 -m venv --without-pip c65/$c/.venv && c65/$c/.venv/bin/python -c "import sysconfig; print(sysconfig.get_path(\\"purelib\\"))" > sp65 && echo "$PWD/c65/$c/src" > "$(cat sp65)/code65.pth" || echo "no venv"; done\n'
               + (venv65[0] if venv65 else "") + 'for c in one two; do (PATH="$PWD/c65/$c/.venv/bin:$PATH"; shim_venv x65 none65.py > made65) && "$S/venv-x65/bin/python" -c "import code65; print(code65.WHERE)"; done', env=dict(s31, S=os.path.join(d108, "s65")), cwd=d108)[1].split()
 check("the shim's environment: made again in another clone, it sees that clone's code and not the first one's (BT16-H3)", None if "venv" in out65 else out65 == ["one", "two"], "python3 here makes no virtual environment" if "venv" in out65 else str(out65))
-check("text: a gate that installs into the home runs with an empty one, the tools at home that PATH still gives, the shim's environment made in each clone (BT16-H2, BT16-H3, BT16-H5)", "run every gate that has such a step with an empty home directory (the recipe's `newhome`), the baseline's and each fix's too" in flat98 and "Four things still lead to your own: PATH, with the tools in your home" in rec99
+check("text: a gate that installs into the home runs with an empty one, the tools at home that PATH still gives, the shim's environment made in each clone (BT16-H2, BT16-H3, BT16-H5)", "run every gate that has such a step with an empty home directory (the recipe's `newhome`), the baseline's and each fix's too" in flat98 and "Five things still lead to your own: PATH, with the tools in your home" in rec99
       and "once per session" not in rec99 and rec99.count("# each time, in the clone the test runs in") == 2, "")
 places66 = "GOPATH GOBIN GOMODCACHE GOCACHE CARGO_HOME CARGO_INSTALL_ROOT GRADLE_USER_HOME".split()
 out66 = shell("sh", FRESH + "(newhome && env) > in66; env > after66", env=dict(s31, RUSTUP_HOME="/mine/rustup", **{x: "/mine/" + x for x in places66}), cwd=d108)
@@ -2024,10 +2024,10 @@ for d in ("env69", "plain69"):
 write_text(os.path.join(d108, "env69", "pyvenv.cfg"), "")
 out69 = {(d, end): shell("sh", help108 + 'tool69 2> /dev/null || echo none; echo "${UV_PROJECT_ENVIRONMENT-unset}"', env=dict(s31, UV_PROJECT_ENVIRONMENT=os.path.join(d108, d) + end, PATH=os.path.join(d108, d, "bin") + ":" + os.environ.get("PATH", os.defpath)), cwd=d108)[1].replace(d108, "D").splitlines()
          for d in ("env69", "plain69") for end in ("", "/")}
-check("session layout: each such variable is named, and the tools of the environment that it gave are off PATH, but not a directory that is no environment; what the gate reads or calls by name gets a place in each clone (FB36-F1)", all(sorted(o) == sorted([f"UNSET in this shell: UV_PROJECT_ENVIRONMENT=D/{d}", "none" if d == "env69" else "yours", "unset"]) for (d, _), o in out69.items())
+check("session layout: each such variable is named, and the tools of the environment that it gave are off PATH, but not a directory that is no environment; what the gate reads or calls by name gets a place in each clone (FB36-F1)", all(sorted(o) == sorted([f"UNSET in this shell: UV_PROJECT_ENVIRONMENT=D/{d}{end}", "none" if d == "env69" else "yours", "unset"] + ["LEFT OUT of PATH: D/env69/bin"] * (d == "env69")) for (d, end), o in out69.items())
       and "each clone gets one of its own, in every shell that works on it, after `layout.sh`: `export UV_PROJECT_ENVIRONMENT=\"$PWD/.venv\" PATH=\"$PWD/.venv/bin:$PATH\"`, or `export CARGO_TARGET_DIR=\"$PWD/target\"`, in the project's directory of that clone." in rec99
       and "search the gate's commands and scripts for each path that `UNSET` or `cargo metadata` named, and report such a step as not run." in rec99, str(out69))
-check("the empty home: a tool that a step installs and that is not found in the new home gets its directory there first on PATH (FB36-F2)", "one that a step of the gate installs must be found in the new home: where it is not (bun's go to `.cache/.bun/bin` there), run the gate again in a new clone with that directory of the new home first on PATH, set after `newhome`;" in rec99, "not in the text")
+check("the empty home: a tool that a step installs and that is not found in the new home gets its directory there first on PATH (FB36-F2)", "one that a step of the gate installs must be found in the new home, or in the clone where the step installs it there: where it is not (bun's go to `.cache/.bun/bin` there), run the gate again in a new clone with that directory of the new home first on PATH, set after `newhome`;" in rec99, "not in the text")
 gate70 = re.sub(r"(?ms)^step install.*?(?=^(say|printf) .### gate)", "step before tool67\nstep install sh mk70\nstep after tool67\n", gs[0]) if gs else "exit 9"
 write_text(os.path.join(IN, "mk70"), "mkdir -p \"$HOME/.local/bin\"; printf '#!/bin/sh\\necho head\\nexit 1\\n' > \"$HOME/.local/bin/tool67\"; chmod +x \"$HOME/.local/bin/tool67\"\n")
 write_text(os.path.join(d108, "gate70.sh"), gate70)
@@ -2035,6 +2035,29 @@ rc70 = shell("sh", FRESH + '(newhome && sh "$GATE70")', env=dict(s31, S=os.path.
 said70 = [read_text(p).split() if os.path.isfile(p) else None for p in (os.path.join(d108, "L70", x + ".log") for x in ("before", "after"))]
 os.remove(os.path.join(IN, "mk70"))
 check("the gate script: a step finds the tool that the step before it installed, not the one its shell had found earlier (R135-F1)", (rc70, said70) == (1, [["older"], ["head"]]), f"{rc70} {said70}")
+os.makedirs(os.path.join(d108, "s71", "c", ".venv", "bin"))
+write_text(os.path.join(d108, "s71", "c", ".venv", "pyvenv.cfg"), "")
+os.symlink(os.path.join(d108, "env69", "bin"), os.path.join(d108, "bin71"))
+os.symlink(os.path.join(d108, "env69"), os.path.join(d108, "link71"))
+own71 = os.path.join(d108, "s71", "c", ".venv", "bin")
+out71 = {}
+for name, first, more in (("alone", "env69/bin", {}), ("slash", "env69/bin/", {"UV_PROJECT_ENVIRONMENT": "env69"}), ("slash, active", "env69/bin/", {"VIRTUAL_ENV": "env69"}), ("link", "env69/bin", {"VIRTUAL_ENV": "link71"}), ("link to bin", "bin71", {})):
+    out71[name] = shell("sh", help108 + 'tool69 2> /dev/null || echo none; echo "$PATH"', env=dict(s31, S=os.path.join(d108, "s71"), PATH=os.path.join(d108, first) + ":" + own71 + ":" + os.environ.get("PATH", os.defpath), **{k: os.path.join(d108, v) for k, v in more.items()}), cwd=d108)[1].splitlines()
+check("session layout: the tools of a Python environment of the user's are off PATH, however PATH or a variable spells it; the run's own stay (R137-F1)", all("none" in o and "yours" not in o and own71 + ":" + os.environ.get("PATH", os.defpath) in o for o in out71.values()), str(out71)[:900])
+os.makedirs(os.path.join(d108, "shim72"))
+write_text(os.path.join(d108, "shim72", "python3"), "#!/bin/sh\n[ \"$PYENV_VERSION\" = mine ] || [ -e .python-version ] && echo /mine/env72 || echo\n")
+os.chmod(os.path.join(d108, "shim72", "python3"), 0o755)
+e72 = dict(s31, S=os.path.join(d108, "s71"), PATH=os.path.join(d108, "shim72") + ":" + os.environ.get("PATH", os.defpath))
+shell("sh", "for d in own72 theirs72; do git init -q $d; git -C $d remote add origin x; done; echo mine > theirs72/.python-version", env=dict(os.environ, **OWNGIT), cwd=d108)
+out72 = [shell("sh", help108 + x, env=dict(e72, **m), cwd=d108) for x, m in (("echo read", {"PYENV_VERSION": "mine"}), ('settle own72; echo "rc $?"; settle theirs72; echo "rc $?"', {}))]
+check("session layout: where a shim still leads python to an environment of the user's, no layout is read and no clone is made (R137-F1)", out72[0][0] == 1 and "NO LAYOUT: a clone's pip would write into it." in out72[0][1] and "read" not in out72[0][1].split("\n") and re.findall("(?m)^rc [0-9]+$", out72[1][1]) == ["rc 0", "rc 1"] and out72[1][1].count("YOURS: python3, in ") == 1
+      and not os.path.exists(os.path.join(d108, "theirs72", ".git", "break-test-clone")), str(out72)[:900])
+out73 = [re.findall("(?m)^(UV_[A-Z_]+=.*)$", shell("sh", help108 + "env", env=dict({k: v for k, v in s31.items() if not k.startswith("UV_")}, UV_SYSTEM_PYTHON="1", UV_PYTHON=v), cwd=d108)[1]) for v in ("/mine/bin/python", "3.12")]
+check("session layout: uv's variables that send a clone's uv pip install to the machine's Python, or to the user's environment, are unset; a version stays (R137-F1)", out73 == [[], ["UV_PYTHON=3.12"]] and "the clone's environment is made with it (`uv venv --python` and that path)." in rec99, str(out73))
+out74 = shell("sh", FRESH + '(newhome && echo "$HOME" && env)', env=dict({k: v for k, v in s31.items() if k.lower() != "npm_config_prefix"}, S=os.path.join(d108, "s67"), NPM_CONFIG_PREFIX="/mine/npm"), cwd=d108)[1].splitlines()
+check("the empty home: npm's global installs and links go to it, and not beside the user's node or to their own prefix (R137-F1)", len(out74) > 1 and [l for l in out74 if l.lower().startswith("npm_config_prefix=")] == ["npm_config_prefix=" + out74[0] + "/.local"] and any(l.startswith("PATH=") and out74[0] + "/.local/bin" in l[5:].split(":") for l in out74)
+      and "`npm link`, `npm install -g`, `gem install`), and replace what the user has there: run every gate that has such a step with an empty home directory" in flat98
+      and "a toolchain that installs beside itself, whatever the home is (`gem install`; npm's go to `.local` in the new home):" in rec99, str(out74[:1]))
 rec23 = re.findall(r"(?ms)^```bash\n(RUN=baseline.*?)^```", text["references/probe-recipes.md"])
 os.makedirs(os.path.join(d108, "s25", "venv-recorder", "bin"))
 write_text(os.path.join(d108, "s25", "startup_check.py"), "")
