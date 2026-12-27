@@ -2014,9 +2014,27 @@ out67 = shell("sh", FRESH + """for d in go/bin .cargo/bin .local/bin; do (newhom
 check("the empty home: a tool that a step of the gate installs there is the one that a later step runs, not the user's older copy (FB35-F1)", out67 == ["head"] * 3 + ["older"] * 2 and "which come after the new home's: ask `command -v`, in the ( )," in rec99, str(out67))
 one68 = "UV_PROJECT_ENVIRONMENT CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR CARGO_BUILD_BUILD_DIR".split()
 out68 = shell("sh", help108 + "env; echo end68", env=dict(s31, KEPT68="/mine/kept", **{k: "/mine/" + k for k in one68}), cwd=d108)[1].splitlines()
-check("session layout: a variable that gives all the user's checkouts one environment or build directory is unset in every shell that works on a clone, and a Cargo configuration that does so is asked for (R134-F1)", [l for l in out68 if "/mine/" in l] == ["KEPT68=/mine/kept"] and "end68" in out68
+check("session layout: a variable that gives all the user's checkouts one environment or build directory is unset in every shell that works on a clone, and a Cargo configuration that does so is asked for (R134-F1)", [l for l in out68 if "/mine/" in l and not l.startswith("UNSET in this shell: ")] == ["KEPT68=/mine/kept"] and "end68" in out68
       and "`cargo metadata --no-deps --format-version 1` must name a `target_directory`, and a `build_directory` where it names one, inside the clone." in rec99
       and "export `CARGO_TARGET_DIR` and `CARGO_BUILD_BUILD_DIR`, both as `target` in the `workspace_root` that it names, in every shell that works on that clone, after `layout.sh`." in rec99, str([l for l in out68 if "/mine/" in l]))
+for d in ("env69", "plain69"):
+    os.makedirs(os.path.join(d108, d, "bin"))
+    write_text(os.path.join(d108, d, "bin", "tool69"), "#!/bin/sh\necho yours\n")
+    os.chmod(os.path.join(d108, d, "bin", "tool69"), 0o755)
+write_text(os.path.join(d108, "env69", "pyvenv.cfg"), "")
+out69 = {(d, end): shell("sh", help108 + 'tool69 2> /dev/null || echo none; echo "${UV_PROJECT_ENVIRONMENT-unset}"', env=dict(s31, UV_PROJECT_ENVIRONMENT=os.path.join(d108, d) + end, PATH=os.path.join(d108, d, "bin") + ":" + os.environ.get("PATH", os.defpath)), cwd=d108)[1].replace(d108, "D").splitlines()
+         for d in ("env69", "plain69") for end in ("", "/")}
+check("session layout: each such variable is named, and the tools of the environment that it gave are off PATH, but not a directory that is no environment; what the gate reads or calls by name gets a place in each clone (FB36-F1)", all(sorted(o) == sorted([f"UNSET in this shell: UV_PROJECT_ENVIRONMENT=D/{d}", "none" if d == "env69" else "yours", "unset"]) for (d, _), o in out69.items())
+      and "each clone gets one of its own, in every shell that works on it, after `layout.sh`: `export UV_PROJECT_ENVIRONMENT=\"$PWD/.venv\" PATH=\"$PWD/.venv/bin:$PATH\"`, or `export CARGO_TARGET_DIR=\"$PWD/target\"`, in the project's directory of that clone." in rec99
+      and "search the gate's commands and scripts for each path that `UNSET` or `cargo metadata` named, and report such a step as not run." in rec99, str(out69))
+check("the empty home: a tool that a step installs and that is not found in the new home gets its directory there first on PATH (FB36-F2)", "one that a step of the gate installs must be found in the new home: where it is not (bun's go to `.cache/.bun/bin` there), run the gate again in a new clone with that directory of the new home first on PATH, set after `newhome`;" in rec99, "not in the text")
+gate70 = re.sub(r"(?ms)^step install.*?(?=^(say|printf) .### gate)", "step before tool67\nstep install sh mk70\nstep after tool67\n", gs[0]) if gs else "exit 9"
+write_text(os.path.join(IN, "mk70"), "mkdir -p \"$HOME/.local/bin\"; printf '#!/bin/sh\\necho head\\nexit 1\\n' > \"$HOME/.local/bin/tool67\"; chmod +x \"$HOME/.local/bin/tool67\"\n")
+write_text(os.path.join(d108, "gate70.sh"), gate70)
+rc70 = shell("sh", FRESH + '(newhome && sh "$GATE70")', env=dict(s31, S=os.path.join(d108, "s67"), GATE70=os.path.join(d108, "gate70.sh"), L=os.path.join(d108, "L70"), PATH=os.path.join(d108, "old67", "bin") + ":" + os.environ.get("PATH", os.defpath)), cwd=IN)[0]
+said70 = [read_text(p).split() if os.path.isfile(p) else None for p in (os.path.join(d108, "L70", x + ".log") for x in ("before", "after"))]
+os.remove(os.path.join(IN, "mk70"))
+check("the gate script: a step finds the tool that the step before it installed, not the one its shell had found earlier (R135-F1)", (rc70, said70) == (1, [["older"], ["head"]]), f"{rc70} {said70}")
 rec23 = re.findall(r"(?ms)^```bash\n(RUN=baseline.*?)^```", text["references/probe-recipes.md"])
 os.makedirs(os.path.join(d108, "s25", "venv-recorder", "bin"))
 write_text(os.path.join(d108, "s25", "startup_check.py"), "")
