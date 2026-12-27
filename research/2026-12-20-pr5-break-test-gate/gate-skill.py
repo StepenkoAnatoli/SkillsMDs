@@ -2105,6 +2105,36 @@ for k, where in enumerate(("apart", "co in home", "s in home")):
     else:
         both79 = said79 if k == 1 else (both79 if both79 is not True else said79)
 check("the box: with the checkout in the home, the scratch directory in the home, and names with a space (FB39-F4)", True if both79 is True else None if both79 is None else False, "no mounts of one's own here" if both79 is None else "" if both79 is True else both79)
+def in82(name, script, user=False, home_in=False, own_co=False):  # one script of the caller's, that calls boxed; user: as an ordinary user's, by a stand-in id
+    top = os.path.join(d108, "b82", name)
+    home, sc = os.path.join(top, "home"), os.path.join(top, "home/s" if home_in else "s")
+    co = os.path.join(sc, "clone") if own_co else os.path.join(top, "co")
+    for d in (home, co, sc, os.path.join(top, "bin")):
+        os.makedirs(d, exist_ok=True)
+    write_text(os.path.join(sc, "layout.sh"), help108)
+    path = os.environ.get("PATH", os.defpath)
+    if user:
+        write_text(os.path.join(top, "bin", "id"), "#!/bin/sh\necho 1000\n")
+        os.chmod(os.path.join(top, "bin", "id"), 0o755)
+        path = os.path.join(top, "bin") + ":" + path
+    env = dict({k: v for k, v in s31.items() if k not in ("BT_BOX", "BT_S")}, **OWNGIT, HOME=home, S=sc, CHECKOUT=co, PATH=path)
+    shell("sh", "git init -q . && git -c user.name=U -c user.email=u@u -c commit.gpgsign=false commit -q --allow-empty -m 1", env=env, cwd=co)
+    return shell("sh", '. "$S/layout.sh" && cd "$S" && ' + script, env=env, cwd=co)[1].replace(top, "T").strip().splitlines()
+none82 = "no mounts of one's own here"
+move82 = """mkdir -p "$HOME/old/sub" && boxed sh -c 'mkdir "$HOME/new" && mv "$HOME/new" "$HOME/old/new" && mv "$HOME/old" "$HOME/moved" && rm -r "$HOME/moved" && ls "$HOME" | wc -l'; echo "rc $?"; ls "$HOME" """
+got82 = [in82("move" + str(u), move82, user=u) for u in (False, True)] if BOXES else None
+check("the box: directories in the home can be renamed and removed there, in an ordinary user's box too (FB40-F1)", None if got82 is None else got82 == [["0", "rc 0", "old"]] * 2, none82 if got82 is None else str(got82))
+end82 = """boxed sh -c 'sleep 82.5 & echo "$S/started" > "$S/started82"'; echo "rc $?"; sleep 0.2; ps -eo args | grep -c '^sleep 82[.]5'; (boxed sh -c 'touch "$S/open82"; sleep 2' & while [ ! -e "$S/open82" ]; do sleep 0.05; done; boxed echo RAN; echo "rc $?"; wait); boxed echo next"""
+got83 = [in82("end" + str(u), "export S; " + end82, user=u) for u in (False, True)] if BOXES and shutil_which("ps") else None
+check("the box: what it started ends with it, a second one at the same time is refused, and the next one works (FB40-F2)", None if got83 is None else all([l for l in o if not l.startswith("NO BOX: another box of this run is open")] == ["rc 0", "0", "rc 125", "next"] and len(o) == 5 for o in got83), (none82 + ", or no ps") if got83 is None else str(got83))
+got84 = in82("names", """export c=1 h=2 d=3 m=4 i=5 p=6 n=7 o=8 v=9; boxed sh -c 'echo "$c $h $d $m $i $p $n $o $v ${BT_C-none} ${BX_I-none}"; export -p | grep -c "bx_"'""") if BOXES else None
+check("the box: the caller's variables reach what it runs unchanged, and none of its own does (FB40's follow-up 2)", None if got84 is None else got84 == ["1 2 3 4 5 6 7 8 9 none none", "0"], none82 if got84 is None else str(got84))
+got85 = [in82("inhome", """boxed sh -c 'echo in > "$HOME/s/w"'; cat "$S/w"; ls -A "$S/home-layer/up" """, home_in=True),
+         in82("own", """boxed sh -c 'echo own > "$CHECKOUT/w" && cat "$CHECKOUT/w"'; echo "rc $?" """, own_co=True)] if BOXES else None
+check("the box: with the scratch directory in the home, what is written there is there outside; a checkout that is the run's own copy can be written (FB40's follow-ups 3 and 5)", None if got85 is None else got85 == [["in"], ["own", "rc 0"]], none82 if got85 is None else str(got85))
+check("text: one box at a time, it is the containment that section 2 asks for, ssh in an ordinary user's box, a step agreed in the checkout, the home's layer (FB40's follow-ups 1, 4, 6 and 7)", "One box at a time. It is the containment that section 2 asks for: what a script starts, a build's daemon too, ends with it, so what must run together goes in one script." in rec99
+      and '`export GIT_SSH_COMMAND="ssh -F $HOME/.ssh/config"` leaves those out.' in rec99 and "but a step that the user agreed to run in the checkout itself (SKILL.md, section 0, item 3)." in rec99
+      and "an install that would go to yours stops, or, where that is in your home, goes to `$S/home-layer`." in rec99, "not in the text")
 os.makedirs(os.path.join(d108, "none80"))
 write_text(os.path.join(d108, "none80", "unshare"), "#!/bin/sh\necho not permitted >&2\nexit 1\n")
 os.chmod(os.path.join(d108, "none80", "unshare"), 0o755)
