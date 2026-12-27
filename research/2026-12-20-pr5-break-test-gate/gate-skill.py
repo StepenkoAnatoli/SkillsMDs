@@ -34,6 +34,7 @@ def read_text(path):  # R94-F2, R95-F2/F3: every text the gate reads or writes i
         return f.read()
 
 
+os.environ.pop("BT_CACHE", None)  # newhome's: where this gate runs with an empty home, its checks set their own (break test 17)
 os.environ["BT_BOX"] = "1"  # the recipes that are run here one by one stop outside the box; the box has checks of its own
 
 
@@ -2127,15 +2128,40 @@ check("the box: directories in the home can be renamed and removed there, in an 
 mark82 = f"82.{os.getpid()}"  # this run's own: another run beside it, of a text whose box leaves this, is not counted
 end82 = """boxed sh -c 'sleep MARK82 & echo "$S/started" > "$S/started82"'; echo "rc $?"; sleep 0.2; ps -eo args | grep -c '^sleep MARK82$'; (boxed sh -c 'touch "$S/open82"; sleep 2' & while [ ! -e "$S/open82" ]; do sleep 0.05; done; boxed echo RAN; echo "rc $?"; wait); boxed echo next""".replace("MARK82", mark82)
 got83 = [in82("end" + str(u), "export S; " + end82, user=u) for u in (False, True)] if BOXES and shutil_which("ps") else None
-check("the box: what it started ends with it, a second one at the same time is refused, and the next one works (FB40-F2)", None if got83 is None else all([l for l in o if not l.startswith("NO BOX: another box of this run is open")] == ["rc 0", "0", "rc 125", "next"] and len(o) == 5 for o in got83), (none82 + ", or no ps") if got83 is None else str(got83))
+check("the box: what it started ends with it, a second one at the same time is refused, and the next one works (FB40-F2)", None if got83 is None else all([l for l in o if not re.fullmatch("BOX BUSY: process [0-9]+ has one open: nothing was run", l)] == ["rc 0", "0", "rc 125", "next"] and len(o) == 5 for o in got83), (none82 + ", or no ps") if got83 is None else str(got83))
 got84 = in82("names", """export c=1 h=2 d=3 m=4 i=5 p=6 n=7 o=8 v=9; boxed sh -c 'echo "$c $h $d $m $i $p $n $o $v ${BT_C-none} ${BX_I-none}"; export -p | grep -c "bx_"'""") if BOXES else None
 check("the box: the caller's variables reach what it runs unchanged, and none of its own does (FB40's follow-up 2)", None if got84 is None else got84 == ["1 2 3 4 5 6 7 8 9 none none", "0"], none82 if got84 is None else str(got84))
 got85 = [in82("inhome", """boxed sh -c 'echo in > "$HOME/s/w"'; cat "$S/w"; ls -A "$S/home-layer/up" """, home_in=True),
          in82("own", """boxed sh -c 'echo own > "$CHECKOUT/w" && cat "$CHECKOUT/w"'; echo "rc $?" """, own_co=True)] if BOXES else None
 check("the box: with the scratch directory in the home, what is written there is there outside; a checkout that is the run's own copy can be written (FB40's follow-ups 3 and 5)", None if got85 is None else got85 == [["in"], ["own", "rc 0"]], none82 if got85 is None else str(got85))
-check("text: one box at a time, it is the containment that section 2 asks for, ssh in an ordinary user's box, a step agreed in the checkout, the home's layer (FB40's follow-ups 1, 4, 6 and 7)", "One box at a time. It is the containment that section 2 asks for: what a script starts, a build's daemon too, ends with it, so what must run together goes in one script." in rec99
-      and '`export GIT_SSH_COMMAND="ssh -F $HOME/.ssh/config"` leaves those out.' in rec99 and "but a step that the user agreed to run in the checkout itself (SKILL.md, section 0, item 3)." in rec99
+check("text: one box at a time, it is the containment that section 2 asks for, ssh in an ordinary user's box, a step agreed in the checkout, the home's layer (FB40's follow-ups 1, 4, 6 and 7)", "One box at a time. It is the containment that section 2 asks for: what a script starts, a build's daemon too, ends with it, so what must run together goes in one script." in rec99 and "but a step that the user agreed to run in the checkout itself (SKILL.md, section 0, item 3)." in rec99
       and "an install that would go to yours stops, or, where that is in your home, goes to `$S/home-layer`." in rec99, "not in the text")
+reg86 = """mkdir -p "$HOME/.gradle/daemon/8" && echo reg > "$HOME/.gradle/daemon/8/registry.bin"; boxed sh -c 'ls -A "$HOME/.gradle/daemon" | wc -l; echo new > "$HOME/.gradle/daemon/x" && echo wrote'; echo "rc $?"; ls -A "$HOME/.gradle/daemon"; ls -A "$S/home-layer/up" | wc -l"""
+got86 = [in82("reg" + str(u), reg86, user=u) for u in (False, True)] if BOXES else None
+check("the box: a build daemon of the user's that runs already is not found there, so that the clone's build does not run outside (BT17-H1)", None if got86 is None else got86 == [["0", "wrote", "rc 0", "8", "0"]] * 2, none82 if got86 is None else str(got86))
+sock87 = """cd "$HOME"; python3 -c 'import socket, time
+s = socket.socket(socket.AF_UNIX); s.bind("d/s"); s.listen(); time.sleep(8)' & cd "$S"; while [ ! -S "$HOME/d/s" ]; do sleep 0.05; done; boxed sh -c 'cd "$HOME" && python3 -c "import socket; s = socket.socket(socket.AF_UNIX); s.connect(\\"d/s\\"); print(\\"connected\\")"' 2>&1 | tail -n 1; kill $! 2> /dev/null; true"""
+got87 = [in82("sock" + str(u), 'mkdir "$HOME/d"; ' + sock87, user=u) for u in (False, True)] if BOXES else None
+check("the box: a service that listens at a socket in the home is reached (BT17-H7)", None if got87 is None else got87 == [["connected"]] * 2, none82 if got87 is None else str(got87))
+got88 = in82("disk", """unshare -m sh -c 'mount -t tmpfs none /run && mkdir -p /run/media/u/d && mount -t tmpfs none /run/media/u/d && echo keep > /run/media/u/d/f && . "$S/layout.sh" && boxed sh -c "echo x > /run/media/u/d/f" 2> /dev/null; cat /run/media/u/d/f'
+case $S/ in /tmp/*) boxed sh -c 'f=$(mktemp /tmp/bt88.XXXXXX) && { python3 -c "import os, sys; os.rename(sys.argv[1], sys.argv[2])" "$f" "$BT_S/moved" || rm -f "$f"; }; ls "$BT_S/moved" > /dev/null && echo moved' ;; *) echo moved ;; esac""") if BOXES and os.getuid() == 0 else None
+check("the box: a disk of the user's under /run/media cannot be written there, and a rename between /tmp and a scratch directory in it works (BT17-H3, BT17-H6)", None if got88 is None else got88 == ["keep", "moved"], (none82 + ", or not root") if got88 is None else str(got88))
+co89 = os.path.join(d108, "co89")
+os.makedirs(os.path.join(co89, "bin"))
+out89 = shell("sh", help108 + 'echo "${PYTHONPATH-none} ${NODE_PATH-none} ${RUBYLIB-none}"; echo "$PATH"', env=dict(s31, CHECKOUT=co89, PYTHONPATH="/mine/lib:" + co89 + "/src", NODE_PATH=co89, RUBYLIB="/mine/ruby", PATH=co89 + "/bin:" + os.environ.get("PATH", os.defpath)), cwd=d108)[1].splitlines()
+check("session layout: what leads into the checkout is taken out of the shell, a variable or an entry of PATH (BT17-H4)", "none none /mine/ruby" in out89 and os.path.join(s31["S"], "guard") + ":" + os.environ.get("PATH", os.defpath) in out89 and sorted(l.split(":")[0].split("=")[0] for l in out89 if l.startswith(("UNSET", "LEFT OUT"))) == ["LEFT OUT of PATH", "UNSET in this shell", "UNSET in this shell"], str(out89))
+out90 = shell("sh", help108 + "env", env=dict(s31, CONDA_PREFIX="/mine/conda", CONDA_SHLVL="1", CONDA_DEFAULT_ENV="base", CONDA_PROMPT_MODIFIER="(base) "), cwd=d108)[1]
+out91 = shell("sh", help108 + "echo READ", env=dict(s31, S=os.path.join(co89, "s"), CHECKOUT=co89), cwd=d108)
+check("session layout: conda's activation goes whole, so that a clone's own environment can be activated; a scratch directory in the checkout is refused (BT17-H9)", not re.findall("(?m)^CONDA_.*$", out90) and "LEFT OUT of this shell: /mine/conda" in out90 and out91[0] == 1 and "NO LAYOUT: S is in the checkout" in out91[1] and "READ" not in out91[1].split("\n"), f"{re.findall('(?m)^CONDA_.*$', out90)} {out91}")
+got92 = in82("busy", """true; boxed sleep 9 & while [ ! -s "$S/home-layer/pid" ]; do sleep 0.05; done; sleep 0.3; boxed echo RAN 2>&1 | sed "s/process $(cat "$S/home-layer/pid") /process P /"; kill -KILL "$(cat "$S/home-layer/pid")"; wait 2> /dev/null; boxed echo next""") if BOXES else None
+os.makedirs(os.path.join(d108, "old93"))
+write_text(os.path.join(d108, "old93", "unshare"), "#!/bin/sh\nfor a; do [ \"$a\" != --kill-child ] || { echo unrecognized >&2; exit 1; }; done\nexec " + (shutil_which("unshare") or "false") + " \"$@\"\n")
+os.chmod(os.path.join(d108, "old93", "unshare"), 0o755)
+out93 = shell("sh", help108 + 'boxed echo RAN; echo "rc $?"', env=dict({k: v for k, v in s31.items() if k != "BT_BOX"}, PATH=os.path.join(d108, "old93") + ":" + os.environ.get("PATH", os.defpath)), cwd=d108)[1]
+check("the box: a busy one says which process has it and is not NO BOX, killing that process ends it, and an unshare that lacks an option is NO BOX (BT17-H11, BT17-H12)", None if got92 is None else [l for l in got92 if "Killed" not in l] == ["BOX BUSY: process P has one open: nothing was run", "next"] and "rc 125" in out93.splitlines() and "NO BOX: this system gives no mount and process namespaces, or has no unshare and flock that can make them" in out93 and "RAN" not in out93.splitlines(), none82 if got92 is None else f"{got92} {out93[-300:]}")
+check("text: a commit in a clone in the box, containers that outlive it, what a run meets only because of the box, ssh's settings with and without a file of the user's (BT17-H2, H5, H6, H8, H10)", 'Commit there in the box too, `boxed git commit -m "..."`: a commit runs the hooks that the clone\'s setup can have put there.' in rec99 and "commit, in the box, with a message naming the finding." in flat98 and "git -c core.hooksPath=/dev/null commit -m" in text["references/fetchproof.md"]
+      and "remove the containers that a run started through Docker before the next run." in rec99 and "What a run meets only because of the box is not the project's failure: `Read-only file system`; `Invalid cross-device link`," in rec99
+      and "keep `$S` off a small tmpfs." in rec99 and '`export GIT_SSH_COMMAND="ssh -F $([ -e ~/.ssh/config ] && echo ~/.ssh/config || echo none)"`' in rec99, "not in the text")
 os.makedirs(os.path.join(d108, "none80"))
 write_text(os.path.join(d108, "none80", "unshare"), "#!/bin/sh\necho not permitted >&2\nexit 1\n")
 os.chmod(os.path.join(d108, "none80", "unshare"), 0o755)
