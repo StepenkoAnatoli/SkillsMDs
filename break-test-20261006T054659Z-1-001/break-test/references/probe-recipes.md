@@ -51,32 +51,37 @@ FIX= FROM=$CHECKOUT  # what clones are made from: "$S/clone", the host's clone, 
 export CI="${CI:-true}"  # as CI has it: without it vitest, for one, writes a missing snapshot and passes
 boxed() {  # boxed RUN, or boxed with a script on its input, which has this file read first. RUN can write in $S, /tmp,
   # /var/tmp, /dev and /run, and nowhere else: not in the checkout, not in your tools, whatever they are set to. It has your
-  # home, but what it writes there goes to $S/home-layer. Status 125 and NO BOX: it could not be made, and RUN was not run
+  # home, but what it writes there goes to $S/home-layer. When RUN ends, all that it started is ended. Status 125 and
+  # NO BOX: it could not be made, and RUN was not run
   export BT_S="$S"
   [ "$#" -gt 0 ] || { bx_f=$(mktemp "$S/tmp/box.XXXXXX") && { echo '. "$BT_S/layout.sh" || exit'; cat; } > "$bx_f" && set -- sh "$bx_f" || return 125; }
   [ -z "${BT_BOX-}" ] || { "$@"; return; }  # in it already
-  bx_r=; [ "$(id -u)" = 0 ] && unshare -m true 2> /dev/null || bx_r=-r
-  mkdir -p "$S/home-layer/up" "$S/home-layer/work" && unshare $bx_r -m true 2> /dev/null ||
-    { echo "NO BOX: this system gives no mount namespace" >&2; return 125; }
-  BT_C=$CHECKOUT BX_I="$bx_r $(id -u) $(id -g)" BT_BOX=1 unshare $bx_r -m sh -c '
-    no() { echo "NO BOX: $1" >&2; exit 125; }
-    c=$(CDPATH= cd "$BT_C" && pwd -P) || no "the checkout is not there"
-    h=$(CDPATH= cd "${HOME:-/}" && pwd -P) || h=/; case $h/ in // | "$BT_S"/*) h=none ;; *)
-      ! grep -qF " $h/" /proc/self/mountinfo &&  # a disk of yours mounted in it would not be seen through the layer
-      mount -t overlay -o "lowerdir=$h,upperdir=$BT_S/home-layer/up,workdir=$BT_S/home-layer/work" overlay "$h" 2> /dev/null ||
-        { h=none; echo "YOUR HOME IS READ-ONLY in the box: a run that writes there needs newhome" >&2; } ;; esac
-    mount --bind "$c" "$c" || no "the checkout cannot be mounted"
-    for d in /tmp /var/tmp /dev/shm /run "$BT_S"; do [ ! -d "$d" ] || mount --rbind "$d" "$d" || no "$d cannot be mounted"; done
-    m=$(cat /proc/self/mountinfo) && printf "%s\n" "$m" | { while read -r n _ _ _ p o _; do p=$(printf "%b" "$p")
-      [ -e "$p" ] || continue  # hidden by a later mount, here and on the next line: it cannot be reached
-      v=$(sed -n "s/^mnt_id:[[:space:]]*//p" /proc/self/fdinfo/0 < "$p") 2> /dev/null && [ "$v" != "$n" ] && continue
-      [ "$p" = "$c" ] || case $p/ in "$h"/ | "$BT_S"/* | /tmp/* | /var/tmp/* | /dev/* | /proc/* | /sys/* | /run/*) continue ;; esac
-      mount -o "remount,bind,$o,ro" "$p" 2> /dev/null || no "$p stays writable"; done; } || exit 125
-    { [ ! -w / ] && [ ! -w "$c" ]; } || no "the checkout stays writable"
-    cd "$PWD" || no "$PWD is not there"
-    i=${BX_I#-r }; case $BX_I in -r*) unset BX_I; set -- unshare -U --map-user="${i% *}" --map-group="${i#* }" -- "$@"
-      unshare -U --map-user="${i% *}" --map-group="${i#* }" true 2> /dev/null || no "this system gives no second user namespace" ;; esac
-    exec "$@"' boxed "$@"
+  bx_r=; [ "$(id -u)" = 0 ] && unshare -mpf true 2> /dev/null || bx_r=-r
+  mkdir -p "$S/home-layer/up" "$S/home-layer/work" && unshare $bx_r -mpf --mount-proc true 2> /dev/null ||
+    { echo "NO BOX: this system gives no mount and process namespaces" >&2; return 125; }
+  ( flock -n 9 || { echo "NO BOX: another box of this run is open: one at a time" >&2; exit 125; }
+    BT_C=$CHECKOUT BX_I="$bx_r $(id -u) $(id -g)" BT_BOX=1 exec unshare $bx_r -mpf --mount-proc --kill-child sh -c 'exec 9>&-  # the lock stays with unshare
+    bx_no() { echo "NO BOX: $1" >&2; exit 125; }
+    bx_w=$PWD; cd "$BT_S" && bx_c=$(CDPATH= cd "$BT_C" && pwd -P) || bx_no "the checkout is not there"
+    bx_h=$(CDPATH= cd "${HOME:-/}" && pwd -P) || bx_h=/; case $bx_h/ in // | "$BT_S"/*) bx_h=none ;; *)
+      bx_o="lowerdir=$bx_h,upperdir=$BT_S/home-layer/up,workdir=$BT_S/home-layer/work"
+      ! grep -qF " $bx_h/" /proc/self/mountinfo &&  # a disk of yours mounted in it would not be seen through the layer
+        { mount -t overlay -o "$bx_o,userxattr" overlay "$bx_h" || mount -t overlay -o "$bx_o" overlay "$bx_h"; } 2> /dev/null ||
+        { bx_h=none; echo "YOUR HOME IS READ-ONLY in the box: a run that writes there needs newhome" >&2; } ;; esac
+    for bx_d in /tmp /var/tmp /dev/shm /run; do [ ! -d "$bx_d" ] || mount --rbind "$bx_d" "$bx_d" || bx_no "$bx_d cannot be mounted"; done
+    mount -c --rbind . "$BT_S" || bx_no "the scratch directory cannot be mounted"  # from here, not through the layer
+    case $bx_c/ in "$BT_S"/*) bx_c=none ;; *) mount --bind "$bx_c" "$bx_c" || bx_no "the checkout cannot be mounted" ;; esac
+    bx_m=$(cat /proc/self/mountinfo) && printf "%s\n" "$bx_m" | { while read -r bx_n _ _ _ bx_p bx_o _; do bx_p=$(printf "%b" "$bx_p")
+      [ -e "$bx_p" ] || continue  # hidden by a later mount, here and on the next line: it cannot be reached
+      bx_v=$(sed -n "s/^mnt_id:[[:space:]]*//p" /proc/self/fdinfo/0 < "$bx_p") 2> /dev/null && [ "$bx_v" != "$bx_n" ] && continue
+      [ "$bx_p" = "$bx_c" ] || case $bx_p/ in "$bx_h"/ | "$BT_S"/* | /tmp/* | /var/tmp/* | /dev/* | /proc/* | /sys/* | /run/*) continue ;; esac
+      mount -o "remount,bind,$bx_o,ro" "$bx_p" 2> /dev/null || bx_no "$bx_p stays writable"; done; } || exit 125
+    { [ ! -w / ] && { [ "$bx_c" = none ] || [ ! -w "$bx_c" ]; }; } || bx_no "the checkout stays writable"
+    cd "$bx_w" || bx_no "$bx_w is not there"
+    bx_i=${BX_I#-r }; case $BX_I in -r*) set -- unshare -U --map-user="${bx_i% *}" --map-group="${bx_i#* }" -- "$@"
+      unshare -U --map-user="${bx_i% *}" --map-group="${bx_i#* }" true 2> /dev/null || bx_no "this system gives no second user namespace" ;; esac
+    unset BX_I BT_C bx_w bx_c bx_h bx_o bx_d bx_m bx_i
+    "$@"' boxed "$@" ) 9> "$S/home-layer/lock"  # not exec: the first process takes in what the others leave
 }
 inbox() { [ -n "${BT_BOX-}" ] || { echo "NOT IN THE BOX: nothing was run. Start this with boxed" >&2; return 1; }; }
 newtmp() { nt_d=$(mktemp -d "${S:?}/tmp/XXXXXX") && TMPDIR=$nt_d && export TMPDIR; }
@@ -197,7 +202,13 @@ END
 `fresh`, `newhome` and the rest are there in such a script, and `fresh` and the gate script stop outside the box. A step
 that ends on `Read-only file system` was about to change something outside `$S`: it needs a place of its own (below), or it
 is not run, and the report says so. Never run it outside the box. Outside it runs only what writes to the checkout on
-purpose (the hand-over, the fix commands of the pinned-branch setup, the report), and nothing of the project's.
+purpose (the hand-over, the fix commands of the pinned-branch setup, the report), and nothing of the project's but a step
+that the user agreed to run in the checkout itself (SKILL.md, section 0, item 3).
+
+One box at a time. It is the containment that section 2 asks for: what a script starts, a build's daemon too, ends with
+it, so what must run together goes in one script. An ordinary user's box shows root's files as nobody's, and `ssh` can then
+refuse the system's own settings (`Bad owner or permissions`), which is the box's doing: `export
+GIT_SSH_COMMAND="ssh -F $HOME/.ssh/config"` leaves those out.
 
 `NO BOX` comes where the system gives no mount namespace (macOS, most containers, a Linux that restricts them). Then
 nothing but the rest of this section keeps a clone's install out of your own tools, and that does not see every way that
@@ -227,7 +238,7 @@ A step that names your place by its path
 `UNSET` or `cargo metadata` named, and report such a step as not run.
 
 `layout.sh` looks at variables and PATH, not at what your tools' own configuration says (`uv.toml`, `pip.conf`,
-`.yarnrc`). In the box, an install that would go to yours stops. Without it, ask each installer that the gate calls where
+`.yarnrc`). In the box, an install that would go to yours stops, or, where that is in your home, goes to `$S/home-layer`. Without it, ask each installer that the gate calls where
 it would write, with the options that the gate's own step gives it (`--system`), and go on only where all that it names is
 in this clone, or in the new home:
 - in each clone, once its environment is made and before anything is installed:
