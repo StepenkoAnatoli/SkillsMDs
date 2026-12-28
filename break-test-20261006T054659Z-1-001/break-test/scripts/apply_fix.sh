@@ -22,7 +22,7 @@ if owned && on_b && old=$(co rev-parse HEAD) && co diff --quiet --no-ext-diff --
   co apply --check --index --whitespace=nowarn "$S/fix.patch" &&
   { co apply --index --whitespace=nowarn "$S/fix.patch" || put_back "$@"; }
 then
-  if co update-ref -m "commit: break-test fix" "refs/heads/$B" "$new" "$old"; then echo "committed $new on $B"; ok=1
+  if co update-ref -m "commit: break-test fix" "refs/heads/$B" "$new" "$old"; then echo "committed $new on $B"; echo "$new" >> "$S/fixes.txt"; ok=1  # pin.sh end: no move of the head
   else echo "NOT COMMITTED: $B has moved" >&2; ok=; fi
   { [ "$ok" ] && on_b; } || co diff --quiet --cached --no-ext-diff HEAD -- "$@" ||
     { co apply -R --index "$S/fix.patch" && echo "TAKEN BACK from the files: another branch is out, or $B has moved" >&2 ||

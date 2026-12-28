@@ -1,6 +1,12 @@
 # Recipes for the environment probes
 
+Each runs in the box, in a clone that is set up, `fresh` first. Words in capitals are the project's own (`PREPARE`, `GENERATOR`), and
+vitest stands for its test runner. Read the section of the probe you are at.
+
 ## Order and flakiness
+
+The order probe has a clone of its own (`mkclone order/clone`) where a plugin does the shuffling: pytest-randomly shuffles every later
+run of the environment that it is installed in, the control's too.
 
 ```sh
 # --retry=0: a configured retry would hide the failures looked for here; so does one written on a test itself: switch it
@@ -18,7 +24,7 @@ mkdir "$L" && {  # L: a new directory under $S/logs, or nothing is run or counte
 
 Run one suite at a time on the machine. If two must overlap, any new failure is reproduced alone before it counts.
 
-Whether a check that runs only sometimes now runs less often (SKILL.md section 2, *Intermittent execution*): how often
+Whether a check that runs only sometimes now runs less often (`rare-cases.md`, *A check that runs only sometimes*): how often
 chance alone would give a fall at least this large if the change made no difference, from the four counts (a one-sided
 Fisher exact test):
 
@@ -71,29 +77,33 @@ fresh && ( newhome || exit 2  # a download that an earlier run kept would hide h
 unshare -rn bash -c "python3 $S/lo-up.py || exit 2
   command -v curl >/dev/null || { echo 'NOT PERFORMED: no curl for the control'; exit 2; }
   if curl -sS --max-time 5 https://registry.npmjs.org/ >/dev/null 2>&1; then echo 'NOT PERFORMED: the network is reachable'; exit 2; fi
-  echo offline: the report goes to $TMPDIR/offline.json; node scripts/prepare-fetchproof.mjs && npx vitest run --reporter=json --outputFile=$TMPDIR/offline.json" )
+  echo offline: the report goes to $TMPDIR/offline.json; PREPARE && npx vitest run --reporter=json --outputFile=$TMPDIR/offline.json" )
 ```
 
 For an ordinary user these tests run as root of a namespace, who may read a file of mode 000, and whom a test can skip: run
 what fails or is skipped here alone again under `unshare -r`, which leaves the network. What stays is this probe's own.
 
-The `curl` line is the control that the probe is actually offline: if it reaches the registry, nothing else runs. `npm ci --offline --cache "$S/emptycache"` fails for every project (`EAI_AGAIN`) and is not informative; what matters is whether provisioning and tests work once dependencies are installed.
+`PREPARE` is each set-up step of the project's but the install. The `curl` line is the control that the probe is actually offline: if it reaches the registry, nothing else runs. `npm ci --offline --cache "$S/emptycache"` fails for every project (`ENOTCACHED`) and is not informative; what matters is whether provisioning and tests work once dependencies are installed.
 
 ## Another toolchain
+
+The oldest version that a CI job uses, for example `( export UV_PYTHON=3.10 UV_PYTHON_INSTALL_DIR="$S/py" UV_CACHE_DIR="$S/uv-cache" UV_PYTHON_INSTALL_BIN=0; uv python install 3.10 && JOB )`, JOB being that job's commands: inside the `( )`, since a uv command without these variables can put a Python in the user's own store, and one that has them outside it would take this Python for every later gate.
+
+Why the newest release and pre-release: a later runtime can change what the tests rely on with no change to the project, for example by deciding once at import what a test changes later, or by importing a module of its own later than before. A failure on a pre-release alone is classified by its cause, once the control has shown it is that version's: where the project's code relies on something the pre-release changes on purpose (its changelog or documentation says so, an external fact), it is a finding of likelihood Unlikely until that version ships; where the pre-release itself is at fault, or its documentation does not say, it is a prospective risk under *Remaining risks*.
 
 ```sh
 # a version outside package.json#engines; the clone is named, since npm ci anywhere else replaces the node_modules there
 (cd "${S:?}/node22/clone" && export PATH="/opt/node22/bin:$PATH" && node --version && npm ci --cache "$S/npm-cache" && ... full gate ...)
 ```
 
-Success here is a finding (the constraint is not enforced). The fix, `engine-strict=true` in a repository `.npmrc`, is verified both ways: the unsupported version must now fail at install with `EBADENGINE`, and the declared version must still install, twice.
+Success here is a finding (the constraint is not enforced). The fix, `engine-strict=true` in a repository `.npmrc`, stops the install of everyone who has another version: it is the user's to decide (SKILL.md, section 4, step 2). Report it with its verification, both ways: the unsupported version must then fail at install with `EBADENGINE`, and the declared version must still install, twice.
 
 ## Generated files and line endings
 
 ```sh
 fresh && true > "$TMPDIR/at" && was=$(git rev-parse HEAD) && sleep 1 && {  # in the throwaway clone, or nothing is run
   g() { git -c core.excludesFile=/dev/null "$@"; }  # with the project's ignore rules alone: CI does not have yours
-  node scripts/generate-research-fixtures.mjs --inventory-only && node --import tsx scripts/capture-collector-golden.ts; rc=$?
+  GENERATOR && OTHER_GENERATOR; rc=$?
   find . -path ./.git -prune -o ! -type d -cnewer "$TMPDIR/at" -print | g check-ignore --stdin | sed 's/^/WRITTEN, BUT IGNORED: /'
   [ "$rc" = 0 ] && g diff --exit-code "$was" && st=$(g status --porcelain --untracked-files=normal) && [ -z "$st" ] ||
     { g status --porcelain --untracked-files=normal; echo "DRIFT, or a generator that failed" >&2; false; }; }  # against

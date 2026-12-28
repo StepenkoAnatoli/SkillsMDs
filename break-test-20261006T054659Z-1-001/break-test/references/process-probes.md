@@ -2,6 +2,8 @@
 
 ## Platforms CI runs and you cannot: removing the session's APIs
 
+ the probe covers only the processes shown to have run with the APIs removed, and those that run the code under study must be among them; a neutral control shows whether a failure is the removal's doing, and its traceback whether the path is one that platform takes.
+
 Python runs the `import` lines of every `.pth` file in a site-packages directory at start-up, so the shim goes into a
 virtual environment made for the probe: a module in its site-packages and a `.pth` file that imports it. Run the tests
 with the venv's interpreter. A test that starts Python by `sys.executable` then starts the venv's interpreter too, and
@@ -50,7 +52,7 @@ SHIM=$(shim_venv no_waitid "$S/no_waitid.py")                  # each time, in t
 if fresh && D=$(mktemp -d "$S/shim.XXXXXX"); then              # a fresh directory: no earlier evidence in it
   echo "$D/shim.log" > "$S/venv-no_waitid/LOGPATH"             # for a start whose environment was cleared
   RESULT=0
-  SHIM_LOG="$D/shim.log" "$S/venv-no_waitid/bin/python" -m pytest tests/test_process_supervisor.py || RESULT=$?
+  SHIM_LOG="$D/shim.log" "$S/venv-no_waitid/bin/python" -m pytest TEST_FILE || RESULT=$?
   CHECK=0; python3 -I "$S/startup_check.py" "$D/shim.log" "$SHIM" "$ROLES" || CHECK=$?
   [ "$CHECK" = 0 ] && echo "the shim took effect in the starts listed (no others are known to); tests exit $RESULT" \
     || echo "NOT PERFORMED: a role has no start of its own, or a start kept an API (the tests' result says nothing)"
@@ -78,6 +80,8 @@ to the start-up change or to the project without the shim. This runs one platfor
 it is not a run on that platform.
 
 ## Signal targets in process-supervision code
+
+In code that signals or kills processes, also record the targets without sending the signals, in a harness that routes every signalling call through the recorder (see the recipes), and flag a pid signalled after it was reaped, or a process group id signalled after the group may have emptied: the system reuses ids, so such a signal can reach an unrelated process. Say which signalling interfaces the record covers. Whether the cleanup really ends what it should is checked under real signals only inside an existing isolation verified for the purpose (a disposable virtual machine or container whose only workload is the run).
 
 The defect this looks for is a signal to an id whose owner is gone; sending it could reach an unrelated process of the
 user's (a git clone does not isolate processes). So the recipe records the targets and sends nothing. It is installed
@@ -146,7 +150,7 @@ REC=$(shim_venv recorder "$S/recorder.py")                     # each time, in t
 if fresh && D=$(mktemp -d "$S/$RUN.XXXXXX"); then              # a fresh directory: no earlier evidence in it
   echo "$D/signals" > "$S/venv-recorder/LOGPATH"                # for a start whose environment was cleared
   RESULT=0
-  SIGNAL_LOG="$D/signals" timeout -k 10 600 "$S/venv-recorder/bin/python" -m pytest tests/test_process_supervisor.py || RESULT=$?
+  SIGNAL_LOG="$D/signals" timeout -k 10 600 "$S/venv-recorder/bin/python" -m pytest TEST_FILE || RESULT=$?
   CHECK=0; python3 -I "$S/startup_check.py" "$D/signals" "$REC" "$ROLES" || CHECK=$?
   [ "$CHECK" = 0 ] && echo "$RUN: recorded in $D/signals for the starts listed; tests exit $RESULT" \
     || echo "$RUN: NOT PERFORMED (a role without the recorder, or a line reported lost)"

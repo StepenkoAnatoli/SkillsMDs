@@ -1,3 +1,5 @@
+# $S/gate.sh: L=$S/logs/NAME sh "$S/gate.sh", in the box, at the top of a clone. The `step` lines are an example (npm, vitest): put
+# the project's own commands in their place, one to a line, each with a name of its own
 [ -n "${BASH_VERSION-}" ] || [ ! -f "$0" ] || ! command -v bash > /dev/null || exec bash "$0" "$@"  # by bash, where there
 # is one: dash sends a step that has &> to the background, where its failure is not seen
 [ -n "${BT_BOX-}" ] || { echo "NOT IN THE BOX: nothing was run. Start this with boxed, of layout.sh" >&2; exit 2; }
@@ -27,8 +29,7 @@ m=.git/break-test-ran; { [ ! -e $m ] && [ ! -e $m.gate ]; } ||
 true > $m.gate || { GATE=1; say "### $m.gate could not be made"; }  # now: a gate cut short leaves its build too
 # not the user's cache, which can have what the registry no longer gives; under `newhome` a new one: what earlier runs
 # fetched with the user's token or registry would hide here that a clean machine cannot
-step install   npm ci --cache "${BT_CACHE:-$L/../npm-cache}"
-step prepare   node scripts/prepare-fetchproof.mjs
+step install   npm ci --cache "${BT_CACHE:-$L/../../npm-cache}"
 step typecheck npm run typecheck
 step lint      npm run lint
 step build     npm run build

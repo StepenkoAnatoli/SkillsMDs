@@ -4,6 +4,13 @@
 
 How the kit was actually used on 2026-10-03 to close the facts the probes could not observe, with the parts that cost time written down so they cost it once. The kit's own `README.md` and the `research-first` skill it installs are the reference for anything not covered here.
 
+## The rules
+
+3. **One nested research project per break test,** under the repository's research convention (`docs/research/<YYYY-MM-DD>-break-test-external-facts/` unless the project records another), scaffolded with `new-project.mjs` in a clone made for it, not in the user's checkout, nor in the clone the fixes go on, where `recheck` and the gate would meet its files, and never at the repository root. Every kit command after that runs from inside that folder.
+4. **The kit's loop, scoped to the facts the probes left open:** `decompose.mjs --dry-run`, mark every map row (dismissing with a reason is fine, omitting is not), one unknown `U-n` per external fact a cause or recommendation rests on, the owner's pages named directly in `plan.json` (official documentation, the tool's repository, the advisory), `research.mjs --dry-run` then collect, rewrite each `Finding` with a `[quote: ...]` copied from the capture on one line, `preflight.mjs` until `PASS`, `brief.mjs` and answer its two judgement sections.
+5. **Cite.** A cause or recommendation that rests on an external fact names its `E-nn` row; the report's overview names the research project. `PASS` proves the pages were fetched and the claims point at them; it does not prove the claims true or the risk important. That judgement stays yours.
+7. **Commit the corpus with its ledger:** `git add <project>/` and `git add -f <project>/research/raw/.fetches.jsonl`, in a commit of its own, before the report commit that cites it. Both commits go on the branch the fixes go on (in the pinned-branch setup neither is made: section 5, step 3), and reach the user's repository as section 0 says.
+
 ## When the kit is not deployed
 
 `doctor` looked for `~/.agents/fetchproof` and found nothing: the session container had only the user's checkout. Running from the checkout for the session, without installing anything on the machine:

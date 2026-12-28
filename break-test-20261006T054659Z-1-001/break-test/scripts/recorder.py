@@ -1,8 +1,8 @@
 # $S/recorder.py: installed into a venv as _bt_shim.py (shim_venv); records, never sends a nonzero signal
 import errno, json, operator, os, signal, sys, time
 LOG = os.environ.get("SIGNAL_LOG") or open(os.path.join(sys.prefix, "LOGPATH")).read().strip()
-_fstat, _open, _write, _close, _getpid, _time = os.fstat, os.open, os.write, os.close, os.getpid, time.time  # kept: a test
-# can put a stand-in in the place of any of them while the code signals
+_fstat, _open, _read, _write, _close, _listdir = os.fstat, os.open, os.read, os.write, os.close, os.listdir  # kept, all nine: a
+_getpid, _getpgrp, _time = os.getpid, os.getpgrp, time.time  # test can put a stand-in in the place of any while the code signals
 try:
     _fd = os.open(LOG, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)    # one write per line
     _id = _fstat(_fd)[1:3]
@@ -60,7 +60,7 @@ def _target_kind(mechanism, target):  # what kill/killpg's target means, and the
         if target > 0:
             return "pid", None
         if target == 0:
-            return "own-group", os.getpgrp()
+            return "own-group", _getpgrp()
         if target == -1:
             return "broadcast", None
         return "group", -target
@@ -69,17 +69,23 @@ def _target_kind(mechanism, target):  # what kill/killpg's target means, and the
     if target > 1:
         return "group", target
     if target == 0:
-        return "own-group", os.getpgrp()
+        return "own-group", _getpgrp()
     return NEGATIVE_KILLPG, None                                         # invalid, pid or unresolved (this libc)
 def _group_members(pgid):              # processes this /proc shows in group pgid; None without /proc
-    if not os.path.isdir("/proc/self"):
+    try:
+        names, rows = _listdir("/proc"), []
+    except OSError:
         return None
-    rows = []
-    for name in os.listdir("/proc"):
+    if "self" not in names:
+        return None
+    for name in names:
         if name.isdigit():
             try:
-                with open(f"/proc/{name}/stat", "rb") as f:
-                    fields = f.read().rsplit(b")", 1)[1].split()     # state, ppid, pgrp, ...
+                fd = _open(f"/proc/{name}/stat", os.O_RDONLY)
+                try:
+                    fields = _read(fd, 4096).rsplit(b")", 1)[1].split()  # state, ppid, pgrp, ...
+                finally:
+                    _close(fd)
             except OSError:
                 continue                                              # ended during the scan
             if int(fields[2]) == pgid:

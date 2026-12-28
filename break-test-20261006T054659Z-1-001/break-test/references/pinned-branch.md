@@ -1,5 +1,7 @@
 # The pinned-branch setup
 
+Where the environment restricts the session to a single branch, or permits no new one, start with `BT_BRANCH=THE_BRANCH bash SKILL/scripts/pin.sh start ...`, and run every probe and fix attempt in a temporary clone. Apply each fix that passed there to the current branch with the commands below, as its own commit with a message naming the finding: a patch, read first, refused where the user has changed one of its files, and committed alone, with no hook run. Do not squash fixes. Before reporting, run the full gate in a fresh clone of the branch. A fix can still behave differently in the checkout, but a test can write there (a fixture, a snapshot, a cache), so run the gate's steps that install and build nothing in the checkout only where the user has set it up and agrees to it, told that (by hand: the gate script and `fresh` stop there); otherwise say in the report that the checkout itself was not gated. Undo a fix that fails there with its reversed patch, as the recipe says.
+
 ## Fix application in the pinned-branch setup
 
 Verify the fix in a clone, then make a patch of it and read it. Stage nothing in the clone before; where the fix puts a
@@ -33,4 +35,4 @@ with `git -C "$S/probe/clone" -c core.hooksPath=/dev/null -c commit.gpgsign=fals
 --no-edit` of its commit there, so that the next fix is verified on what the branch has. Say in the report that the
 user's hooks did not run on these commits, and that they are not signed.
 
-Never run `git checkout -- <file>`, `stash`, `reset` or `clean` with the checkout as the working directory during the run. In the first run, one such command aimed at a clone ran in the checkout and reverted an uncommitted fix; it was restored from the clone's verified copy.
+Never run `git checkout -- <file>`, `stash`, `reset` or `clean` with the checkout as the working directory during the run.

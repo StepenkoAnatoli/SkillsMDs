@@ -67,10 +67,11 @@ FIX= FROM=$CHECKOUT  # what clones are made from: "$S/clone", the host's clone, 
 export CI="${CI:-true}"  # as CI has it: without it vitest, for one, writes a missing snapshot and passes
 cn=$(printf %s "$S" | cksum); export COMPOSE_PROJECT_NAME="bt${cn%% *}"  # the run's own: with the name that the project's file
 # gives, a clone's `docker compose` would replace the containers that you have running
-export TURBO_API=http://127.0.0.1:1 TURBO_TOKEN=none; unset TURBO_CACHE  # nothing answers there: Turborepo stores what a probe
-# built in the cache that your team shares, with --force too; and where a script names the server itself (--api), that token is
-# refused. One that gives a token too (--token) still writes there: ask before it runs. TURBO_CACHE=local:rw would do it all
-# from 2.3 on, but not beside --no-cache
+export TURBO_API=http://127.0.0.1:1 TURBO_TOKEN=none TURBO_CACHE=local:rw  # Turborepo stores what a probe built in the cache that
+# the user's team shares, with --force too. The third keeps it from there from version 2.3 on, whatever server and token a script
+# names; before that nothing answers at the first, and the second is refused, but a script that gives a server and a token of its own
+# still writes there: ask before it runs. A step that stops on "Cannot set `cache` config and other
+# cache options" (it has --no-cache or --remote-only): put env -u TURBO_CACHE before that step alone, and only for --no-cache
 boxed() {  # boxed RUN, or boxed with a script on its input, for bash (for sh, where there is no bash), which has this file
   # read first. RUN can write in $S, /tmp, /var/tmp, /dev and /run, as root also the kernel's settings (/proc/sys, /sys),
   # and nowhere else: not in the checkout, not on your disks under /run/media, not in your tools, whatever they are set to. It has your home, but what it writes
