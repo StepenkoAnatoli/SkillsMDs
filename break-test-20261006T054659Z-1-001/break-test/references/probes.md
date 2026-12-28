@@ -13,7 +13,7 @@ run of the environment that it is installed in, the control's too.
 # off in the clone too, or say that it was on
 fresh && npx vitest run --retry=0 --sequence.shuffle --sequence.seed=1
 fresh && npx vitest run --retry=0 --sequence.shuffle --sequence.seed=20261003
-mkdir "$L" && {  # L: a new directory under $S/logs, or nothing is run or counted; summarize.py: the one above
+mkdir "$L" && {  # L: a new directory under $S/logs, or nothing is run or counted
   for i in $(seq 1 10); do rc=0
     fresh && npx vitest run tests/a.test.ts tests/b.test.ts --retry=0 --reporter=json --outputFile="$L/t$i.json" || rc=$?
     python3 -I "$S/summarize.py" "$L/t$i.json" "$L/flaky$i.txt" || rc="$rc, no report"

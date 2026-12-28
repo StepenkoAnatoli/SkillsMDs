@@ -86,7 +86,7 @@ it, in a copied `.env` and in submodules too, but not one spelled `~/...`, `$HOM
 letter (`-o/app/x`); a relative `./app/...` is listed as well. `$CHECKOUT` has no slash at its end, as `pin.sh` writes it.
 
 `layout.sh` looks at variables and PATH, not at what the user's tools' own configuration says (`uv.toml`, `pip.conf`,
-`.yarnrc`). In the box, an install that would go to the user's stops, or, where that is in their home, goes to `$S/home-layer`. Without it, ask each installer that the gate calls where
+`.yarnrc`). In the box, an install that would go to the user's stops, or, where that is in their home, goes to `$S/home-layer`. Without the box, ask each installer that the gate calls where
 it would write, with the options that the gate's own step gives it (`--system`), and go on only where all that it names is
 in this clone, or in the new home:
 - in each clone, once its environment is made and before anything is installed:
@@ -104,7 +104,7 @@ that cannot be, the step is not run, and the report says so.
 Do not work on a checkout that another user owns (you are root, say): git refuses to read it, "dubious ownership", and
 where it does not, even a `git status` can leave a file there that its owner cannot use. Work from a copy that you own:
 the host's clone, or one that the user makes for you. `CHECKOUT` is that copy then, and the fixes go to the user as a
-bundle (below). The end of the run then looks at the copy: look at the user's own checkout too, `find /their/checkout/
+bundle (`session.md`, *The branch of the fixes, and its hand-over*). The end of the run then looks at the copy: look at the user's own checkout too, `find /their/checkout/
 -name .git -prune -o -cnewer "$S/started" -print` (a deleted file shows as its directory), or say in the report that it
 was not looked at.
 

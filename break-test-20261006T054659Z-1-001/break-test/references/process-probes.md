@@ -2,7 +2,8 @@
 
 ## Platforms CI runs and you cannot: removing the session's APIs
 
- the probe covers only the processes shown to have run with the APIs removed, and those that run the code under study must be among them; a neutral control shows whether a failure is the removal's doing, and its traceback whether the path is one that platform takes.
+This stands in for a platform that CI runs and the session lacks (section 3, probe 8): the tests that cover its branch are run with the
+session's own APIs removed. The probe covers only the processes shown to have run with the APIs removed, and those that run the code under study must be among them; a neutral control shows whether a failure is the removal's doing, and its traceback whether the path is one that platform takes.
 
 Python runs the `import` lines of every `.pth` file in a site-packages directory at start-up, so the shim goes into a
 virtual environment made for the probe: a module in its site-packages and a `.pth` file that imports it. Run the tests

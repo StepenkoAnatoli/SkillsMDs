@@ -29,6 +29,7 @@ own() {  # own PATH: is it the run's, under $S, with its links and .. followed w
 inco() {  # inco PATH: does it lead into the checkout, by whatever name (a link, another spelling)
   case $1 in /*) ;; *) return 1 ;; esac
   ic=$(CDPATH= cd "$1" 2> /dev/null && pwd -P) || ic=$(CDPATH= cd "${1%/*}/" 2> /dev/null && pwd -P) || ic=$1
+  while case $ic in //*) ;; *) false ;; esac; do ic=${ic#/}; done  # bash keeps // at the start
   case $ic/ in "$cor"/* | "$CHECKOUT"/*) ;; *) return 1 ;; esac
 }
 for ve in "${VIRTUAL_ENV-}" "${CONDA_PREFIX-}"; do [ -z "$ve" ] || own "$ve" || {  # an environment of yours, active here: a

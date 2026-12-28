@@ -1,3 +1,7 @@
+# ns_run.sh [ARG...]: started with `export S SNAP; sh "$S/ns_run.sh" ARG...`, as root, in the box or on a disposable machine, it runs
+# the interpreter under test (the python3 on PATH) with ARG... (`-m pytest TEST_FILE`) as a uid with no account. Without an
+# ARG it prints that uid, the pid and the working directory
+: "${S:?export S first: it is the scratch directory}"
 id=$(python3 -I -S -c 'import grp, os, pwd  # a uid and gid with no account and no process here: not the user, nor a service
 used = {n for a in pwd.getpwall() for n in (a.pw_uid, a.pw_gid)} | {g.gr_gid for g in grp.getgrall()}
 for p in filter(str.isdigit, os.listdir("/proc")):  # each of its ids: real, effective, saved, filesystem, and its groups
@@ -56,6 +60,6 @@ unshare -pfi --mount-proc --kill-child=SIGKILL env -i PATH=/usr/sbin:/usr/bin:/s
   if [ -n "$snap" ]; then  # unpacked by that uid itself, behind the same wall: its files are its own with no chown
     run tar -xf - <&6 > /mnt/out 2>&1 || { cat <&7; fail "uid $id cannot unpack $snap"; }
   fi
-  < /dev/null > /mnt/out 2>&1 run \
-    "$1" -c "import os; print(\"uid\", os.getuid(), \"pid\", os.getpid(), \"cwd\", repr(os.getcwd()))"
-  rc=$?; cat <&7; echo "rc=$rc"; exit "$rc"' "$u" "$py" "$id" "$m" "${SNAP:-}"  # the interpreter under test, by its path
+  py=$1; shift 4; [ "$#" -gt 0 ] || set -- -c "import os; print(\"uid\", os.getuid(), \"pid\", os.getpid(), \"cwd\", repr(os.getcwd()))"
+  < /dev/null > /mnt/out 2>&1 run "$py" "$@"
+  rc=$?; cat <&7; echo "rc=$rc"; exit "$rc"' "$u" "$py" "$id" "$m" "${SNAP:-}" "$@"  # the interpreter under test, by its path

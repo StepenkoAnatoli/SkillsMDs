@@ -3,9 +3,9 @@
 ## Start and end: the commit under test
 
 ```sh
-bash SKILL/scripts/pin.sh start CHECKOUT                       # the commit that the checkout has checked out
-bash SKILL/scripts/pin.sh start CHECKOUT pr OWNER/REPO N       # a pull request
-bash SKILL/scripts/pin.sh start CHECKOUT branch OWNER/REPO NAME
+sh SKILL/scripts/pin.sh start CHECKOUT                       # the commit that the checkout has checked out
+sh SKILL/scripts/pin.sh start CHECKOUT pr OWNER/REPO N       # a pull request, by gh
+sh SKILL/scripts/pin.sh start CHECKOUT branch OWNER/REPO NAME  # or any address that git takes, in place of OWNER/REPO
 ```
 
 Script: `scripts/pin.sh`
@@ -14,18 +14,19 @@ It prints the head, the scratch directory and the line that every shell of the r
 then a copy of every script, `layout.sh` with its four values filled in, `provenance.txt`, and `limits.md`, which is empty. `$S` is
 in `/var/tmp`, with a short name, and closed to the machine's other accounts, which a copied `.env` must be. `BT_DIR=DIRECTORY`
 before the command takes another place: not in the user's home, since tools read the settings of every directory above a clone.
-Where the checkout lacks the commit, it is fetched from the host into `$S/clone`, and the clones are made from that one.
+Where the checkout lacks the commit, or the pull request's base, the host is cloned into `$S/clone`, and the clones are made from that one:
+from `https://github.com`, or from what `BT_HOST=ssh://git@github.com` before the command names, where only ssh reaches the repository.
 
-At the end of the run, `bash "$S/pin.sh" end` reads the source again and records one of these in `provenance.txt`:
+At the end of the run, `sh "$S/pin.sh" end` reads the source again and records one of these in `provenance.txt`:
 
-- `HEAD UNCHANGED`: the result belongs to that head. In the pinned-branch setup the run's own fix commits are no move: they are in
-  `$S/fixes.txt`, one to a line, where `apply_fix.sh` puts them.
+- `HEAD UNCHANGED`: the result belongs to that head. In the pinned-branch setup the run's own fix commits are no move, pushed
+  or not: they are in `$S/fixes.txt`, one to a line, where `apply_fix.sh` puts them.
 - `HEAD MOVED to COMMIT`, exit 1: the run is void for the new head.
 - `HEAD NOT READ`, exit 3: the result is unverified, not passed.
 
 A result is for the recorded head, not for a later one, and not for the head's merge with a base that moved since.
-Where the checkout's branch has commits that the host's lacks, or there is no host, ask the user which head is meant, and without an
-answer test the checkout's, and say in the report that the host does not have it.
+Where the start says `NOT TESTED` of commits that the checkout has on top of the host's head, ask the user which head is meant, and
+without an answer test the checkout's, and say in the report that the host does not have it.
 
 ## Session layout
 
@@ -87,6 +88,7 @@ is run only with the user's yes, and Gradle, mvnd and Kotlin need a look first. 
 
 What a run meets only because of the box is not the project's failure: `Read-only file system`; `Invalid cross-device link`,
 for a rename or a hard link between `/tmp` and `$S`, or of a directory that the user's home had before; a shell as process 1;
+``Cannot set `cache` config``, from Turborepo at a step that has `--no-cache` (put `env -u TURBO_CACHE` before that step alone);
 and, for an ordinary user, a program that needs its set-uid bit (`sudo`; `newuidmap`, which rootless Podman and Buildah
 call): a step that needs one is not run, and the report says so; and root's files shown as nobody's, on which `ssh` can refuse the system's own settings (`Bad owner
 or permissions`): this leaves those out, `export GIT_SSH_COMMAND="ssh -F $([ -e ~/.ssh/config ] && echo ~/.ssh/config || echo none)"`.
@@ -100,14 +102,15 @@ nothing but the rest of this section keeps a clone's install out of the user's o
 a tool can be set up: a known limit. Ask the user before anything runs in a clone, and tell them so. With their yes, or on
 a disposable machine that holds nothing of theirs, `export BT_BOX=agreed` in each shell, which lets `fresh` and the gate
 script run; without it nothing is run in a clone, and the report says so. `boxed` only starts RUN then: it neither ends what a
-run leaves nor keeps two runs apart. SKILL.md, *Where the box cannot be made*, says what is kept then.
+run leaves nor keeps two runs apart. SKILL.md, *Where the box cannot be made*, says what is kept then. Before the first
+install, ask each installer where it writes: `references/rare-cases.md`, *The user's own places for installs and builds*.
 
 ### What each clone installs
 
 Each clone gets its own install, with its cache under `$S` (`npm_config_cache="$S/npm-cache" npm ci` in the clone). Never link the checkout's `node_modules` into a clone: a link lets a probe or an install script write into the user's checkout, and lets a clean-checkout probe pass on the checkout's state. A project that installs into a Python environment gets one for each clone, made in it (`python3 -m venv .venv && echo '*' > .venv/.gitignore`, which keeps it out of `git status` as Python 3.13 does itself, before Poetry's first install too; with conda, unset `PIP_REQUIRE_VIRTUALENV` for it), never the user's.
 
 `layout.sh` takes the user's environments and shared build directories out of the shell, and names each: `LEFT OUT`, `UNSET in this shell`,
-`YOURS`, `NO PIP HERE`. Where it prints one of these, or the project uses Cargo, uv or Poetry, or a script names a place by its full path,
+`YOURS`, `NO PIP HERE`. Where it prints one of these, or there is no box, or the project uses Cargo, uv or Poetry, or a script names a place by its full path,
 read `references/rare-cases.md`, *The user's own places for installs and builds*, before the first install.
 
 A clone made so shares no object file, configuration or hooks directory with the checkout, where a worktree shares all
@@ -257,7 +260,8 @@ Script: `scripts/gate.sh`
 
 ## Baseline and comparison by failure set
 
-Save the set of failing test identifiers per run, and the set of what ran, and compare sets, never counts.
+Save the set of failing test identifiers per run, and the set of what ran, and compare sets, never counts. Where a runner
+writes no report that `summarize.py` reads, make the two files from its log in the same form.
 
 Script: `scripts/summarize.py`
 

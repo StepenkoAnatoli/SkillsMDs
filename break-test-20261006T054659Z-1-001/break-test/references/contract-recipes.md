@@ -13,15 +13,16 @@ the history, so later commit messages (which can name the very defects the revie
 set -- .  # then one ':(exclude)DIR' for each directory that keeps counterexamples, earlier break-test reports or their Fetchproof projects:
 # set -- . ':(exclude)research/break-tests'
 C=$S/clone; [ -d "$C" ] || C=$CHECKOUT  # the host's clone of the pinning recipe, else the checkout: it is only read
-: "${BASE_SHA:=$(sed -n 's/^base //p' "$S/provenance.txt")}"  # the pinned base; where none was pinned, set BASE_SHA first
-git -c core.hooksPath=/dev/null clone -q --bare --template= --no-hardlinks "$C" "$S/review.git" &&  # a copy of its own, for
+: "${BASE_SHA:=$(sed -n 's/^base //p' "$S/provenance.txt")}"  # the pinned base. Where none was pinned, the
+# commit that the change began from: BASE_SHA=$(git -C "$C" merge-base origin/main "$HEAD_SHA"), with the branch it is to go into
+git -C "$C" cat-file -e "$BASE_SHA^{commit}" && git -c core.hooksPath=/dev/null clone -q --bare --template= --no-hardlinks "$C" "$S/review.git" &&  # a copy of its own, for
   mkdir -p "$S/review.git/info" &&  # attributes that give every file, and as committed: export-subst writes commit titles
   echo '* -export-ignore -export-subst' >> "$S/review.git/info/attributes" &&
   mkdir "$S/review" && git --git-dir="$S/review.git" archive --format=tar -o "$S/review.tar" "$HEAD_SHA" "$@" &&
   env -u TAR_OPTIONS tar -xf "$S/review.tar" -C "$S/review" &&
   from=$(git -C "$C" merge-base "$BASE_SHA" "$HEAD_SHA") &&  # not the base itself: what it gained since is not the change's
   git -C "$C" diff --no-ext-diff --no-textconv --no-color "$from" "$HEAD_SHA" -- "$@" > "$S/review.diff" && [ -s "$S/review.diff" ] ||  # empty: the base is the head, or the change is left out
-  { echo "NO HAND-OFF: the snapshot or the diff is incomplete, or the diff is empty" >&2; false; }
+  { echo "NO HAND-OFF: the snapshot or the diff is incomplete, or the diff is empty, or $C has no base '$BASE_SHA'. Remove $S/review.git and $S/review before another try" >&2; false; }
 ```
 
 A tree that keeps the earlier runs' counterexamples names every earlier defect in their inventory, and a reviewer who
@@ -239,7 +240,8 @@ same uid may trace, signal or read. Run as root in a PID and mount namespace of 
 directory to `/mnt` (another uid may not be able to reach `$S`), and drop to the uid for the command alone. Keep a
 command after it, so the shell, not the code under test, is the namespace's first process. `SNAP`, when set, is a tar
 of the code under test, from the hand-off's copy, which leaves no file out (`git --git-dir="$S/review.git" archive --format=tar
--o "$S/snap.tar" "$HEAD_SHA"`):
+-o "$S/snap.tar" "$HEAD_SHA"`). `export S SNAP="$S/snap.tar"; sh "$S/ns_run.sh" -m pytest TEST_FILE` runs that test so, with the
+`python3` that PATH finds; without arguments it only prints who it is:
 
 Script: `scripts/ns_run.sh`
 
