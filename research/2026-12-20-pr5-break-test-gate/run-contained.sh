@@ -6,7 +6,8 @@
 # cgroup: a second, while the first holds the lock (flock, BT8-H7), is not run. CMD gets BT_IN_CGROUP, the cgroup it runs
 # in (BT8-H1). A count with no process listed in it or below it is a task that exited and was not reaped (a PID 1 that
 # never waits) or one this shell cannot see: still 9, said as such, not as a process running (BT8-H8).
-C=${BT_CGROUP:-/sys/fs/cgroup/pids/btgate}; log=$1; shift
+C=/sys/fs/cgroup/pids; [ -d "$C" ] || C=/sys/fs/cgroup  # version 1 has a directory for each controller, version 2 one for all
+C=${BT_CGROUP:-$C/btgate}; log=$1; shift
 notrun() { echo "NOT RUN CONTAINED: $1"; exit 9; }
 command -v flock > /dev/null || notrun "no flock, to keep a second run out of $C"
 lock=/tmp/run-contained$(printf '%s' "$C" | tr / _).lock
@@ -20,12 +21,14 @@ settle() {  # pids.current drops a moment after a reap: with no process of its o
     sleep 0.1; i=$((i + 1)); n=$(cat "$C/pids.current") || return 1
   done
 }
-mkdir -p "$C" && [ -e "$C/pids.current" ] || notrun "no cgroup at $C"
+made=; [ -d "$C" ] || { mkdir "$C" 2> /dev/null && made=y; }
+[ -e "$C/pids.current" ] || { [ -z "$made" ] || rmdir "$C"; notrun "no cgroup at $C that counts processes (BT_CGROUP names another)"; }
 procs=$(cat "$C/cgroup.procs") || notrun "cannot read $C/cgroup.procs"
 [ -z "$procs" ] || notrun "$C holds processes already"  # left as it was: nothing written to a cgroup in use
 settle || notrun "cannot read $C/pids.current or $C/cgroup.procs"
 [ "$n" = 0 ] || notrun "$C holds $n processes already, in it or in a cgroup below it"  # pids counts the whole tree
 echo 2000 > "$C/pids.max" || notrun "cannot set $C/pids.max"
+( : > "$log" ) 2> /dev/null || notrun "cannot write $log"  # its own shell: a failed redirection ends dash
 flag=$(mktemp) || notrun "cannot make a flag file"
 # The flag goes only once CMD's shell is in the cgroup, so a failed join is told from any status CMD gives.
 BT_IN_CGROUP=$C sh -c 'echo $$ > "$0/cgroup.procs" && rm -f "$1" && shift && exec "$@"' "$C" "$flag" "$@" > "$log" 2>&1 8>&-

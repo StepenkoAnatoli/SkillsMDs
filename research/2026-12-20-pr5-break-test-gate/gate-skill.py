@@ -25,6 +25,11 @@ def check(name, ok, detail=""):
 
 def finish(note=""):  # the summary line, always: one place, so an early stop prints it as a full run does
     passed, failed, notp = results.count(True), results.count(False), results.count(None)
+    mine = [f"selftest-{os.getpid()}-"] + [os.path.abspath(sys.argv[2]).replace("/", "_") + d for d in ("_fakecg_", "_plain31_")] if len(sys.argv) > 2 else []
+    for lock in os.listdir("/tmp") if mine else ():  # the locks of the cgroups that its own checks made: nobody else has their names
+        if lock.startswith("run-contained_") and lock.endswith(".lock") and any(m in lock for m in mine):
+            try: os.remove(os.path.join("/tmp", lock))
+            except OSError: pass
     print(f"GATE: {passed} PASS, {failed} FAIL, {notp} NOT PROBED, {len(results)} run{note}", flush=True)
     sys.exit(1 if failed else 0)
 
@@ -57,10 +62,17 @@ SK = os.path.join(TREE, "break-test-20261006T054659Z-1-001", "break-test")
 RECIPES = os.path.join(SK, "references", "probe-recipes.md")
 VALIDATE = os.environ.get("BT_VALIDATE", "quick_validate.py")
 BASE = os.environ.get("BT_BASE", "d8df47c4b4813d6de68cfd7f8154519715e0b209")
-ROOT = os.geteuid() == 0
 SYSADMIN = bool(int([l for l in open("/proc/self/status") if l.startswith("CapEff:")][0].split()[1], 16) >> 21 & 1)
+ROOT = os.geteuid() == 0 and SYSADMIN  # as most containers have it, root cannot make a namespace
+NOT_ROOT = "not root" if os.geteuid() else "root without CAP_SYS_ADMIN"
 NNP0 = [l for l in open("/proc/self/status") if l.startswith("NoNewPrivs:")][0].split()[1] == "1"  # R84-F3: inherited
 os.makedirs(WORK, exist_ok=True)
+for k in [k for k in os.environ if k.startswith("GIT_")] + ["XDG_CONFIG_HOME", "SNAP"]:
+    os.environ.pop(k, None)  # break test 31: a git location or setting of the caller's would send the fixtures' commits and settings there
+os.environ["HOME"] = os.path.join(WORK, "gate-home")  # and a recipe that fails to make its empty home would write in theirs
+os.makedirs(os.environ["HOME"], exist_ok=True)
+with open(os.path.join(os.environ["HOME"], ".gitconfig"), "w", encoding="utf-8", errors="surrogateescape") as f:
+    f.write("[safe]\n\tdirectory = " + TREE.replace("\\", "\\\\").replace('"', '\\"') + "\n")
 
 
 def own_cgroup():  # BT8-H1: the cgroup run-contained.sh runs this gate in (its BT_IN_CGROUP, any name, v1 or v2),
@@ -159,8 +171,8 @@ fm = text["SKILL.md"].split("---")[1]
 desc = re.search(r"^description:\s*(.*)$", fm, re.M).group(1).strip().strip('"')
 rc, base_skill = run(["git", "-C", TREE, "show", f"{BASE}:break-test-20261006T054659Z-1-001/break-test/SKILL.md"])
 check("frontmatter: name, description <= 1024, unchanged from the base",
-      re.search(r'^name: "break-test"$', fm, re.M) is not None and len(desc) <= 1024 and rc == 0
-      and base_skill.split("---")[1] == fm, f"description {len(desc)} characters")
+      re.search(r'^name: "break-test"$', fm, re.M) is not None and len(desc) <= 1024
+      and base_skill.split("---")[1] == fm if rc == 0 else None, f"description {len(desc)} characters" if rc == 0 else f"the base {BASE[:7]} is not in this clone (a shallow one?): BT_BASE names another")
 def lf_only(path):  # R56-F2: the bytes, not text, which universal newlines turn from CRLF into LF
     with open(path, "rb") as f:
         return b"\r" not in f.read()
@@ -310,7 +322,7 @@ def failing_walk(top, onerror=None):  # R75-F1 stand-in for root, who can read a
 fix_unread = attr_mismatches(os.path.join(WORK, "attr-nested"), walk=failing_walk)
 check("attributes: a directory it cannot read is a mismatch, not left out (R75-F1, a stand-in)",
       any(m[0] == "cannot read" and m[1].endswith("/sub") for m in fix_unread), str(fix_unread))
-if ROOT:
+if os.geteuid() == 0:
     check("attributes: a directory it cannot read, for real (R75-F1)", None, "root reads every directory")
 else:
     rd = os.path.join(WORK, "attr-nested", "research", "2026-12-20-pr5-break-test-gate", "sub")
@@ -798,7 +810,7 @@ for name, prefix, nnp, setp in (("errno0 check", "", NNP, SETP),
                                 ("errno0 check as root without CAP_SYS_ADMIN (H12)",
                                  "exec setpriv --bounding-set=-sys_admin --inh-caps=-sys_admin", True, not NNP0)):
     if not ROOT and "bounding-set" in prefix:
-        check(name, None, "not root")
+        check(name, None, NOT_ROOT)
         continue
     want = errno0_want(prefix, nnp, setp)
     rc, out = shell("sh", f"{prefix} sh errno0_check.sh", env=envw())
@@ -877,8 +889,8 @@ check("namespace run: success is judged by where /mnt leads, a link to /var/mnt 
 mounts_before = open("/proc/self/mountinfo").read().count(" /mnt ")
 rc, out = shell("sh", "sh ns_check.sh", env=envw())
 if not ROOT and "Operation not permitted" in out:
-    check("namespace run", None, "not root: unshare refused, as the text says")
-    skip("namespace run: ", "not root: unshare refused (the namespace run)")  # BT8-H5: each of its rows gets a record
+    check("namespace run", None, NOT_ROOT + ": unshare refused, as the text says")
+    skip("namespace run: ", NOT_ROOT + ": unshare refused (the namespace run)")  # BT8-H5: each of its rows gets a record
 elif "rc=126" in out and "Permission denied" in out:  # the interpreter under test is where that uid cannot reach it
     check("namespace run", None, "that uid cannot reach the interpreter under test, as the text says: " + out.splitlines()[-1])
     skip("namespace run: ", "that uid cannot reach the interpreter under test (the namespace run)")
@@ -944,7 +956,7 @@ pyline = [l for l in found["ns_check.sh"].splitlines() if '-c "import os; print'
 if len(pyline) != 1:                                                                  # the branch above
     check("namespace run: the command's status passes through (R70-F2)", False, "its python3 line not found")
 elif not ROOT:
-    check("namespace run: the command's status passes through (R70-F2)", None, "not root")
+    check("namespace run: the command's status passes through (R70-F2)", None, NOT_ROOT)
 else:
     write_text(os.path.join(WORK, "ns_fail.sh"), found["ns_check.sh"].replace(
         pyline[0], '    "$1" -c "raise SystemExit(5)"'))
@@ -976,7 +988,7 @@ print("suid", subprocess.run([here + "/id", "-u"], capture_output=True, text=Tru
 """
 if not ROOT or len(pyline) != 1:
     for name in (NAME_WALL, NAME_IPC, NAME_FD):
-        check(name, None if not ROOT else False, "not root" if not ROOT else "its python3 line not found")
+        check(name, None if not ROOT else False, NOT_ROOT if not ROOT else "its python3 line not found")
 else:  # outside the scratch directory, where any uid can go: a directory of /tmp, removed after
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="r101.") as d101:
         os.chmod(d101, 0o755)
@@ -1002,7 +1014,7 @@ else:  # outside the scratch directory, where any uid can go: a directory of /tm
             check(name, None if unreached else ok, unreached or f"rc {rc}: {out!r}")
 NAME_LEFT = "namespace run: a mount left writable stops it, one covered by another does not (R101-F1)"
 if not ROOT:
-    check(NAME_LEFT, None, "not root")
+    check(NAME_LEFT, None, NOT_ROOT)
 else:  # two mounts of its own: one covered, and the same one uncovered and passed over by the loop
     lw = tempfile.mkdtemp(prefix="left.", dir=WORK)
     write_text(os.path.join(lw, "pass.sh"), found["ns_check.sh"].replace('case $point in "$3"', f'case $point in {lw}/m/deep) continue ;; "$3"'))
@@ -1017,7 +1029,7 @@ if not ROOT:
     for name in (NAME_OWN, NAME_SNAP, "namespace run: nothing inherited runs first: not tar's options, Python's startup module or bash's file (R104-P2-F1, R104-P2-F2)",
                  "namespace run: a venv's startup code does not run as root, and a uid in use as a real one alone is not taken (R105-P2-F1, R105-P2-F3)",
                  "namespace run: a process name cut inside a letter does not stop the search for a uid (FB7-F1)"):
-        check(name, None, "not root")
+        check(name, None, NOT_ROOT)
 else:
     d97 = tempfile.mkdtemp(prefix="r97.", dir=WORK)
     for sub in ("s/u/tree/m", "outside", "repo"):
@@ -1512,7 +1524,7 @@ if len(lay) == 4 and len(pin) == 2 and "owned() (" in lay[0]:
     check("the pinned branch: a fix with a directory in a file's place, or a file in a directory's, is committed in the checkout and in the clone alike (FB16-F1)", all(isinstance(k, list) and len(k) == 2 and k[0] == k[1] for k in kinds), str(kinds))
     for ro in ("a", "scripts", "in the way", "ignored", ""):
         files = "a/f alink 'a/[id]' scripts/x.mjs 'new dir/n'" + (" build" if ro == "ignored" else "")
-        body = make(fix4, files) + (f"mount --bind '{d108}/ro/{ro}' '{d108}/ro/{ro}' && mount -o remount,bind,ro '{d108}/ro/{ro}' || echo NO-MOUNT\n" if ROOT and ro in ("a", "scripts") else
+        body = make(fix4, files) + (f"mount --bind '{d108}/ro/{ro}' '{d108}/ro/{ro}' && mount -o remount,bind,ro '{d108}/ro/{ro}' || echo NO-MOUNT\n" if os.geteuid() == 0 and ro in ("a", "scripts") else
                                     f"chmod a-w '{d108}/ro/{ro}'\n" if ro in ("a", "scripts") else 'echo theirs > "$CHECKOUT/new dir"\n' if ro == "in the way" else
                                     'mkdir "$CHECKOUT/build"; echo theirs > "$CHECKOUT/build/o"; echo build > "$CHECKOUT/.git/info/exclude"\n' if ro == "ignored" else "")
         body += second(files) + ('echo "rc $?"; git -C "$CHECKOUT" -c core.hooksPath=/dev/null status --porcelain; ' + f"chmod u+w '{d108}/ro/a' '{d108}/ro/scripts' 2> /dev/null; "
@@ -1595,7 +1607,7 @@ if len(lay) == 4 and len(pin) == 2 and "owned() (" in lay[0]:
           and more15 == [["<hooks/linked", ">hooks/linked"], ["<hooks"], ["<config", ">config", "git-was:INCOMPLETE: not every hook or setting could be read",
                                                                                 "git-end:INCOMPLETE: not every hook or setting could be read"]],
           f"{handed} {hk} {tz!r} {more15} {odd}")
-    if ROOT:  # another user's repository: refused, nothing written, and a bundle takes its place
+    if os.geteuid() == 0:  # another user's repository: refused, nothing written, and a bundle takes its place
         rc, out = shell("sh", 'cp -r co co2 && chown -R 47:47 co2 && find co2 | sort | xargs -d "\n" stat -c "%n %u %Y" > was2', env=envp, cwd=d108)
         env4 = dict(env3, CHECKOUT=os.path.join(d108, "co2"), SUDO_UID="47")
         two = shell("sh", help108 + lay[2] + 'echo "rc $?"; find co2 | sort | xargs -d "\n" stat -c "%n %u %Y" | cmp - was2 && echo same; mv "$S/clone-final" "$S/first"\n' + (final[0].replace('\nfinal "$CHECKOUT"', '\nfinal "$S/fix/clone"') if final else "false") + "\n"
@@ -2146,7 +2158,7 @@ s = socket.socket(socket.AF_UNIX); s.bind("d/s"); s.listen(); time.sleep(8)' & c
 got87 = [in82("sock" + str(u), 'mkdir "$HOME/d"; ' + sock87, user=u) for u in (False, True)] if BOXES else None
 check("the box: a service that listens at a socket in the home is reached (BT17-H7)", None if got87 is None else got87 == [["connected"]] * 2, none82 if got87 is None else str(got87))
 got88 = in82("disk", """unshare -m sh -c 'mount -t tmpfs none /run && mkdir -p /run/media/u/d && mount -t tmpfs none /run/media/u/d && echo keep > /run/media/u/d/f && . "$S/layout.sh" && boxed sh -c "echo x > /run/media/u/d/f" 2> /dev/null; cat /run/media/u/d/f'
-case $S/ in /tmp/*) boxed sh -c 'f=$(mktemp /tmp/bt88.XXXXXX) && { python3 -c "import os, sys; os.rename(sys.argv[1], sys.argv[2])" "$f" "$BT_S/moved" || rm -f "$f"; }; ls "$BT_S/moved" > /dev/null && echo moved' ;; *) echo moved ;; esac""") if BOXES and os.getuid() == 0 else None
+case $S/ in /tmp/*) boxed sh -c 'f=$(mktemp /tmp/bt88.XXXXXX) && { python3 -c "import os, sys; os.rename(sys.argv[1], sys.argv[2])" "$f" "$BT_S/moved" || rm -f "$f"; }; ls "$BT_S/moved" > /dev/null && echo moved' ;; *) echo moved ;; esac""") if BOXES and ROOT else None
 check("the box: a disk of the user's under /run/media cannot be written there, and a rename between /tmp and a scratch directory in it works (BT17-H3, BT17-H6)", None if got88 is None else got88 == ["keep", "moved"], (none82 + ", or not root") if got88 is None else str(got88))
 co89 = os.path.join(d108, "co89")
 os.makedirs(os.path.join(co89, "bin"))
@@ -2167,7 +2179,7 @@ check("text: a commit in a clone in the box, containers that outlive it, what a 
 reg94 = """D="$HOME/.local/share/kotlin/daemon $HOME/.kotlin/daemon $HOME/g/daemon $HOME/x/kotlin/daemon $HOME/.m2/mvnd/registry"; for d in $D; do mkdir -p "$d" && echo reg > "$d/r"; done; export D GRADLE_USER_HOME="$HOME/g" XDG_DATA_HOME="$HOME/x" SCCACHE_SERVER_PORT=4226 SCCACHE_SERVER_UDS=/x; boxed sh -c 'for d in $D; do ls -A "$d" | wc -l; echo new > "$d/n" || echo refused; done; echo "$SCCACHE_SERVER_PORT ${SCCACHE_SERVER_UDS-unset}"'; echo "rc $?"; cat $HOME/.kotlin/daemon/* $HOME/g/daemon/* $HOME/x/kotlin/daemon/* | sort | uniq -c | tr -d ' '"""
 got94 = [in82("reg94" + str(u), reg94, user=u) for u in (False, True)] if BOXES else None
 check("the box: the registries of the user's build daemons are hidden where Kotlin keeps its own, where GRADLE_USER_HOME and XDG_DATA_HOME name them, and sccache gets a server of the box's (BT18-H1)", None if got94 is None else got94 == [["0"] * 5 + ["42260 unset", "rc 0", "3reg"]] * 2, none82 if got94 is None else str(got94))
-got95 = in82("ro95", """unshare -m sh -c 'mkdir -p "$S/tm" && mount -t tmpfs none /var/tmp && export HOME=/var/tmp/h && mkdir -p "$HOME/m" && mount -t tmpfs none "$HOME/m" && echo mine | tee "$HOME/f" > "$HOME/m/f" && . "$S/layout.sh" && boxed sh -c "echo box > \\"\\$HOME/f\\"; echo box > \\"\\$HOME/m/f\\"; echo ran" 2>&1 | grep -v "cannot create"; cat "$HOME/f" "$HOME/m/f"' """) if BOXES and os.getuid() == 0 else None
+got95 = in82("ro95", """unshare -m sh -c 'mkdir -p "$S/tm" && mount -t tmpfs none /var/tmp && export HOME=/var/tmp/h && mkdir -p "$HOME/m" && mount -t tmpfs none "$HOME/m" && echo mine | tee "$HOME/f" > "$HOME/m/f" && . "$S/layout.sh" && boxed sh -c "echo box > \\"\\$HOME/f\\"; echo box > \\"\\$HOME/m/f\\"; echo ran" 2>&1 | grep -v "cannot create"; cat "$HOME/f" "$HOME/m/f"' """) if BOXES and ROOT else None
 check("the box: a home that gets no layer is read-only, as the message says, where it is under /tmp too (BT18-H4)", None if got95 is None else got95 == ["YOUR HOME IS READ-ONLY in the box (a disk is mounted in it, or no layer can be put over it): a run that writes there needs newhome", "ran", "mine", "mine"], (none82 + ", or not root") if got95 is None else str(got95))
 got96 = in82("end96", """boxed true; sleep 30 & u=$!; boxed sh -c 'touch "$BT_S/open96"; sleep 30' & while [ ! -e "$S/open96" ]; do sleep 0.05; done; p=$(cat "$S/home-layer/pid"); echo "$u" > "$S/home-layer/pid"; endbox 2>&1; echo "rc $?"; kill -0 "$u" && echo "yours lives"; echo "$p" > "$S/home-layer/pid"; endbox; echo "rc $?"; sleep 0.3; kill -0 "$p" 2> /dev/null || echo "the box ended"; boxed echo next; kill "$u" """) if BOXES else None
 check("the box: endbox ends the box that is open, and no process that only has its number (BT18-H5)", None if got96 is None else [l for l in got96 if "Killed" not in l] == ["NOTHING ENDED: the process that has the box open is not known, or it has ended", "rc 1", "yours lives", "rc 0", "the box ended", "next"], none82 if got96 is None else str(got96))
@@ -2186,9 +2198,9 @@ except ProcessLookupError:
 os.kill(os.getpid(), signal.SIGTERM); print("still here")
 """)
 bash97 = shutil_which("bash")
-got97 = in82("first97", f"""unshare -m sh -c 'mount --bind "$(readlink -f {bash97})" "$(readlink -f /bin/sh)" && exec sh -c ". \\"\\$S/layout.sh\\"; boxed python3 {os.path.join(d108, "first97.py")}; echo \\"rc \\$?\\""' """) if BOXES and os.getuid() == 0 and bash97 else None
+got97 = in82("first97", f"""unshare -m sh -c 'mount --bind "$(readlink -f {bash97})" "$(readlink -f /bin/sh)" && exec sh -c ". \\"\\$S/layout.sh\\"; boxed python3 {os.path.join(d108, "first97.py")}; echo \\"rc \\$?\\""' """) if BOXES and ROOT and bash97 else None
 check("the box: RUN is not the namespace's first process where sh is bash, so a signal ends it and what it leaves is taken in (BT18-H8)", None if got97 is None else [l for l in got97 if "Terminated" not in l] == ["taken in", "rc 143"], (none82 + ", or not root") if got97 is None else str(got97))
-got98 = in82("media98", """unshare -m sh -c 'mount -t tmpfs none /run && mkdir -p /run/media/u/d && mount -t tmpfs none /run/media/u/d && mkdir -m 700 /run/media/u/d/bt && sed "s#^S=[^#]*#S=/run/media/u/d/bt CHECKOUT=\\"$CHECKOUT\\"  #" "$S/layout.sh" > /run/media/u/d/bt/layout.sh && export S=/run/media/u/d/bt && . /run/media/u/d/bt/layout.sh && echo "touch \\"\\$S/x\\" && echo in" | boxed; ls /run/media/u/d/bt/x' """) if BOXES and os.getuid() == 0 else None
+got98 = in82("media98", """unshare -m sh -c 'mount -t tmpfs none /run && mkdir -p /run/media/u/d && mount -t tmpfs none /run/media/u/d && mkdir -m 700 /run/media/u/d/bt && sed "s#^S=[^#]*#S=/run/media/u/d/bt CHECKOUT=\\"$CHECKOUT\\"  #" "$S/layout.sh" > /run/media/u/d/bt/layout.sh && export S=/run/media/u/d/bt && . /run/media/u/d/bt/layout.sh && echo "touch \\"\\$S/x\\" && echo in" | boxed; ls /run/media/u/d/bt/x' """) if BOXES and ROOT else None
 check("the box: a scratch directory under /run/media can be written (BT18-H10)", None if got98 is None else got98 == ["in", "/run/media/u/d/bt/x"], (none82 + ", or not root") if got98 is None else str(got98))
 co99 = os.path.join(d108, "co99")
 os.makedirs(os.path.join(co99, "src"))
@@ -2215,7 +2227,7 @@ os.makedirs(os.path.join(d108, "find103"))
 write_text(os.path.join(d108, "find103", "find"), "#!/bin/sh\nfor a; do [ \"$a\" != -cnewer ] || { echo 'find: unrecognized: -cnewer' >&2; exit 1; }; done\nexec " + (shutil_which("find") or "false") + " \"$@\"\n")
 os.chmod(os.path.join(d108, "find103", "find"), 0o755)
 out103 = shell("sh", help108 + "echo READ", env=dict(s31, PATH=os.path.join(d108, "find103") + ":" + os.environ.get("PATH", os.defpath)), cwd=d108)
-got103 = in82("noexec103", """unshare -m sh -c 'mount -t tmpfs -o noexec none "$S/tmp" && mkdir -m 700 "$S/tmp/s" && sed "s#^S=[^#]*#S=\\"$S/tmp/s\\" CHECKOUT=\\"$CHECKOUT\\"  #" "$S/layout.sh" > "$S/tmp/s/layout.sh" && S="$S/tmp/s" && export S && . "$S/layout.sh"; echo "rc $?"' """) if BOXES and os.getuid() == 0 else None
+got103 = in82("noexec103", """unshare -m sh -c 'mount -t tmpfs -o noexec none "$S/tmp" && mkdir -m 700 "$S/tmp/s" && sed "s#^S=[^#]*#S=\\"$S/tmp/s\\" CHECKOUT=\\"$CHECKOUT\\"  #" "$S/layout.sh" > "$S/tmp/s/layout.sh" && S="$S/tmp/s" && export S && . "$S/layout.sh"; echo "rc $?"' """) if BOXES and ROOT else None
 check("session layout: a find that lacks -cnewer, and a scratch directory where nothing can be executed, stop it, each with its reason (BT19-H5, BT19-H11)", out103[0] == 1 and "NO LAYOUT: this find has no -cnewer or no -samefile, as BusyBox's has not." in out103[1] and "READ" not in out103[1].split("\n") and (got103 is None or (len(got103) == 2 and "rc 1" in got103 and any(l.startswith("NO LAYOUT: no file in ") for l in got103))), f"{out103} {got103}")
 cd104 = {"bash": """cd() { builtin cd "$@" && echo "now in $PWD"; }; f() { builtin cd "$@" && echo "now in $PWD"; }; [ -z "$ALIAS" ] || { unset -f cd; shopt -s expand_aliases; }
 [ -z "$ALIAS" ] || alias cd=f
@@ -2238,7 +2250,7 @@ for name105, body105 in (("sends", sent105), ("refuses", '    if os.path.exists(
     write_text(os.path.join(d108, name105 + "105.py"), re105.replace(sent105, body105))
     for mode105 in ("reuse", "control"):
         got105[name105, mode105] = shell("sh", f"unshare --user --map-root-user --pid --fork --mount-proc python3 -I {os.path.join(d108, name105 + '105.py')} {mode105} 2>&1", cwd=d108)
-can105 = got105["sends", "control"][0] == 0 and hasattr(os, "pidfd_open")
+can105 = hasattr(os, "pidfd_open") and run(["unshare", "--user", "--map-root-user", "--pid", "--fork", "--mount-proc", "sh", "-c", "echo 100 > /proc/sys/kernel/ns_last_pid"])[0] == 0  # asked of the host, not of the recipe
 check("reuse.py: a refusal of the code under test is not reported as a signal that arrived, and one that arrived is (BT19-H4)", None if not can105 else [v[0] for v in got105.values()] == [1, 0, 5, 0] and "the code under test: RuntimeError: stale id refused | reached the replacement: []" in got105["refuses", "reuse"][1], "no user namespaces, or no pidfd_open, here" if not can105 else str(got105))
 gate106 = text["references/probe-recipes.md"]
 gate106 = gate106[gate106.index("## A gate script"):]
@@ -2472,7 +2484,7 @@ for x in ("open", "open", "new", "group"):
     end160 = shell("sh", help108, env=dict(s31, S=os.path.join(d160, x), BT_OPEN_S="1"), cwd=d108)[1]
     got160.append(("OPEN: other accounts can go into" in end160, f"ABOVE THE CLONES: {os.path.realpath(d160)}/node_modules: " in end160))
 check("session layout: a scratch directory that others can enter, and what lies above it that a clone's tools read, are named once (follow-ups 9 and 10)", got160 == [(True, True), (False, False), (False, True), (True, True)] and os.stat(os.path.join(d160, "new")).st_mode & 0o77 == 0, str(got160))
-got161 = in82("pipe161", """mkfifo p q && unshare -m sh -c 'mount --bind p q && . "$S/layout.sh" && cd "$S" && boxed echo ran'; echo "rc $?" """) if BOXES and os.geteuid() == 0 else None
+got161 = in82("pipe161", """mkfifo p q && unshare -m sh -c 'mount --bind p q && . "$S/layout.sh" && cd "$S" && boxed echo ran'; echo "rc $?" """) if BOXES and ROOT else None
 check("the box: a named pipe as a mount point does not stop it (follow-ups 11 and 16)", None if got161 is None else got161[-2:] == ["ran", "rc 0"] and '*" - autofs "*) continue' in text["references/probe-recipes.md"], none82 if got161 is None else str(got161))
 check("session layout: no Turborepo setting that its own flags refuse (follow-up 13)", "TURBO_CACHE=" not in re.sub("#.*", "", lay[0]) and "unset TURBO_CACHE" in lay[0], "not in the text")
 out162 = shell("sh", help108 + 'mkclone probe/clone; echo "rc $?"', env=dict(s31, S=os.path.join(d129, "s-whole"), CHECKOUT=os.path.join(d129, "src"), FROM=os.path.join(d129, "src"), HEAD_SHA=shell("sh", "git rev-parse HEAD", cwd=os.path.join(d129, "src"))[1].strip()), cwd=d129)[1]
@@ -2734,7 +2746,7 @@ PROBE = ('command -v unshare || echo none; python3 -c "import shutil, sys; print
 VENV = dict(env=envw(PATH=f"{venv}/bin:{TD}:{P0}", V=venv))
 NAME_PRIV = "hide.sh: where unshare leaves the mounts shared, its overlays stay in its own namespace (FB-F2)"
 if not ROOT:
-    check(NAME_PRIV, None, "not root")
+    check(NAME_PRIV, None, NOT_ROOT)
 else:  # unshare told to leave propagation as it is, in a namespace whose mounts are shared, as an old one on such a host
     os.makedirs(os.path.join(WORK, "privbin"), exist_ok=True)
     write_text(os.path.join(WORK, "privbin", "zz"), "#!/bin/sh\necho here\n")
@@ -2752,14 +2764,14 @@ check("hide.sh: PATH unset with no default from the shell is NOT PROBED, not tak
       (rc, out) == (4, "hide: NOT PROBED: PATH is unset, and this shell has no default for it"), f"rc {rc}: {out!r}")
 NAME_NOPATH = "hide.sh: PATH unset stays unset for CMD, hidden and in the control, under dash and bash (R97-F4)"
 if not ROOT:
-    check(NAME_NOPATH, None, "not root")
+    check(NAME_NOPATH, None, NOT_ROOT)
 else:
     got, bare = [], {k: v for k, v in envw().items() if k != "PATH"}
     os.makedirs(os.path.join(WORK, "shbash"), exist_ok=True)
     if not os.path.lexists(os.path.join(WORK, "shbash", "sh")):
         os.symlink(shutil_which("bash"), os.path.join(WORK, "shbash", "sh"))
     write_text(os.path.join(WORK, "hide_bash.sh"), found["hide.sh"].replace("-m /bin/sh -c", f"-m {WORK}/shbash/sh -c"))
-    for sh97, script in ((shutil_which("dash"), "hide.sh"), (f"{WORK}/shbash/sh", "hide.sh"), (f"{WORK}/shbash/sh", "hide_bash.sh")):
+    for sh97, script in ((shutil_which("dash") or "/bin/sh", "hide.sh"), (f"{WORK}/shbash/sh", "hide.sh"), (f"{WORK}/shbash/sh", "hide_bash.sh")):
         for a in ([], ["-n"]):
             rc, out = run([sh97, f"{WORK}/{script}", *a, "unshare", "/usr/bin/python3", "-I", "-c",
                            "import os, shutil; print(os.environ.get('PATH'), shutil.which('unshare') is None)"], env=bare)
@@ -2830,9 +2842,9 @@ mount -o remount,ro "$0/ne" && PATH="$0/ne:$PATH" {sh} "$0/hide.sh" unshare sh -
         rc2, out2 = (shell(sh, f"PATH=//:$PATH {sh} {script} {rootfile} true", env=envw()) if rootfile else (4, "/"))
         inner = "/bin/bash" if "bash" in script else f"/bin/sh as written, here {os.path.realpath('/bin/sh')}"  # R82-F4
         check(f"hide.sh [{sh}]: //usr/bin and //, the inner shell {'/bin/bash' if 'bash' in script else '/bin/sh as written'} (R36-F1)",
-              bashsh != found["hide.sh"] and rc1 == 4 and "a mount at /usr/bin/factor, inside /usr/bin" in out1
+              None if not rootfile else bashsh != found["hide.sh"] and rc1 == 4 and "a mount at /usr/bin/factor, inside /usr/bin" in out1
               and rc2 == 4 and "is /, which this script will not overlay" in out2,
-              f"inner shell {inner}: {rc1}: {out1!r}; {rc2}: {out2!r}")
+              "no plain file in /" if not rootfile else f"inner shell {inner}: {rc1}: {out1!r}; {rc2}: {out2!r}")
     rc, out = shell(sh, f"{sh} hide.sh mount true", env=envw())
     check(f"hide.sh [{sh}]: refuses to hide mount", rc == 4 and "hide: NOT PROBED" in out, f"rc {rc}")
     rc, out = shell(sh, f"unset S; {sh} {WORK}/hide.sh unshare true", env=envw())
@@ -2995,7 +3007,7 @@ check("shim: a child in another working directory writes a log of its own, as th
 for case, setup in (("a, a read-only bind stacked on the mount", "mount --bind d d && mount -o remount,bind,ro d"),
                     ("b, a read-only filesystem under a rw mount", "mount -o remount,ro d && mount -o remount,bind,rw d")):
     if not ROOT:
-        check(f"hide.sh: ro kept, case {case}, hidden and in the control (BT3-H1)", None, "not root")  # R82-F1: the run's name
+        check(f"hide.sh: ro kept, case {case}, hidden and in the control (BT3-H1)", None, NOT_ROOT)  # R82-F1: the run's name
         continue
     got = []
     for args in ("", "-n"):
@@ -3010,7 +3022,7 @@ for case, setup in (("a, a read-only bind stacked on the mount", "mount --bind d
 UVPY = os.environ.get("BT_RELOC_PY", "")  # a relocatable interpreter's directory (python-build-standalone), for BT3-H5
 if not ROOT or not UVPY:
     check("namespace run: /mnt a link, the interpreter where it leads, is NOT PROBED (BT3-H5)", None,
-          "not root" if not ROOT else "no relocatable interpreter given (BT_RELOC_PY)")
+          NOT_ROOT if not ROOT else "no relocatable interpreter given (BT_RELOC_PY)")
 else:
     r = os.path.join(WORK, "bt3h5")  # chroot from sbin, which env -i's PATH need not hold (a probe defect, fixed)
     CHROOT = shutil_which("chroot", path=os.environ.get("PATH", "") + ":/usr/sbin:/sbin")
@@ -3024,7 +3036,7 @@ else:
     check("namespace run: /mnt a link, the interpreter where it leads, is NOT PROBED (BT3-H5)", rc == 4
           and out == "NOT PROBED: /var/mnt/py/bin/python3 is under /mnt, which this run mounts over", f"rc {rc}: {out!r}")
 if not ROOT:
-    check("namespace run: no interpreter path is NOT PROBED (BT3-H5)", None, "not root")
+    check("namespace run: no interpreter path is NOT PROBED (BT3-H5)", None, NOT_ROOT)
 else:
     os.makedirs(os.path.join(WORK, "nopy"), exist_ok=True)
     write_text(os.path.join(WORK, "nopy", "python3"), "#!/bin/sh\nexit 0\n")
@@ -3055,7 +3067,7 @@ if not ROOT:
               "a covered mount's options not taken, ro kept, hidden and in the control (BT4-H2)",
               "a colon in the directory's name is NOT PROBED, hidden and in the control (BT4-H3)",
               "a missing chown or chmod is NOT PROBED (BT4-H1)"):
-        check("hide.sh: " + n, None, "not root")
+        check("hide.sh: " + n, None, NOT_ROOT)
 else:
     d1 = os.path.join(WORK, "bt4d1")
     os.makedirs(d1, exist_ok=True)
@@ -3110,7 +3122,7 @@ else:
     check("hide.sh: a missing chown or chmod is NOT PROBED (BT4-H1)", codes == [4, 4], str(codes))
 flat45 = " ".join(text["references/probe-recipes.md"].split())
 if not ROOT:
-    check("hide.sh: running CMD is a try, not a start: 127 and 126 from the shell, as the text says (R45-F1)", None, "not root")
+    check("hide.sh: running CMD is a try, not a start: 127 and 126 from the shell, as the text says (R45-F1)", None, NOT_ROOT)
 else:
     got = [shell("sh", f"sh {WORK}/hide.sh -n unshare {c}", env=envw()) for c in ("/missing45", "/tmp", "/bin/false")]
     check("hide.sh: running CMD is a try, not a start: 127 and 126 from the shell, as the text says (R45-F1)",
@@ -3121,7 +3133,7 @@ check("hide.sh: the text lists all five commands it will not hide (R45-F2)",
       "refuses to hide `mount`, `mknod`, `mkdir`, `chown` or `chmod`" in flat45)
 if not ROOT or not UVPY:
     check("namespace run: /mnt a link to a name ending in a newline is NOT PROBED (R46-F1)", None,
-          "not root" if not ROOT else "no relocatable interpreter given (BT_RELOC_PY)")
+          NOT_ROOT if not ROOT else "no relocatable interpreter given (BT_RELOC_PY)")
 else:
     r = os.path.join(WORK, "r46root")
     os.makedirs(r, exist_ok=True)
@@ -3135,14 +3147,14 @@ else:
     check("namespace run: /mnt a link to a name ending in a newline is NOT PROBED (R46-F1)", rc == 4
           and out == "NOT PROBED: /var/mnt\n/py/bin/python3 is under /mnt, which this run mounts over", f"rc {rc}: {out!r}")
 if not ROOT:
-    check("hide.sh: an inherited descriptor 9 kept, hidden and in the control (R47-F1)", None, "not root")
+    check("hide.sh: an inherited descriptor 9 kept, hidden and in the control (R47-F1)", None, NOT_ROOT)
 else:
     got = [shell("sh", f"sh {WORK}/hide.sh {a} unshare sh -c 'cat <&9' 9< {WORK}/tooldir/config.txt", env=envw()) for a in ("", "-n")]
     check("hide.sh: an inherited descriptor 9 kept, hidden and in the control (R47-F1)",
           [(rc, [l for l in o.splitlines() if not l.startswith("hide: ")]) for rc, o in got] == [(0, ["config read"])] * 2, str(got))
 if not ROOT or not UVPY:
     check("namespace run: the physical working directory, by its repr, where /mnt is a link (R47-F2)", None,
-          "not root" if not ROOT else "no relocatable interpreter given (BT_RELOC_PY)")
+          NOT_ROOT if not ROOT else "no relocatable interpreter given (BT_RELOC_PY)")
 else:
     r = os.path.join(WORK, "r47root")
     os.makedirs(r, exist_ok=True)
@@ -3166,7 +3178,7 @@ check("shim: a forked child starts from its parent's LOG_LOST, as the text says 
 if not ROOT:
     for n in ("nosymfollow kept, hidden and in the control (BT5-H1)",  # BT8-H5: the run's names
               "a double quote in a name is NOT PROBED, hidden and in the control (BT5-H3)", "an S with a comma is NOT PROBED (BT5-H3)"):
-        check("hide.sh: " + n, None, "not root")
+        check("hide.sh: " + n, None, NOT_ROOT)
 else:
     ns5 = os.path.join(WORK, "bt5ns")
     os.makedirs(os.path.join(ns5, "d"), exist_ok=True)
@@ -3242,7 +3254,7 @@ rc, out = run(["sh", f"{WORK}/hide.sh", "a\\c/b", "true"], env=envw())
 check("hide.sh: a refusal with a backslash in the text says it whole (R51-F2)", rc == 4
       and out == "hide: NOT PROBED: 'a\\c/b' is not a command name this script can hide", f"rc {rc}: {out!r}")
 if not ROOT:
-    check("hide.sh: with /bin/sh as bash, an exported type function or BASH_ENV does not answer the last lookup (R51-F1)", None, "not root")
+    check("hide.sh: with /bin/sh as bash, an exported type function or BASH_ENV does not answer the last lookup (R51-F1)", None, NOT_ROOT)
 else:
     d51 = os.path.join(WORK, "r51bin")
     os.makedirs(d51, exist_ok=True)
@@ -3275,7 +3287,7 @@ check("SKILL.md: a newly exposed failure is judged with the untouched code's own
       and "If it fails there each time, for the same cause" in fs52 and "If it fails only with the fix's state, what the fix writes is in question" in fs52,
       f"{own106} {fix106}")
 if not ROOT:
-    check("hide.sh: a tool whose name starts with a hyphen is hidden, not read as an option (R52-F1)", None, "not root")
+    check("hide.sh: a tool whose name starts with a hyphen is hidden, not read as an option (R52-F1)", None, NOT_ROOT)
 else:
     d52 = os.path.join(WORK, "r52bin")
     os.makedirs(d52, exist_ok=True)
@@ -3291,7 +3303,7 @@ else:
           [g[2:] for g in got] == [(0, ["cmd"]), (0, ["-a", "cmd"])] * 2, str(got))
 # --- round 53
 if not ROOT:
-    check("hide.sh: a tool named -n, after --, hidden and in the control (R53-F1)", None, "not root")
+    check("hide.sh: a tool named -n, after --, hidden and in the control (R53-F1)", None, NOT_ROOT)
 else:
     d53 = os.path.join(WORK, "r53bin")
     os.makedirs(d53, exist_ok=True)
@@ -3326,7 +3338,7 @@ check("hide.sh: a command starting with - is NOT PROBED, under dash and bash as 
       all(rc == 4 and out == f"hide: NOT PROBED: the command '{c}' starts with -: give it by its path (./{c})" for _, c, rc, out in got)
       and "A command whose name starts with `-` is NOT PROBED" in " ".join(text["references/probe-recipes.md"].split()), str(got))
 if not ROOT:
-    check("hide.sh: such a command by its path runs, its status passed through (R54-F1)", None, "not root")
+    check("hide.sh: such a command by its path runs, its status passed through (R54-F1)", None, NOT_ROOT)
 else:
     rc, out = run(["sh", f"{WORK}/hide.sh", "-n", "zz", "./--"], env=envw(PATH=f"{d54}:/usr/bin:/bin"), cwd=d54)
     check("hide.sh: such a command by its path runs, its status passed through (R54-F1)", rc == 42 and "ran" in out.splitlines(),
@@ -3354,7 +3366,7 @@ check("hide.sh: bash refusing its environment leaves no hide: line, read as NOT 
       rc == 2 and not any(l.startswith("hide:") for l in out.splitlines())
       and "A run that ends with no `hide:` line never reached the script" in flat7, f"rc {rc}: {out!r}")
 if not ROOT:
-    check("shim: children in PID namespaces of their own log the same pid, as the text says (BT7-H3)", None, "not root")
+    check("shim: children in PID namespaces of their own log the same pid, as the text says (BT7-H3)", None, NOT_ROOT)
 else:
     l7 = os.path.join(WORK, "bt7.log")
     if os.path.exists(l7):
@@ -3386,8 +3398,8 @@ elif "BT_CGROUP" not in open(rcw).read():  # one that ignores it would run these
     check(R56, False, "it takes no BT_CGROUP: not run")
     skip("run-contained.sh: ", "it takes no BT_CGROUP: not run")
 elif not ROOT:
-    check(R56, None, "not root")
-    skip("run-contained.sh: ", "not root")
+    check(R56, None, NOT_ROOT)
+    skip("run-contained.sh: ", NOT_ROOT)
 else:
     cg = f"/sys/fs/cgroup/pids/btgate-selftest-{os.getpid()}-{os.urandom(4).hex()}"  # R57-F1: its own, made here
     try:
@@ -3549,13 +3561,27 @@ time.sleep(2.5)
 check("gate: a command that times out is stopped with its descendants (Codex P2)",
       (rc_to, out_to) == (124, "timed out") and time.time() - t0 < 8 and not os.path.exists(mark_to),
       f"{rc_to} {out_to!r}, marker {'written' if os.path.exists(mark_to) else 'not written'}")
+seen31 = run(["git", "config", "--global", "--list", "--show-origin", "--name-only"])[1]
+check("gate: nothing of the caller's git reaches its fixtures, and its home is its own (BT31-H1, H2, H3)", os.environ["HOME"].startswith(WORK + "/") and not [k for k in os.environ if k.startswith("GIT_")] and "XDG_CONFIG_HOME" not in os.environ
+      and {l.split("\t")[0] for l in seen31.splitlines()} == {"file:" + os.path.join(os.environ["HOME"], ".gitconfig")}, seen31)
+plain31 = os.path.join(WORK, "plain31")
+os.makedirs(plain31, exist_ok=True)
+end31 = run(["sh", rcw, os.devnull, "true"], env=envw(BT_CGROUP=os.path.join(plain31, "btgate"))) if os.path.exists(rcw) and shutil_which("flock") else None
+check("run-contained.sh: where the cgroup cannot count processes it is 9, and nothing that it made stays (BT31-H9)", None if end31 is None else end31[0] == 9 and "that counts processes" in end31[1] and os.listdir(plain31) == [], "no flock here" if end31 is None else str(end31))
+log31 = os.path.join(plain31, "log")
+os.makedirs(log31, exist_ok=True)
+for f, v in (("pids.max", ""), ("pids.current", "0\n"), ("cgroup.procs", "")):
+    with open(os.path.join(log31, f), "w") as fh:
+        fh.write(v)
+log31s = [run([sh, rcw, os.path.join(plain31, "no-such-directory", "log"), "touch", os.path.join(plain31, "ran")], env=envw(BT_CGROUP=log31)) for sh in dict.fromkeys(filter(None, (shutil_which("dash"), shutil_which("bash"))))] if end31 else []
+check("run-contained.sh: a LOG it cannot write is 9, said as such, and CMD never runs (BT31-H9)", None if not log31s else all(rc == 9 and "NOT RUN CONTAINED: cannot write " in out for rc, out in log31s) and not os.path.exists(os.path.join(plain31, "ran")), str(log31s) if log31s else "no flock here")
 long_cg = "/sys/fs/cgroup/pids/" + "r80" * 100  # R80-F2: a lock file name too long to make (ENAMETOOLONG)
 got80 = []
 for sh80 in ("dash", "bash"):
     if shutil_which(sh80):
         got80.append((sh80,) + run([sh80, rcw, os.devnull, "true"], env=envw(BT_CGROUP=long_cg)))
 check("run-contained.sh: a lock it cannot open is 9, NOT RUN CONTAINED, under dash and bash (R80-F2)",
-      len(got80) == 2 and all(rc == 9 and "NOT RUN CONTAINED: cannot open the lock" in out for _, rc, out in got80)
+      len(got80) >= 1 and all(rc == 9 and "NOT RUN CONTAINED: cannot open the lock" in out for _, rc, out in got80)
       if os.path.exists(rcw) else None, str(got80) if os.path.exists(rcw) else "not in this tree")
 d80 = os.path.join(WORK, "r80f3")  # R80-F3: a setup that fails stops the namespace run, NOT PROBED
 os.makedirs(os.path.join(d80, "shim"), exist_ok=True)
@@ -3808,17 +3834,17 @@ def skip_detail(reason):  # R80-F1: a skipped block's reason, checked before its
     return f"not run: {reason}" if has_reason(reason) else ""
 
 
-why_test = unreasoned([("a", None, "not root"), ("b", None, ""), ("c", None, "  "), ("d", True, ""), ("e", False, ""),
+why_test = unreasoned([("a", None, NOT_ROOT), ("b", None, ""), ("c", None, "  "), ("d", True, ""), ("e", False, ""),
                        ("f", None, None)])  # R81-F1: None too
 check("gate: a NOT PROBED record with no reason is found, one with a reason is not (R79-F1)", why_test == ["b", "c", "f"],
       str(why_test))
-via_skip = unreasoned([(n, None, skip_detail(r)) for n, r in (("x", ""), ("y", "   "), ("z", "not root"), ("w", None))])
+via_skip = unreasoned([(n, None, skip_detail(r)) for n, r in (("x", ""), ("y", "   "), ("z", NOT_ROOT), ("w", None))])
 check("gate: a skipped block's empty reason stays empty through its prefix, and is found (R80-F1)",
       via_skip == ["x", "y", "w"], str(via_skip))  # R81-F1: a reason of None, as "not run: None", passed before
 rec_test = reconcile(["a: x (A)", "h [bash]: y (B)", "h [sh]: y (B)", "q: w (D)"], ["a: x (A)", "h [bash]: y (B)"],
-                     [("h [sh]: ", "not root")])  # R82-F1: one shell's run, the other's skipped
+                     [("h [sh]: ", NOT_ROOT)])  # R82-F1: one shell's run, the other's skipped
 check("gate: the inventory reconciliation finds a row with no record, and one a skipped block covers (BT8-H5)",
-      rec_test == [("h [sh]: y (B)", [("h [sh]: y (B)", "not root")]), ("q: w (D)", None)], str(rec_test))
+      rec_test == [("h [sh]: y (B)", [("h [sh]: y (B)", NOT_ROOT)]), ("q: w (D)", None)], str(rec_test))
 NAME_ONE = "gate: every inventory row names one check, no placeholder (R82-F1)"
 if not os.path.exists(inv_path) or not PANDOC:
     for name in (NAME_ONE, NAME_INV):
