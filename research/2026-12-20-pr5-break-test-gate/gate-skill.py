@@ -1220,7 +1220,7 @@ got = []
 for i, body in enumerate((hand[0], hand[0].replace("set -- .  #", "set -- . ':(exclude)research/break-tests'  #")) if len(hand) == 1 else ()):
     os.makedirs(os.path.join(d100, f"s{i}"))
     os.symlink("../clone", os.path.join(d100, f"s{i}", "clone"))
-    h_rc, h_out = shell("sh", "BASE=$(git -C $S/clone rev-parse HEAD~1) HEAD=$(git -C $S/clone rev-parse HEAD)\n" + body,
+    h_rc, h_out = shell("sh", "BASE_SHA=$(git -C $S/clone rev-parse HEAD~1) HEAD_SHA=$(git -C $S/clone rev-parse HEAD)\n" + body,
                         env=envw(S=os.path.join(d100, f"s{i}")))
     tree = sorted(os.path.relpath(os.path.join(p, f), os.path.join(d100, f"s{i}", "review"))
                   for p, _, fs in os.walk(os.path.join(d100, f"s{i}", "review")) for f in fs)
@@ -1338,7 +1338,7 @@ check("text: a clone half made, global filters, the first run here, a whole comp
 sub106 = tempfile.mkdtemp(prefix="subst.", dir=d100)
 rc, out = shell("sh", "git init -q clone && cd clone && mkdir d && printf 'v export-subst\\nq export-ignore\\n' > .gitattributes && echo '$Format:%s$' | tee v > d/v && "
                 f"echo q | tee q > d/q && git add . && {GC} -m base && echo x > y && git add y && {GC} -m title-of-the-fix", cwd=sub106)
-rc, out = shell("sh", "BASE=HEAD~1 HEAD=HEAD\n" + (hand[0] if len(hand) == 1 else "false"), env=envw(S=sub106))
+rc, out = shell("sh", "BASE_SHA=HEAD~1 HEAD_SHA=HEAD\n" + (hand[0] if len(hand) == 1 else "false"), env=envw(S=sub106))
 got106 = {os.path.relpath(os.path.join(p, f), os.path.join(sub106, "review")): read_text(os.path.join(p, f))
           for p, _, fs in os.walk(os.path.join(sub106, "review")) for f in fs}
 check("hand-off: every file as committed, whatever its export attributes say (R106-P2-F3)", rc == 0 and {k: v for k, v in got106.items() if k != ".gitattributes"}
@@ -1350,7 +1350,7 @@ check("text: the user asked before changed scripts run, links looked at again, w
 ROOTS = lambda: (sorted(os.listdir("/")), sorted(os.listdir("/info")) if os.path.isdir("/info") else None,
                  os.path.getsize("/info/attributes") if os.path.isfile("/info/attributes") else None)
 bad, roots = tempfile.mkdtemp(prefix="bad.", dir=d100), ROOTS()  # FB8-F1: no clone at all; not run where the text would write in /
-bad104 = shell("sh", "BASE=x HEAD=no-such-commit\n" + hand[0], env=envw(S=bad)) if len(hand) == 1 and "--absolute-git-dir)/info" not in hand[0] else (0, "not run")
+bad104 = shell("sh", "BASE_SHA=x HEAD_SHA=no-such-commit CHECKOUT=\n" + hand[0], env=envw(S=bad)) if len(hand) == 1 and "--absolute-git-dir)/info" not in hand[0] else (0, "not run")
 none108 = bad104[0] != 0 and os.listdir(bad) == [] and ROOTS() == roots
 rel104 = run(["sh", f"{WORK}/hide.sh", "unshare", "true"], env=envw(S="rel"))
 check("hand-off: a failed snapshot is said, status not 0; hide.sh: a relative S is NOT PROBED (R104-P2-F4, R104-P3-F3)", bad104[0] != 0
@@ -1390,7 +1390,7 @@ rc, out = shell("sh", "git init -q clone && cd clone && printf 'q export-ignore\
                 "git config diff.external /bin/false && git config diff.conv.textconv 'sed s/b/CONVERTED/' && echo 'f diff=conv' > .git/info/attributes && "
                 "git archive HEAD | tar -t > ../was", cwd=d108)
 snap = re.search(r"`(git --git-dir=\"\$S/review\.git\" archive [^`]*)`", rec99)
-rc, out = shell("sh", "BASE=main HEAD=$(git -C \"$S/clone\" rev-parse pr)\n" + (hand[0] if len(hand) == 1 else "false") + (snap[1] if snap else "false")
+rc, out = shell("sh", "BASE_SHA=main HEAD_SHA=$(git -C \"$S/clone\" rev-parse pr)\n" + (hand[0] if len(hand) == 1 else "false") + (snap[1] if snap else "false")
                 + ' && tar -tf "$S/snap.tar" && git -C "$S/clone" archive HEAD | tar -t | cmp - "$S/was" && [ "$(cat "$S/clone/.git/info/attributes")" = "f diff=conv" ]',
                 env=envw(S=d108, GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="safe.bareRepository", GIT_CONFIG_VALUE_0="explicit"))
 diff = read_text(os.path.join(d108, "review.diff")) if os.path.exists(os.path.join(d108, "review.diff")) else ""
@@ -1935,7 +1935,7 @@ for x in ("file", "dir", "hook"):
     for f in ("exclude", "attributes", "post-commit"):
         write_text(os.path.join(t54, "mine", f), "KEEP\n")
     shell("sh", {"file": 'mkdir t; mkdir t/info; for f in exclude attributes; do ln -s "$PWD/mine/$f" t/info/$f; done', "dir": 'mkdir t; ln -s "$PWD/mine" t/info', "hook": 'mkdir -p t/hooks; ln -s "$PWD/mine/post-commit" t/hooks/post-commit'}[x], cwd=t54)
-    got54 = shell("sh", "mkdir s54" + x + "; " + help108 + 'mkclone clone; echo "rc $?"; HEAD=$HEAD_SHA BASE=$HEAD_SHA; ' + (hand54[0] if hand54 else "false") + '\necho "rc $?"',
+    got54 = shell("sh", "mkdir s54" + x + "; " + help108 + 'mkclone clone; echo "rc $?"; BASE_SHA=$HEAD_SHA; ' + (hand54[0] if hand54 else "false") + '\necho "rc $?"',
                 env=dict(s31, S=os.path.join(d108, "s54" + x), CHECKOUT=os.path.join(d108, "co52"), FROM=os.path.join(d108, "co52"), HEAD_SHA=shell("sh", "git rev-parse HEAD", cwd=os.path.join(d108, "co52"))[1].strip(), GIT_TEMPLATE_DIR=os.path.join(t54, "t")), cwd=d108)[1] if len(lay) == 4 else ""
     out54.append(([l for l in got54.splitlines() if l.startswith("rc ")], [read_text(os.path.join(t54, "mine", f)) for f in ("exclude", "attributes", "post-commit")]))
 check("clones and the hand-off: a file or a directory of the user's that their git template links to is not written, and a linked hook of it does not reject a clone (R127-P1-F1, R127-P2-F1, R127-P3-F1, FB28-F1)", len(hand54) == 1 and out54 == [(["rc 0"] * 2, ["KEEP\n"] * 3)] * 3 and "--template=" in [b for b in every if "gh api repos/OWNER/REPO/pulls/N" in b][0].split("git clone -q ")[1], str(out54))
@@ -2343,6 +2343,23 @@ text120 = ("So before each run, not only the first, look whether something is th
            and "Where something is there, the steps that use it are run only with the user's yes, told that they write to it. Without it they are not run, and the report says so. Nor is a test run whose own service did not start." in rec99
            and "whether one of the user's own is there already where the tests look for it (a port, a socket file, a name at Docker, a directory that a container mounts): they would write to it, so the user is asked first" in flat98)
 check("text: before each run a service of the user's is looked for at a port, a socket file and each name at Docker, and what a container mounts, and what uses it is run only with their yes; the command given for a port tells one in use from a free one (BT25-H1 to H5)", None if text120 and not lo120 else text120 and end120[0] == 0 and end120[1] != 0, "no loopback here" if not lo120 else f"{end120}")
+d121 = os.path.join(d108, "hand121")
+os.makedirs(d121)
+out121, sum121 = [], []
+shell("sh", f"git init -q co && cd co && echo a > f && git add . && {GC} -m 1 && echo b > f && git add . && {GC} -m 2 && git clone -q . ../host", cwd=d121)
+for x, base121 in (("host", True), ("co", True), ("co", False)):
+    s121 = tempfile.mkdtemp(prefix="s.", dir=d121)
+    if x == "host": os.symlink("../host", os.path.join(s121, "clone"))
+    sha121 = shell("sh", "git rev-parse HEAD~1 HEAD", cwd=os.path.join(d121, "co"))[1].split()
+    if base121 and len(sha121) == 2: write_text(os.path.join(s121, "provenance.txt"), f"head {sha121[1]}\nbase {sha121[0]}\nstatus UNVERIFIED\n")
+    look121 = "find . -type f | LC_ALL=C sort | xargs cksum"
+    sum121.append(shell("sh", look121, cwd=os.path.join(d121, "co"))[1])
+    env121 = dict({k: v for k, v in envw(S=s121, CHECKOUT="/nowhere" if x == "host" else os.path.join(d121, "co"), HEAD_SHA=sha121[-1] if sha121 else "").items() if k not in ("HEAD", "BASE", "BASE_SHA", "C")})
+    rc121, end121 = shell("sh", "set -u\n" + (hand54[0] if len(hand54) == 1 else "false"), env=env121, cwd=s121)
+    sum121.append(shell("sh", look121, cwd=os.path.join(d121, "co"))[1])
+    diff121 = os.path.join(s121, "review.diff")
+    out121.append((rc121 == 0, "NO HAND-OFF" in end121, os.path.exists(os.path.join(s121, "review", "f")), "+b" in read_text(diff121).splitlines() if os.path.exists(diff121) else False))
+check("hand-off: it runs as written with what layout.sh and the pinning recipe leave, from the host's clone or, without one, from the checkout, which stays as it was; with no base it says so (Codex on 6faa7bd)", out121[:2] == [(True, False, True, True)] * 2 and out121[2][:2] == (False, True) and not out121[2][3] and len(set(sum121)) == 1 and sum121[0] != "", str(out121))
 os.makedirs(os.path.join(d108, "none80"))
 write_text(os.path.join(d108, "none80", "unshare"), "#!/bin/sh\necho not permitted >&2\nexit 1\n")
 os.chmod(os.path.join(d108, "none80", "unshare"), 0o755)
