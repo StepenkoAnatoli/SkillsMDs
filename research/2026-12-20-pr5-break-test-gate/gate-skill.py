@@ -2413,6 +2413,23 @@ got127 = [l for l in out127 if re.match("rc |!! |NOT COMMITTED", l)]
 check("Fetchproof's project: a commit where that project is there already says so, and what the project's ignore rules leave out of it is named (BT27-H6, H7)", sorted(got127) == sorted(["NOT COMMITTED: docs/research/p is there already", "rc 1", "!! docs/research/p/a.html", "rc 0", "NOT COMMITTED: docs/research/p is there already", "rc 1"]), str(out127[-9:]))
 check("text: the name that Compose takes from the compose file's directory is told, and what an earlier run left at a port is not taken for the user's (BT28-H1, H6)", "`docker` for `docker/compose.yml`, as in the user's checkout, `clone` for one at a clone's top;" in rec99
       and "is still up: one gate to a box, and with Docker, `undock` after each." in rec99, "not in the text")
+d129 = os.path.join(d108, "part129")
+os.makedirs(d129)
+shell("sh", f"git init -q src && cd src && mkdir a b && echo a > a/f && echo b > b/f && git add . && {GC} -m 1 && git clone -q --bare . ../host.git && git -C ../host.git config uploadpack.allowFilter true && cd .. && "
+            "git -c protocol.file.allow=always clone -q --filter=blob:none --sparse \"file://$PWD/host.git\" part && git -C part -c protocol.file.allow=always sparse-checkout set a", cwd=d129)
+out129 = []
+for x in ("part", "src"):
+    co129 = os.path.join(d129, x)
+    end129 = shell("sh", help108 + 'mkclone probe/clone; echo "rc $?"; ls "$S/probe/clone/b" 2>&1', env=dict(s31, S=os.path.join(d129, "s-" + x), CHECKOUT=co129, FROM=co129, HEAD_SHA=shell("sh", "git rev-parse HEAD", cwd=co129)[1].strip()), cwd=d129)[1]
+    out129.append(("rc 0" in end129.splitlines(), "NO CLONE: " in end129, "f" in end129.splitlines()))
+lacks129 = shell("sh", "GIT_NO_LAZY_FETCH=1 git -C part cat-file -e HEAD:b/f", cwd=d129)[0] != 0  # an old git, or one whose filter was refused, has the file
+check("mkclone: a clone that lacks files of the commit, as one of a partial checkout does, is rejected (BT29-H6)", None if not lacks129 else out129 == [(False, True, False), (True, False, True)], "no partial clone could be made here" if not lacks129 else str(out129))
+open130 = re.search(r"first `(find [^`]*)`: directories alone", text["SKILL.md"])
+d130 = os.path.join(d108, "ro130")
+shell("sh", "mkdir -p m/a/b m/c && echo x > m/a/b/f && chmod 444 m/a/b/f && chmod 555 m/a/b m/a && chmod 0 m/c", cwd=(os.makedirs(d130) or d130))
+rc130 = shell("sh", open130[1] if open130 else "false", env=dict(s31, S=d130), cwd=d108)[0]
+got130 = [oct(os.stat(os.path.join(d130, "m", p)).st_mode & 0o777) for p in ("a", "a/b", "c", "a/b/f")]
+check("SKILL.md: the command given before the last clean-up opens every directory under the scratch one and changes no file (BT29-H3)", rc130 == 0 and got130 == ["0o755", "0o755", "0o700", "0o444"], f"rc {rc130} {got130}")
 os.makedirs(os.path.join(d108, "none80"))
 write_text(os.path.join(d108, "none80", "unshare"), "#!/bin/sh\necho not permitted >&2\nexit 1\n")
 os.chmod(os.path.join(d108, "none80", "unshare"), 0o755)
