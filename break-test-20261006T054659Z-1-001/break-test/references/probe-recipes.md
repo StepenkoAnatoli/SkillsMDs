@@ -17,7 +17,7 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OB
 S= CHECKOUT=; S="/path/to/scratch" CHECKOUT="/path/to/checkout"  # absolute paths, quoted; S a short one: a socket under
 # TMPDIR has about 100 characters; and not in your home: tools read the settings of every directory above a clone. Where
 # the pinning recipe made one, it is that one. Made with `mktemp -d /var/tmp/bt.XXXXXX`, it is closed to the machine's
-# other accounts, which a copied .env must be
+# other accounts, which a copied .env must be: a step that runs as one of them (su postgres) fails there for the probe's reason
 HEAD_SHA=FULL_COMMIT_ID B=break-test/YYYY-MM-DD  # the head under test (the pinned one, else the checkout's); the fix branch
 # (in the pinned-branch setup, the current branch)
 case $S,$CHECKOUT in /?*,/?*) [ -d "$CHECKOUT" ] ;; *) false ;; esac ||  # an unquoted space leaves both empty
@@ -30,7 +30,7 @@ cor=$(CDPATH= cd "$CHECKOUT" && pwd -P); case $S/ in "$cor"/*) echo "NO LAYOUT: 
   [ -z "$(find "$S" -prune \( -perm -001 -o -perm -010 \))" ] || echo "OPEN: other accounts can go into $S (its group's, or any): chmod 700 it before a .env, or a login, is copied there" >&2
   up=$S; while [ -n "$up" ]; do up=${up%/*}; for vp in node_modules package.json .npmrc .yarnrc .yarnrc.yml .pnp.cjs .cargo go.work \
     pyproject.toml pytest.ini tox.ini setup.cfg .eslintrc .eslintrc.json Directory.Build.props; do [ ! -e "$up/$vp" ] ||
-      echo "ABOVE THE CLONES: $up/$vp: their tools read it, whoever's it is: take another scratch directory" >&2; done; done; }
+      echo "ABOVE THE CLONES: $up/$vp: their tools read it, whoever's it is: take another scratch directory (none is outside /: for one there, say in the report that a pass can rest on it)" >&2; done; done; }
 own() {  # own PATH: is it the run's, under $S, with its links and .. followed where it is a directory that is there
   case $1 in /*) ow=$(CDPATH= cd "$1" 2> /dev/null && pwd -P) || ow=$1 ;; *) return 1 ;; esac
   case $ow/ in */../*) return 1 ;; "$S"/*) ;; *) return 1 ;; esac
@@ -76,8 +76,9 @@ FIX= FROM=$CHECKOUT  # what clones are made from: "$S/clone", the host's clone, 
 export CI="${CI:-true}"  # as CI has it: without it vitest, for one, writes a missing snapshot and passes
 cn=$(printf %s "$S" | cksum); export COMPOSE_PROJECT_NAME="bt${cn%% *}"  # the run's own: with the name that the project's file
 # gives, a clone's `docker compose` would replace the containers that you have running
-export TURBO_API=http://127.0.0.1:1; unset TURBO_CACHE  # nothing answers there: Turborepo stores what a probe built in the cache
-# that your team shares, with --force too. TURBO_CACHE=local:rw would do it from 2.3 on, but not beside --no-cache
+export TURBO_API=http://127.0.0.1:1 TURBO_TOKEN=none; unset TURBO_CACHE  # nothing answers there: Turborepo stores what a probe
+# built in the cache that your team shares, with --force too; and where a script names the server itself (--api), that token is
+# refused. TURBO_CACHE=local:rw would do it from 2.3 on, but not beside --no-cache
 boxed() {  # boxed RUN, or boxed with a script on its input, for bash (for sh, where there is no bash), which has this file
   # read first. RUN can write in $S, /tmp, /var/tmp, /dev and /run, as root also the kernel's settings (/proc/sys, /sys),
   # and nowhere else: not in the checkout, not on your disks under /run/media, not in your tools, whatever they are set to. It has your home, but what it writes
@@ -369,7 +370,8 @@ is the answer of a bare `pip` where the clone's environment has none, as uv's ha
 A step that names your place by its path
 (`/target/debug/app`) runs what is in yours, and passes on it: search the gate's commands and scripts for each path that
 `UNSET` or `cargo metadata` named, and report such a step as not run. So too one that names the checkout by its own full path,
-as projects that live in a container do (`/app/...`): `git -C "$S/probe/clone" grep -nIF -- "$CHECKOUT/"` finds it.
+as projects that live in a container do (`/app/...`): `git -C "$S/probe/clone" grep --no-index -nIwF -e "$CHECKOUT"` finds
+it, in a copied `.env` and in submodules too.
 
 `layout.sh` looks at variables and PATH, not at what your tools' own configuration says (`uv.toml`, `pip.conf`,
 `.yarnrc`). In the box, an install that would go to yours stops, or, where that is in your home, goes to `$S/home-layer`. Without it, ask each installer that the gate calls where
@@ -478,7 +480,7 @@ program that asks the account for its home (ssh, for one; not a JVM, which `newh
 on its standard error, `Picked up ...`: a test that fails on that line, or because it sets `user.home` itself, fails for
 the probe's reason); a project that names a place itself
 (`-Dmaven.repo.local`, or an `_JAVA_OPTIONS` of its own); a toolchain that installs beside itself, whatever the home is (`gem install`; npm's go to `.local` in the new home):
-give it a place in the ( ), `export GEM_HOME="$HOME/.gem" GEM_PATH="$HOME/.gem" PATH="$HOME/.gem/bin:$PATH"` (with the first alone, a gem of yours would do for the clone's); and a variable that names a place for installs, downloads or
+give it a place in the ( ), `export GEM_HOME="$HOME/.gem" PATH="$HOME/.gem/bin:$PATH"; unset GEM_PATH` (Ruby's own directory is read all the same, as `rake` and `minitest` are in it: a gem that you installed there would do for the clone's, and `gem list` shows it); and a variable that names a place for installs, downloads or
 builds, other than Go's, Cargo's, Gradle's, npm's and pnpm's, which `newhome` sees to (`env | grep '=/'` shows them). Unset such a variable
 or option in the ( ); where no step of the gate installs or builds there, it is enough to say in the report that a pass can rest on
 what is there. The `ls` shows what the run kept in the new home (`.m2`,
@@ -856,7 +858,7 @@ the shim writes one line, with the arguments it was started with (`sys.orig_argv
 
 ```python
 # $S/no_waitid.py: the process APIs Python on macOS lacks (installed into the venv as _bt_shim.py). From 3.13 on it has
-# os.waitid there: leave that line out for a project that needs 3.13 or later
+# os.waitid there: take (os, "waitid") out of REMOVE for a project that needs 3.13 or later
 import json, os, signal, sys
 REMOVE = ((os, "waitid"), (os, "pidfd_open"), (signal, "pidfd_send_signal"))
 for module, name in REMOVE:
@@ -1008,20 +1010,21 @@ of its own: it is covered when its parent's start is listed.
 # $S/recorder.py: installed into a venv as _bt_shim.py (shim_venv); records, never sends a nonzero signal
 import errno, json, operator, os, signal, sys, time
 LOG = os.environ.get("SIGNAL_LOG") or open(os.path.join(sys.prefix, "LOGPATH")).read().strip()
+_fstat = os.fstat                      # a test can put a stand-in in its place while the code signals
 try:
     _fd = os.open(LOG, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)    # one write per line
-    _id = os.fstat(_fd)[1:3]
+    _id = _fstat(_fd)[1:3]
 except OSError:
     _fd = _id = None                   # every line is then reported lost; the wrappers are installed all the same
 def _logfd():                          # code that closes every descriptor can have given that number to a file of its own
     global _fd
     try:
-        if os.fstat(_fd)[1:3] == _id:
+        if _fstat(_fd)[1:3] == _id:
             return _fd
     except (OSError, TypeError):
         pass
     fd = os.open(LOG, os.O_WRONLY | os.O_APPEND)
-    if os.fstat(fd)[1:3] != _id:
+    if _fstat(fd)[1:3] != _id:
         os.close(fd)
         raise OSError("the log is another file now")
     _fd = fd
