@@ -2466,11 +2466,12 @@ for arg in ("", " b"):
 check("session layout: undock removes Compose 1's images too, and those of a second project by its suffix (follow-ups 3 and 17)", "image OWN_web:latest" in got159[0] and "image OWNb-web:latest" not in got159[0] and got159[1] == ["image OWNb-web:latest"], str(got159))
 d160 = os.path.join(d108, "f160")
 os.makedirs(os.path.join(d160, "node_modules")); os.makedirs(os.path.join(d160, "open")); os.chmod(os.path.join(d160, "open"), 0o755)
+os.makedirs(os.path.join(d160, "group")); os.chmod(os.path.join(d160, "group"), 0o750)  # Codex on 0d92010: a shared group's
 got160 = []
-for x in ("open", "open", "new"):
+for x in ("open", "open", "new", "group"):
     end160 = shell("sh", help108, env=dict(s31, S=os.path.join(d160, x), BT_OPEN_S="1"), cwd=d108)[1]
     got160.append(("OPEN: other accounts can go into" in end160, f"ABOVE THE CLONES: {os.path.realpath(d160)}/node_modules: " in end160))
-check("session layout: a scratch directory that others can enter, and what lies above it that a clone's tools read, are named once (follow-ups 9 and 10)", got160 == [(True, True), (False, False), (False, True)] and os.stat(os.path.join(d160, "new")).st_mode & 0o77 == 0, str(got160))
+check("session layout: a scratch directory that others can enter, and what lies above it that a clone's tools read, are named once (follow-ups 9 and 10)", got160 == [(True, True), (False, False), (False, True), (True, True)] and os.stat(os.path.join(d160, "new")).st_mode & 0o77 == 0, str(got160))
 got161 = in82("pipe161", """mkfifo p q && mount --bind p q && boxed echo ran; echo "rc $?"; umount q""") if BOXES and os.geteuid() == 0 else None
 check("the box: a named pipe as a mount point does not stop it (follow-ups 11 and 16)", None if got161 is None else got161[-2:] == ["ran", "rc 0"] and '*" - autofs "*) continue' in text["references/probe-recipes.md"], none82 if got161 is None else str(got161))
 check("session layout: no Turborepo setting that its own flags refuse (follow-up 13)", "TURBO_CACHE=" not in re.sub("#.*", "", lay[0]) and "unset TURBO_CACHE" in lay[0], "not in the text")

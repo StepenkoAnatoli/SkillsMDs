@@ -356,7 +356,7 @@ Each row is one check in `gate-skill.py`, named by the identifier of the finding
 | interleaving test: it fails code that holds its lock for the check alone, or for the act alone, and passes code that holds it over both or checks again (follow-up 1) | break test 22, H5, on 4874242 |
 | recorder: a process that closed every descriptor and opened a file of its own has its line in the log (follow-up 2) | break tests 22, H6, and 28, H4 |
 | session layout: undock removes Compose 1's images too, and those of a second project by its suffix (follow-ups 3 and 17) | break tests 30, H2, and 24, H5 |
-| session layout: a scratch directory that others can enter, and what lies above it that a clone's tools read, are named once (follow-ups 9 and 10) | break tests 18, 19 and 28, H2 and H3 |
+| session layout: a scratch directory that others can enter, and what lies above it that a clone's tools read, are named once (follow-ups 9 and 10) | break tests 18, 19 and 28, H2 and H3; Codex on 0d92010 (P2): a directory open to its group alone |
 | the box: a named pipe as a mount point does not stop it (follow-ups 11 and 16) | break test 29, H5; the automount half is by the type of the mount alone |
 | session layout: no Turborepo setting that its own flags refuse (follow-up 13) | break tests 24, H6, and 27, H2: made to happen with real releases |
 | mkclone: a clone of a partial checkout is named as one that lacks older files (follow-up 14) | break test 30, H4 |
