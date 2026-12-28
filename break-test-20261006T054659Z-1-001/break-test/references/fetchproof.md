@@ -23,6 +23,7 @@ Read the whole verdict. At MoonAliza's root, `doctor` raised one *critical* that
 ```sh
 P=docs/research/$(date +%F)-break-test-external-facts
 cd "${S:?}/kit/clone" &&                                # the same clone, never the user's checkout
+  { [ ! -e "$P" ] || P=$P-$(date +%H%M); } &&           # where an earlier run of this day left a project
   node "$FETCHPROOF_HOME/bin/new-project.mjs" "$P" --topic "Facts the break test could not observe: ..." --kit "$FETCHPROOF_HOME" &&
   cd "$P" && node "$FETCHPROOF_HOME/bin/decompose.mjs" --dry-run     # writes research/MAP.md; keyless, so spends nothing either way
 ```
@@ -59,9 +60,11 @@ The ledger is a dotfile and must travel with the corpus. It goes from the kit's 
 
 ```sh
 boxed <<'END'
-P=docs/research/<project>; cd "$S/fix/clone" && mkdir -p docs/research && [ ! -e "$P" ] && cp -R "$S/kit/clone/$P" docs/research/ &&
+P=docs/research/<project>; cd "$S/fix/clone" && mkdir -p docs/research &&
+  { [ ! -e "$P" ] || { echo "NOT COMMITTED: $P is there already" >&2; false; }; } && cp -R "$S/kit/clone/$P" docs/research/ &&
   git add "$P" && git add -f "$P/research/raw/.fetches.jsonl" &&
-  git -c core.hooksPath=/dev/null commit -m "research: <topic>"  # without the hooks that the clone's setup can have put there
+  git -c core.hooksPath=/dev/null commit -m "research: <topic>" &&  # without the hooks that the clone's setup can have put there
+  git status --short --ignored -- "$P"  # prints what the project's ignore rules kept out: add it with `git add -f`, and commit
 END
 ```
 

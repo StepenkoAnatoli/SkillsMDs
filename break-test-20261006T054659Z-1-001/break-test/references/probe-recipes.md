@@ -9,7 +9,8 @@ Shell recipes. Those before "Pinning the commit under test" were run, as written
 ```sh
 # $S/layout.sh: read it, with . "$S/layout.sh", in every shell that works on a clone
 [ -z "${ZSH_VERSION-}" ] || emulate sh  # zsh (macOS's own shell) reads this file, and the commands of these recipes, as sh does
-unalias cd 2> /dev/null || :; unset -f cd chpwd; unset chpwd_functions  # a cd of your own that prints would be read as a path
+unalias -a; unset -f cd chpwd; unset chpwd_functions  # with an alias g=git, a function g of these recipes would be defined as
+# git; and a cd of your own that prints would be read as a path
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR  # these
 # would send the clones' git commands to the checkout. Fill the next four in once, as they are, not as commands: a new
 # shell that worked them out again could get another head, or none.
@@ -279,7 +280,7 @@ their variables: at each port (`bash -c 'exec 3<> /dev/tcp/localhost/PORT'` has 
 socket file; where the project names none, or a probe unsets what names it, at the usual one of the client (PostgreSQL,
 MySQL, Redis). Where something is there, the steps that use it are run only with the user's yes, told that they can change
 it and empty it. Without it they are not run, and the report says so. Nor is a test run whose own service did not start:
-`must`, in the gate script, ends the gate there.
+`must`, in the gate script, ends the gate there, and with `free` where one of theirs has come up since the look.
 
 The box does not hold Docker. What its daemon does for a run is done outside, where the user's containers, volumes and files
 are. So, unless the machine is disposable, a step that uses Docker (Compose, a tool that starts containers) is run only with
@@ -287,15 +288,16 @@ the user's yes, asked before the first run, as where there is no box. Tell them 
 give Docker that can be theirs too:
 - each port, and each name of a container, a volume, a network or an image;
 - each name of a Compose project that wins over the run's: `-p`, a `COMPOSE_PROJECT_NAME` that a script or a Makefile sets,
-  and the file's `name` where a tool empties the environment of the tests (tox);
+  and, where a tool empties the environment of the tests (tox), the file's `name`, or `clone` in every clone if it has none;
 - each directory outside the clone that a container mounts: it is written to, and made in their real home if it is missing.
 
 Without the yes these steps are not run, and the report says so. Say there too what a pass can rest on: for a new clone
 Docker still has its build cache and the images it fetched, and in the offline probe it still has its network.
 
 After each run with Docker, outside the box, `undock` removes what the run's own compose project has there, an image that
-the next clone would take for its own too, and nothing else. What else a run made there (`docker run`, `docker build`, `-p`)
-is removed by its id, once the user has seen it. An empty home has none of the user's Docker contexts, so before `newhome`:
+the next clone would take for its own too, and nothing else. What else a run made there (`docker run`, `docker build`, a
+project of another name) is removed by its id, once the user has seen it: the next clone would run its images. An empty home
+has none of the user's Docker contexts, so before `newhome`:
 `export DOCKER_HOST="$(docker context inspect -f '{{.Endpoints.docker.Host}}')"`.
 
 The box hides the registries of Gradle's, mvnd's and Kotlin's daemons, so that a build there does not go
@@ -526,7 +528,9 @@ step() { name=$1; shift; say "### $name: $*"
   rc=0; "$@" > "$L/$name.log" 2>&1 || rc=$?; say "### $name rc=$rc"
   [ "$rc" = 0 ] || GATE=1; }           # every step runs and is logged; any failure fails the gate
 must() { step "$@"; [ "$rc" = 0 ] || { say "### $1 failed: NOTHING AFTER IT WAS RUN"; say "### gate rc=1"; exit 1; }; }
-# for a step that starts a service of the run's own, and fails where that is not up: the tests would go to one of the user's
+# for a step that starts a service of the run's own, and fails where that is not up: the tests would go to one of the user's.
+# Just before it, `must free5432 free 5432`, with its port: a start script can take a service that is up already for its own
+free() { command -v bash && ! bash -c "exec 3<> /dev/tcp/localhost/$1"; }
 if h=$(git rev-parse HEAD) && st=$(git status --porcelain); then
   say "### commit $h, $(printf '%s' "$st" | grep -c .) files changed, in $PWD"
 else GATE=1; say "### commit and changed files NOT KNOWN: git cannot read the clone, in $PWD"; fi
@@ -773,8 +777,8 @@ anything is fetched, so an interrupted run leaves that status:
 (
   set -euo pipefail
   unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR
-  S=$(mktemp -d "${TMPDIR:-/tmp}/break-test.XXXXXX") || exit 2      # fresh: no leftover clone is reused;
-  # layout.sh, written after this, gets it as its S
+  S=$(mktemp -d /var/tmp/bt.XXXXXX) || exit 2                       # fresh: no leftover clone is reused;
+  # short, wherever TMPDIR is; layout.sh, written after this, gets it as its S
   echo "work directory: $S" >&2
   sha() { [[ $1 =~ ^[0-9a-f]{40}$ ]]; }
   # head and base from one response, so they describe one state of the pull request; read, never typed
