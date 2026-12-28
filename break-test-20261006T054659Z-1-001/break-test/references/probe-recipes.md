@@ -66,7 +66,8 @@ yours() {  # asks python and python3 whose they are here: a shim or a link can s
     [ -z "$yo_d" ] || own "$yo_d" || { echo "YOURS: $yo_p, in $PWD, is that of your environment $yo_d" >&2; return 1; }; done
 }
 yours || { echo "NO LAYOUT: a clone's pip would write into it. Take away what leads there (a wrapper on PATH; for pyenv, export PYENV_VERSION=system, or a version), and read this again" >&2; return 1 2> /dev/null || exit 1; }
-FIX= FROM=$CHECKOUT  # what clones are made from: "$S/clone", the host's clone, instead where the checkout lacks that head
+FIX= FROM=$CHECKOUT  # what clones are made from: "$S/clone", the host's clone, instead where the checkout lacks that head,
+# or some of its files (a partial clone)
 export CI="${CI:-true}"  # as CI has it: without it vitest, for one, writes a missing snapshot and passes
 cn=$(printf %s "$S" | cksum); export COMPOSE_PROJECT_NAME="bt${cn%% *}"  # the run's own: with the name that the project's file
 # gives, a clone's `docker compose` would replace the containers that you have running
@@ -233,7 +234,9 @@ mkclone() {  # mkclone NAME [git clone's options]: a clone of $FROM at $S/NAME, 
     --template="$S/git-template" "$@" "$FROM" "$S/$mk_n" &&  # not your template: CI has none, and a link in it leads to you
     { git -C "$S/$mk_n" cat-file -e "$HEAD_SHA^{commit}" 2> /dev/null ||  # a head no branch there leads to
       git -C "$S/$mk_n" -c core.hooksPath=/dev/null fetch -q --no-tags "${FIX:-$FROM}" "$HEAD_SHA"; } &&
-    git -C "$S/$mk_n" -c core.hooksPath=/dev/null switch -q --detach "$HEAD_SHA" && settle "$S/$mk_n" && return
+    git -C "$S/$mk_n" -c core.hooksPath=/dev/null switch -q --detach "$HEAD_SHA" &&
+    mk_x=$(git -C "$S/$mk_n" -c core.fsmonitor=false ls-files --deleted) && [ -z "$mk_x" ] &&  # a partial clone lacks files, and
+    settle "$S/$mk_n" && return  # switch ends 0 all the same
   [ ! -e "$mk_d" ] || mv "$mk_d" "$mk_d.rejected.$$"  # out of the way of every later step, and of another try
   echo "NO CLONE: $S/$mk_n was not made, or was rejected: run nothing in it" >&2; return 1
 }
