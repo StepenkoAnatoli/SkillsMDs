@@ -84,7 +84,8 @@ def mounts():  # BT34-H8: asked of the host: a user namespace, or a policy, can 
         return False
 
 
-ROOT = CHOWNS and SYSADMIN and mounts()  # as most containers have it, root cannot make a namespace
+MOUNTS = os.geteuid() == 0 and mounts()
+ROOT = CHOWNS and SYSADMIN and MOUNTS  # as most containers have it, root cannot make a namespace
 NOT_ROOT = "not root" if os.geteuid() else "root without CAP_SYS_ADMIN" if not SYSADMIN else "root, but in a user namespace or kept from mounting"
 NNP0 = [l for l in open("/proc/self/status") if l.startswith("NoNewPrivs:")][0].split()[1] == "1"  # R84-F3: inherited
 os.makedirs(WORK, exist_ok=True)
@@ -214,8 +215,9 @@ def front(fm, desc, rc, base):  # BT34-H3: the name and the length are judged wi
 
 check("frontmatter: name, description <= 1024, unchanged from the base", front(fm, desc, rc, base_skill), f"description {len(desc)} characters" if rc == 0 else
       f"not compared with the base {BASE[:7]} (a shallow clone may lack it; BT_BASE names another): {base_skill[-200:]!r}")
-check("gate: the frontmatter's name and length are judged where the base is not there (BT34-H3)", [front(f, d, c, b) for f, d, c, b in ((fm, desc, 0, "---" + fm + "---"), (fm, desc, 0, "---x---"), (fm, desc, 128, ""),
-      (fm.replace("break-test", "break-tests", 1), desc, 128, ""), (fm, "x" * 1025, 128, ""))] == [True, False, None, False, False])
+fm34 = '\nname: "break-test"\n'
+check("gate: the frontmatter's name and length are judged where the base is not there (BT34-H3)", [front(f, d, c, b) for f, d, c, b in ((fm34, "d", 0, "---" + fm34 + "---"), (fm34, "d", 0, "---x---"), (fm34, "d", 128, ""),
+      ('\nname: "break-tests"\n', "d", 128, ""), (fm34, "x" * 1025, 128, ""))] == [True, False, None, False, False])
 
 
 def lf_only(path):  # R56-F2: the bytes, not text, which universal newlines turn from CRLF into LF
@@ -948,7 +950,7 @@ check("namespace run: success is judged by where /mnt leads, a link to /var/mnt 
 # the unprivileged namespace run
 mounts_before = open("/proc/self/mountinfo").read().count(" /mnt ")
 rc, out = shell("sh", "sh ns_check.sh", env=envw())
-if not ROOT and "Operation not permitted" in out:
+if not ROOT and ("Operation not permitted" in out or "Invalid argument" in out):  # the second where an id has no place in a user namespace
     check("namespace run", None, NOT_ROOT + ": unshare refused, as the text says")
     skip("namespace run: ", NOT_ROOT + ": unshare refused (the namespace run)")  # BT8-H5: each of its rows gets a record
 elif "rc=126" in out and "Permission denied" in out:  # the interpreter under test is where that uid cannot reach it
@@ -1589,7 +1591,7 @@ if len(lay) == 4 and len(pin) == 2 and "owned() (" in lay[0]:
                                     'mkdir "$CHECKOUT/build"; echo theirs > "$CHECKOUT/build/o"; echo build > "$CHECKOUT/.git/info/exclude"\n' if ro == "ignored" else "")
         body += second(files) + ('echo "rc $?"; git -C "$CHECKOUT" -c core.hooksPath=/dev/null status --porcelain; ' + f"chmod u+w '{d108}/ro/a' '{d108}/ro/scripts' 2> /dev/null; "
                                  'cat "$CHECKOUT/new dir" "$CHECKOUT/build/o" 2> /dev/null; git -C "$CHECKOUT" clean -fdxq; true')
-        rc, out = run((["unshare", "-m"] if ROOT else []) + ["sh", "-c", body], env=env8, cwd=d108)
+        rc, out = run((["unshare", "-m"] if MOUNTS else []) + ["sh", "-c", body], env=env8, cwd=d108)
         half.append(None if "NO-MOUNT" in out or "unshare failed" in out else sorted({l for l in out.splitlines() if re.match(r"rc |[ADM ][ADM ] |\?\? |NOT APPLIED|theirs", l)}))
     said4 = "NOT APPLIED: not your checkout, not on main, or one of these files is changed or cannot be written:"
     check("the pinned branch: where git stops halfway the files are as they were: a read-only directory, a file or a directory in the way, a name like a pattern, a link (BT10-H4, FB12-F3, FB13-F2, FB14-F2)", None if None in half else half == [[said4, "rc 1"], [said4, "rc 1"],
@@ -2516,7 +2518,7 @@ for body in ("    with _lock:\n        if entry_unused(k): os.remove(k)\n", "   
     write_text(os.path.join(d158, "cache.py"), HEAD158 + body)
     end158 = shell("sh", "python3 -B -m unittest t", env=s31, cwd=d158)
     got158.append((end158[0] == 0, sorted(set(re.findall("paused_at='([a-z]+)", end158[1])))))
-check("interleaving test: it fails code that holds its lock for the check alone, or for the act alone, and passes code that holds it over both or checks again (follow-up 1)", got158 == [(True, []), (False, ["removal"]), (False, ["check"]), (False, ["check", "removal"]), (True, []), (False, ["check"])], str(got158))
+check("interleaving test: it fails code that holds its lock for the check alone, or for the act alone, and passes code that holds it over both or checks again (follow-up 1)", got158 == [(True, []), (False, ["check", "removal"]), (False, ["check"]), (False, ["check", "removal"]), (True, []), (False, ["check"])], str(got158))
 write_text(os.path.join(d158, "_bt_shim.py"), py158["_fd = os.open(LOG"])
 write_text(os.path.join(d158, "closes.py"), """import sys; sys.path.insert(0, ".")
 import _bt_shim, os, signal, subprocess
@@ -2767,7 +2769,7 @@ check("text: running hide.sh from bash is not offered as a way to keep exported 
       "Run hide.sh from bash" not in flatr and "so running hide.sh from bash does not keep them" in flatr)
 rc, out = shell("bash", 'f(){ echo yes; }; export -f f; bash hide.sh -n unshare bash -c f', env=envw())
 check("hide.sh from bash: an exported function is dropped, as the text now says (R24-F1)",
-      (ROOT and rc == 127 and "f: command not found" in out) or (not ROOT and rc == 4), f"rc {rc}: {out!r}")
+      (rc == 127 and "f: command not found" in out) or (not ROOT and rc == 4), f"rc {rc}: {out!r}")
 check("text: the limits stated (H1, H2, H4, H5, H9)", all(s in flatr for s in (
     "`PWD` set to the working directory when it was unset or named another", "entries whose names are not shell names dropped",
     "a lookup by name through another PATH", "`ctypes.PyDLL`", "`isinstance(lib, ctypes.CDLL)` is false"))
@@ -3314,7 +3316,7 @@ for fn, body in FUNCS:  # R50-F1: each function marks that it ran, then does wha
                       env=envw(PATH="/usr/bin:/bin"))
         got.append((fn, runner, rc, out))
 bad = [g for g in got if "FUNCRAN" in g[3] or (not (g[1] == "bash --posix" and "is a special builtin" in g[3]) and (
-       (ROOT and (g[2] != 0 or "cmd-ran" not in g[3])) or (not ROOT and g[2] != 4)))]  # posix bash refuses to define those
+       (g[2] != 0 or "cmd-ran" not in g[3]) and (ROOT or g[2] != 4)))]  # posix bash refuses to define those
 check("hide.sh: an exported function named like a command it runs never runs, by bash, bash --posix or sh (BT6-H2, R50-F1)",
       bad == [], str(bad[:3]))
 rc, out = run(["bash", "-c", 'f9() { :; }; export -f f9; bash "$0" -n unshare bash -c "declare -F f9 || builtin echo f9 gone"',
@@ -3856,13 +3858,24 @@ else:
           f"{rc8} {out8!r}")
 
 
-def reconcile(rows, names, skipped):  # BT8-H5, R82-F1: (row, the record it gets) for each row no check printed; every
+def written_in(src):  # BT34-H5: is there a check of that name in the source: a text, or an f-string, whose own letters are most of
+    texts = set()  # the row's name (its head can be a loop's, and what stands in braces is not known)
+    for n in ast.walk(ast.parse(src)):
+        if isinstance(n, ast.Constant) and isinstance(n.value, str):
+            texts.add((n.value,))
+        elif isinstance(n, ast.JoinedStr):
+            texts.add(tuple(p.value for p in n.values if isinstance(p, ast.Constant)))
+    found = [(sum(map(len, t)), re.compile(".*".join(map(re.escape, t)), re.S)) for t in texts]
+    return lambda row: any(2 * k > len(row) >= k and f.search(row) for k, f in found)
+
+
+def reconcile(rows, names, skipped, written=lambda row: True):  # BT8-H5, R82-F1: (row, the record it gets) for each row no check printed; every
     out = []  # row is one concrete name, each shell's own, so a variant skipped is never covered by another that ran
     for row in rows:
         if row in names:
             continue
         head = row[:row.index(": ") + 2] if ": " in row else row
-        why = [(h, r) for h, r in skipped if h == head]
+        why = [(h, r) for h, r in skipped if h == head and written(row)]
         out.append((row, [(row, r) for _, r in why] or None))
     return out
 
@@ -3942,6 +3955,8 @@ check("gate: a NOT PROBED record with no reason is found, one with a reason is n
 via_skip = unreasoned([(n, None, skip_detail(r)) for n, r in (("x", ""), ("y", "   "), ("z", NOT_ROOT), ("w", None))])
 check("gate: a skipped block's empty reason stays empty through its prefix, and is found (R80-F1)",
       via_skip == ["x", "y", "w"], str(via_skip))  # R81-F1: a reason of None, as "not run: None", passed before
+gone34 = reconcile(["h: a check that is there (A)", "h: a check that is gone (B)"], [], [("h: ", NOT_ROOT)], written_in('check("h: a check that is there (A)", True)'))
+check("gate: a row of a skipped block whose check is gone from the source is a FAIL, not NOT PROBED (BT34-H5)", [bool(w) for _, w in gone34] == [True, False], str(gone34))
 rec_test = reconcile(["a: x (A)", "h [bash]: y (B)", "h [sh]: y (B)", "q: w (D)"], ["a: x (A)", "h [bash]: y (B)"],
                      [("h [sh]: ", NOT_ROOT)])  # R82-F1: one shell's run, the other's skipped
 check("gate: the inventory reconciliation finds a row with no record, and one a skipped block covers (BT8-H5)",
@@ -3961,7 +3976,7 @@ else:
           and dup_test == [False, False, False, True], f"{[r for r in all_rows if '<' in r and '>' in r]}; "
           f"twice: {sorted({r for r in all_rows if all_rows.count(r) > 1})}; a second NAME_INV, NAME_WHY row: {dup_test}; "
           f"not rows of the table: {bad_rows}")
-    missing = reconcile(rows, [n for n, _, _ in CHECKED], SKIPPED)
+    missing = reconcile(rows, [n for n, _, _ in CHECKED], SKIPPED, written_in(read_text(os.path.abspath(sys.argv[0]))))
     for row, records in missing:
         for name, reason in records or []:
             check(name, None, skip_detail(reason))

@@ -1312,7 +1312,8 @@ class Contract(unittest.TestCase):
 
 The seam is the lock: a test that cannot see the lock the code uses has no event for "blocked", and must say the
 interleaving was not established rather than pass. The eviction is stopped twice, in a run each: after its check, and at
-its removal. The first shows a pin that comes between the two; the second, a lock that is held for the check alone. The test
+its removal. The first shows a pin that comes between the two, where the lock is given back there too; the second, a removal that holds
+no lock. The test
 passes only when both threads finished without an exception, the removal happened when it was stopped there, and it never
 came after the pin; a probe whose operation never ran cannot pass.
 The scenario runs in a forked child process, which sends its result and ends with `os._exit` while still inside the
