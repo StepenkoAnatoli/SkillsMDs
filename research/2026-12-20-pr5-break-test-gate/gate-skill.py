@@ -2292,7 +2292,7 @@ check("session layout: docker compose has a project name of the run's own, whate
 var116 = "KUBECONFIG DOCKER_CONFIG CLOUDSDK_CONFIG AZURE_CONFIG_DIR GH_CONFIG_DIR AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE".split()
 out116 = shell("sh", help108 + "(newhome && env) | grep -c '=/mine/'; env | grep -c '=/mine/'", env=dict(s31, **{v: "/mine/" + v for v in var116}), cwd=d108)[1].splitlines()[-2:]
 check("session layout: an empty home does not leave the user's logins in reach by a variable (BT23-H4)", out116 == ["0", str(len(var116))], str(out116))
-check("text: the run's own containers alone are removed, a name past the variable is looked for, no shared cache is written, every git command in a set-up clone goes in the box (BT23-H1, H2, H5, H10)", "What else a run made there (`docker run`, `docker build`, `-p`) is removed by its id, once the user has seen it." in rec99
+check("text: the run's own containers alone are removed, a name past the variable is looked for, no shared cache is written, every git command in a set-up clone goes in the box (BT23-H1, H2, H5, H10)", "What else a run made there (`docker run`, `docker build`, a project of another name) is removed by its id, once the user has seen it: the next clone would run its images." in rec99
       and "switch a cache that others read (a remote one) off altogether, by its own option, or a probe's build is replayed for them; where that cannot be done, ask the user." in flat98
       and "which `add`, `status`, `diff` and `reset` run. `recheck` is a function: `echo 'recheck \"$S/fix/clone\"' | boxed`." in rec99, "not in the text")
 made117 = re.findall(r'(?m)^(?:  )?mkclone ([^ "$]+)', text["references/probe-recipes.md"]) + re.findall(r"&& mkclone ([^ \"$]+) &&", text["references/probe-recipes.md"])
@@ -2338,7 +2338,7 @@ with socket.socket() as l120:
 end120.append(shell("sh", look120[1].replace("PORT", port120) if look120 else "true", env=s31, cwd=d108)[0])
 text120 = ("So before each run, not only the first, look whether something is there already that the project's files, scripts and tests use, with the values that your shell gives their variables: at each port (" in rec99
            and "and each socket file; where the project names none, or a probe unsets what names it, at the usual one of the client" in rec99
-           and "Where something is there, the steps that use it are run only with the user's yes, told that they can change it and empty it. Without it they are not run, and the report says so. Nor is a test run whose own service did not start: `must`, in the gate script, ends the gate there." in rec99
+           and "Where something is there, the steps that use it are run only with the user's yes, told that they can change it and empty it. Without it they are not run, and the report says so. Nor is a test run whose own service did not start: `must`, in the gate script, ends the gate there, and with `free` where one of theirs has come up since the look." in rec99
            and "whether one of the user's own is there already where the tests look for it (they would write to it), and which steps use Docker, which the box does not hold" in flat98)
 check("text: before each run a service of the user's is looked for at a port and a socket file, and what uses it is run only with their yes; the command given for a port tells one in use from a free one (BT25-H2 to H4)", None if text120 and not lo120 else text120 and end120[0] == 0 and end120[1] != 0, "no loopback here" if not lo120 else f"{end120}")
 d121 = os.path.join(d108, "hand121")
@@ -2373,7 +2373,7 @@ check("gate script: must ends the gate where a service of the run's own is not u
 out123 = shell("sh", help108 + 'echo "at $TURBO_CACHE $TURBO_API"', env=dict(s31, TURBO_API="https://cache.example", TURBO_CACHE="remote:rw"), cwd=d108)[1].splitlines()[-1:]
 check("session layout: a Turborepo that does not know TURBO_CACHE does not reach the shared cache either (BT26-H4)", out123 == ["at local:rw http://127.0.0.1:1"], str(out123))
 check("text: a step that uses Docker is run only with the user's yes, told what of theirs it can reach (BT25-H1, H5, BT26-H2, H3, H5, H7)", "The box does not hold Docker." in rec99 and "So, unless the machine is disposable, a step that uses Docker (Compose, a tool that starts containers) is run only with the user's yes, asked before the first run, as where there is no box." in rec99
-      and "each port, and each name of a container, a volume, a network or an image; - each name of a Compose project that wins over the run's: `-p`, a `COMPOSE_PROJECT_NAME` that a script or a Makefile sets, and the file's `name` where a tool empties the environment of the tests (tox);" in rec99
+      and "each port, and each name of a container, a volume, a network or an image; - each name of a Compose project that wins over the run's: `-p`, a `COMPOSE_PROJECT_NAME` that a script or a Makefile sets, and, where a tool empties the environment of the tests (tox), the file's `name`, or `clone` in every clone if it has none;" in rec99
       and "each directory outside the clone that a container mounts: it is written to, and made in their real home if it is missing. Without the yes these steps are not run, and the report says so." in rec99
       and "Docker still has its build cache and the images it fetched, and in the offline probe it still has its network." in rec99
       and "- Any step that uses Docker, or a service of the user's that is there already, unless the machine is disposable" in text["SKILL.md"], "not in the text")
@@ -2390,6 +2390,27 @@ git -C "$S/fix/clone" show --format= --name-only HEAD; git -C "$S/fix/clone" sta
 check("Fetchproof's project is made in a clone of its own, so that recheck and the gate do not meet its files, and goes to the fixes' clone by the commit alone (BT26-H9)", len(made124) == 1 and [l.strip() for l in out124 if re.fullmatch(" *[0-9]+|docs/.*", l)] == ["1", "docs/research/p/f.md", "docs/research/p/research/raw/.fetches.jsonl", "0"], str(out124[-8:]))
 check("text: the scratch directory is the one that the pinning recipe made, and the offline probe's report is in the new directory of each run (BT26-H8, H10)", "Where the pinning recipe made one, it is that one." in re.sub(r"\s*\n# ?", " ", text["references/probe-recipes.md"]) and "layout.sh, written after this, gets it as its S" in text["references/probe-recipes.md"]
       and '--outputFile=$TMPDIR/offline.json" )' in text["references/probe-recipes.md"], "not in the text")
+out125 = []
+with socket.socket() as l125, socket.socket() as f125:
+    l125.bind(("127.0.0.1", 0)); l125.listen(); f125.bind(("127.0.0.1", 0)); used125, unused125 = str(l125.getsockname()[1]), str(f125.getsockname()[1])
+    f125.close()
+    for port in (used125, unused125):
+        b = gate122[0] if len(gate122) == 1 else "false\n"
+        k = b.find("step install   npm ci"); l = b.find('say "### gate rc=$GATE"')
+        write_text(os.path.join(d122, "gate.sh"), b[:k] + f'must freeport free {port}\nstep test1 sh -c ": > ran"\n' + b[l:] if 0 < k < l else b)
+        end125 = shell("sh", "rm -f ran; L=$PWD/f$N sh gate.sh", env=dict(s31, BT_BOX="agreed", N=port), cwd=d122)
+        out125.append((end125[0], os.path.exists(os.path.join(d122, "ran"))))
+check("gate script: free, with must, ends the gate where something has come up at a port of the run's own since the look (BT27-H1)", None if not lo120 else out125 == [(1, False), (1, True)], "no loopback here" if not lo120 else str(out125))
+out126 = []
+for sh126 in ("bash", os.environ.get("BT_ZSH") or "bash"):
+    out126.append(shell(sh126, "[ -z \"${BASH_VERSION-}\" ] || shopt -s expand_aliases\nalias g=git co='git checkout'\n" + help108 + '\ng() { echo "g $1"; }\nco() { echo "co $1"; }\ng 1; co 2; git --version | cut -c1-11', env=s31, cwd=d108)[1].splitlines()[-3:])
+check("session layout: an alias of the user's does not change what a function of these recipes is called, in bash and zsh (BT27-H8)", out126 == [["g 1", "co 2", "git version"]] * 2, str(out126))
+check("text: the scratch directory that the pinning recipe makes is short wherever TMPDIR is, and what a compose project named after the clone's directory leaves is removed (BT27-H3, H5)", "S=$(mktemp -d /var/tmp/bt.XXXXXX) || exit 2" in text["references/probe-recipes.md"] and "${TMPDIR:-/tmp}/break-test" not in text["references/probe-recipes.md"]
+      and "a project of another name) is removed by its id, once the user has seen it: the next clone would run its images." in rec99, "not in the text")
+out127 = shell("sh", help108 + 'cd "$S/fix/clone" && echo "*.html" > "$(git rev-parse --git-path info/exclude)"; echo h > "$S/kit/clone/docs/research/p/a.html"\n' + "".join((corp124[0].replace("<project>", "p") if len(corp124) == 1 else "false\n") + 'echo "rc $?"\n' + 'cd "$S/fix/clone" && git reset -q --hard HEAD~1 && rm -rf docs\n' * (i == 0) for i in range(3)),
+               env=dict(s31, BT_BOX="agreed", S=os.path.join(d108, "s124")), cwd=d108)[1].splitlines()
+got127 = [l for l in out127 if re.match("rc |!! |NOT COMMITTED", l)]
+check("Fetchproof's project: a commit where that project is there already says so, and what the project's ignore rules leave out of it is named (BT27-H6, H7)", sorted(got127) == sorted(["NOT COMMITTED: docs/research/p is there already", "rc 1", "!! docs/research/p/a.html", "rc 0", "NOT COMMITTED: docs/research/p is there already", "rc 1"]), str(out127[-9:]))
 os.makedirs(os.path.join(d108, "none80"))
 write_text(os.path.join(d108, "none80", "unshare"), "#!/bin/sh\necho not permitted >&2\nexit 1\n")
 os.chmod(os.path.join(d108, "none80", "unshare"), 0o755)
