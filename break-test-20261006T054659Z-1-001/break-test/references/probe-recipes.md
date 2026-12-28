@@ -209,8 +209,8 @@ settle() (  # settle DIR: a clone, at the commit it is for, made safe to set up:
   git remote set-url --push origin no-push &&  # a push from here must not reach the checkout, or the host
   git rev-parse --show-toplevel > .git/break-test-clone  # the mark that the gate and `fresh` ask for: no checkout has it
 )
-mkclone() {  # mkclone NAME [git clone's options]: a clone of $FROM at $S/NAME, at $HEAD_SHA, sharing no git state. NAME/clone
-  # is one alone in its directory, as a new checkout is: what a run writes to ../ is there for every clone directly in $S
+mkclone() {  # mkclone NAME [git clone's options]: a clone of $FROM at $S/NAME, at $HEAD_SHA, sharing no git state. Give each
+  # its own directory, NAME/clone, as a new checkout has: what a run writes to ../ is there for every clone directly in $S
   mk_n=${1:?mkclone needs a name}; shift
   mk_d=$S/${mk_n%/*}  # what must not be there yet: the clone, or the directory for it to be alone in
   { [ ! -e "$mk_d" ] && [ ! -L "$mk_d" ]; } || { echo "NO CLONE: $mk_d is there already, checked or not: remove it first, unless it holds commits not handed over" >&2; return 1; }
@@ -219,7 +219,7 @@ mkclone() {  # mkclone NAME [git clone's options]: a clone of $FROM at $S/NAME, 
     { git -C "$S/$mk_n" cat-file -e "$HEAD_SHA^{commit}" 2> /dev/null ||  # a head no branch there leads to
       git -C "$S/$mk_n" -c core.hooksPath=/dev/null fetch -q --no-tags "${FIX:-$FROM}" "$HEAD_SHA"; } &&
     git -C "$S/$mk_n" -c core.hooksPath=/dev/null switch -q --detach "$HEAD_SHA" && settle "$S/$mk_n" && return
-  [ ! -e "$S/$mk_n" ] || mv "$S/$mk_n" "$S/$mk_n.rejected.$$"  # out of the way of every later step
+  [ ! -e "$mk_d" ] || mv "$mk_d" "$mk_d.rejected.$$"  # out of the way of every later step, and of another try
   echo "NO CLONE: $S/$mk_n was not made, or was rejected: run nothing in it" >&2; return 1
 }
 recheck() (  # recheck REPO [git clone's options]: a new clone at the last commit of REPO's $B, alone in its directory;
@@ -234,9 +234,9 @@ recheck() (  # recheck REPO [git clone's options]: a new clone at the last commi
 ```
 
 ```sh
-mkclone clone-probe &&                                # probes
-  mkclone clone-node22 &&                             # a second toolchain
-  mkclone clone-autocrlf -c core.autocrlf=true ||
+mkclone probe/clone &&                                # probes
+  mkclone node22/clone &&                             # a second toolchain
+  mkclone autocrlf/clone -c core.autocrlf=true ||
   { echo "STOP: no setup, probe or gate until each clone is made" >&2; false; }
 ```
 
@@ -244,7 +244,7 @@ All that runs in a clone, its setup first of all, runs in the box:
 
 ```sh
 . "$S/layout.sh" && boxed <<'END'
-cd "$S/clone-probe" && npm_config_cache="$S/npm-cache" npm ci
+cd "$S/probe/clone" && npm_config_cache="$S/npm-cache" npm ci
 END
 ```
 
@@ -350,15 +350,15 @@ bundle (below). The end of the run then looks at the copy: look at the user's ow
 was not looked at.
 
 A clone's `origin/main` is the checkout's own `main`, which can be behind the host's or ahead of it. Where a step of the
-gate compares with it (changed files, affected packages), give each clone the host's first: `git -C "$S/clone-probe" fetch
+gate compares with it (changed files, affected packages), give each clone the host's first: `git -C "$S/probe/clone" fetch
 -q --no-tags https://github.com/OWNER/REPO +refs/heads/main:refs/remotes/origin/main`. A submodule whose `url` in
 `.gitmodules` is relative (`../lib.git`) is looked for beside the checkout too, not on the host: give each clone the host's
-address before its setup, `git -C "$S/clone-probe" remote set-url origin https://github.com/OWNER/REPO` (pushes stay closed).
+address before its setup, `git -C "$S/probe/clone" remote set-url origin https://github.com/OWNER/REPO` (pushes stay closed).
 
 The fixes go on a branch of a clone of their own, which starts at the head under test:
 
 ```sh
-mkclone clone-fix && cd "$S/clone-fix" && git switch -q -c "$B" && git log -1 --format='fixes start at %H' &&
+mkclone fix/clone && cd "$S/fix/clone" && git switch -q -c "$B" && git log -1 --format='fixes start at %H' &&
   for k in user.name user.email; do if v=$(git -C "$CHECKOUT" config "$k"); then git config "$k" "$v"; fi; done &&
   git config commit.gpgsign false  # a signature is the user's own to give: the report says that these commits have none
 ```
@@ -366,15 +366,15 @@ mkclone clone-fix && cd "$S/clone-fix" && git switch -q -c "$B" && git log -1 --
 Commit there in the box too, `boxed git commit -m "..."`: a commit runs the hooks that the clone's setup can have put there.
 So can `revert`, `switch`, `checkout`, `merge`, `rebase` and `bisect`: in a clone that is set up, each of them goes in the box.
 So does every other git command there but the hand-over's and the bundle's: the setup can have given the clone filters and
-drivers of its own, which `add`, `status`, `diff` and `reset` run. `recheck` is a function: `echo 'recheck "$S/clone-fix"' | boxed`.
+drivers of its own, which `add`, `status`, `diff` and `reset` run. `recheck` is a function: `echo 'recheck "$S/fix/clone"' | boxed`.
 A fix that changes a file which git-lfs keeps is not made: no fetch, bundle or `recheck` carries its content. It is reported,
 with the changed file beside the report.
 
 A later shell goes back to that clone with `cd`, not with `mkclone`. What earlier runs left can let a fix's repro
-pass: in the clone, beside it, or in your home directory. So once the fix is committed there, `recheck "$S/clone-fix"`
+pass: in the clone, beside it, or in your home directory. So once the fix is committed there, `recheck "$S/fix/clone"`
 (in the pinned-branch setup, `recheck "$CHECKOUT"`), set up the clone that it names, and run the repro in it with an
 empty home: `fresh && (newhome && REPRO)`. A set-up step that keeps things at home (Maven's `install`, a browser for the
-tests) goes in there too, after `newhome`. For a finding of the autocrlf clone, `recheck "$S/clone-fix" -c
+tests) goes in there too, after `newhome`. For a finding of the autocrlf clone, `recheck "$S/fix/clone" -c
 core.autocrlf=true`. Where the repro fails there, and not for want of such a step or of something of yours (see after
 `final`, below), revert the fix. After each commit on that branch that passed so, and each revert, corpus or report
 commit, hand it over. This adds or fast-forwards that
@@ -384,26 +384,26 @@ hooks, may still run):
 
 ```sh
 owned && git -C "$CHECKOUT" -c core.hooksPath=/dev/null fetch -q --no-tags --no-recurse-submodules --no-write-fetch-head \
-  --no-auto-maintenance "$S/clone-fix" "${B:?}:${B:?}"
+  --no-auto-maintenance "$S/fix/clone" "${B:?}:${B:?}"
 ```
 
 It fails, and changes nothing, where the user's repository has a branch of that name that is not an ancestor: choose
 another name, never `+` or `--force`. So it does where the user has that branch out: give them the file described next.
 Where `owned` stops it, or the checkout is a copy made for you, give the user a file instead, kept with the report, not
-under `$S`: `git -C "$S/clone-fix" bundle create /path/to/fixes.bundle "$B"`, and the command that takes it, `git fetch
+under `$S`: `git -C "$S/fix/clone" bundle create /path/to/fixes.bundle "$B"`, and the command that takes it, `git fetch
 /path/to/fixes.bundle BRANCH:BRANCH`, or with that branch out, `git pull --ff-only /path/to/fixes.bundle BRANCH` (in the
 pinned-branch setup, the fixes are in the copy: `git -C "$CHECKOUT" bundle create`). The final gate's fresh clone is of
-the branch as handed over, or of `clone-fix` where a bundle was (where no fix was kept, there is none: `mkclone
+the branch as handed over, or of `fix/clone` where a bundle was (where no fix was kept, there is none: `mkclone
 clone-final/clone` gives the head under test):
 
 ```sh
 final() (  # final REPO: a clone of REPO's branch $B; in ( ), so that later clones are still of the head under test
   FIX=$1; HEAD_SHA=$(git -C "$FIX" rev-parse --verify -q "refs/heads/$B^{commit}") &&
-    { [ ! -e "$S/clone-fix" ] || [ "$HEAD_SHA" = "$(git -C "$S/clone-fix" rev-parse "refs/heads/$B")" ] ||
-      { echo "$FIX has another $B, not the one of clone-fix" >&2; false; }; } && mkclone clone-final/clone &&
+    { [ ! -e "$S/fix/clone" ] || [ "$HEAD_SHA" = "$(git -C "$S/fix/clone" rev-parse "refs/heads/$B")" ] ||
+      { echo "$FIX has another $B, not the one of fix/clone" >&2; false; }; } && mkclone clone-final/clone &&
     git -C "$S/clone-final/clone" log -1 --format='the final gate runs on %H' || { echo "NO FINAL CLONE of $B" >&2; exit 1; }
 )
-final "$CHECKOUT"  # after a bundle: final "$S/clone-fix"
+final "$CHECKOUT"  # after a bundle: final "$S/fix/clone"
 ```
 
 The clean-checkout probe and the final gate are the gate script (below, saved as `$S/gate.sh`) with an empty home, each in
@@ -628,7 +628,7 @@ The `curl` line is the control that the probe is actually offline: if it reaches
 
 ```sh
 # a version outside package.json#engines; the clone is named, since npm ci anywhere else replaces the node_modules there
-(cd "${S:?}/clone-node22" && export PATH="/opt/node22/bin:$PATH" && node --version && npm ci --cache "$S/npm-cache" && ... full gate ...)
+(cd "${S:?}/node22/clone" && export PATH="/opt/node22/bin:$PATH" && node --version && npm ci --cache "$S/npm-cache" && ... full gate ...)
 ```
 
 Success here is a finding (the constraint is not enforced). The fix, `engine-strict=true` in a repository `.npmrc`, is verified both ways: the unsupported version must now fail at install with `EBADENGINE`, and the declared version must still install, twice.
@@ -649,7 +649,7 @@ A file that the project has git ignore is not drift, since it is not meant to be
 status: it is named because no new clone has it, and the clean-checkout probe shows whether the build needs it.
 
 ```sh
-git -C "$S/clone-autocrlf" ls-files --eol | awk '{print $2}' | sort | uniq -c   # how many files became CRLF
+git -C "$S/autocrlf/clone" ls-files --eol | awk '{print $2}' | sort | uniq -c   # how many files became CRLF
 ```
 
 Then run, in the autocrlf clone, every check that hashes or byte-compares committed files.
@@ -661,16 +661,16 @@ directory in a file's place, or a file in a directory's, name what it removes fi
 
 ```sh
 set -- scripts/x.mjs  # every file the fix adds, changes or deletes, from the top of the tree
-git -C "$S/clone-probe" update-index --add --remove -- "$@" &&
-  git -C "$S/clone-probe" diff-index --cached --binary --no-ext-diff HEAD -- "$@" > "$S/fix.patch" &&
+git -C "$S/probe/clone" update-index --add --remove -- "$@" &&
+  git -C "$S/probe/clone" diff-index --cached --binary --no-ext-diff HEAD -- "$@" > "$S/fix.patch" &&
   [ -s "$S/fix.patch" ] && cat "$S/fix.patch" || { echo "NO PATCH" >&2; false; }
 ```
 
 This commits that patch on the branch `$B`, and applies it to the files of the checkout. The commit is made from the
 patch, in an index of its own, so nothing the user has staged, or saves meanwhile, gets into it. It is refused, and
 changes nothing, where the user has changed one of those files, staged or not: give them a copy of the patch with the
-report instead, and take the fix out of the clone before the next one (`git -C "$S/clone-probe" reset -q --hard && git
--C "$S/clone-probe" clean -fdq`). Where git stops halfway (a file that cannot be written), what it wrote is removed,
+report instead, and take the fix out of the clone before the next one (`git -C "$S/probe/clone" reset -q --hard && git
+-C "$S/probe/clone" clean -fdq`). Where git stops halfway (a file that cannot be written), what it wrote is removed,
 what it deleted is put back, and what is still different is shown (a directory it made can stay). Ask the user not to
 save one of those files, switch branches or commit there while it runs. If a branch is switched or a commit made all the
 same, the commit is on `$B` or not made, never on
@@ -712,11 +712,11 @@ else echo "NOT APPLIED: not your checkout, not on $B, or one of these files is c
   co --no-optional-locks status --short -- "$@" >&2; false; fi
 ```
 
-Commit the fix in the clone too, so that the next patch holds the next fix alone: `git -C "$S/clone-probe" -c
+Commit the fix in the clone too, so that the next patch holds the next fix alone: `git -C "$S/probe/clone" -c
 core.hooksPath=/dev/null -c user.name=probe -c user.email=probe@localhost commit -q -F "$S/msg.txt"`. To undo a fix,
 make its reverse the patch, `git -C "$CHECKOUT" diff-tree -p -R --binary --no-ext-diff COMMIT^ COMMIT > "$S/fix.patch"`,
 with its files in the `set` line and a message of its own, and run the second block again; undo it in the clone too,
-with `git -C "$S/clone-probe" -c core.hooksPath=/dev/null -c user.name=probe -c user.email=probe@localhost revert
+with `git -C "$S/probe/clone" -c core.hooksPath=/dev/null -c user.name=probe -c user.email=probe@localhost revert
 --no-edit` of its commit there, so that the next fix is verified on what the branch has. Say in the report that the
 user's hooks did not run on these commits, and that they are not signed.
 
