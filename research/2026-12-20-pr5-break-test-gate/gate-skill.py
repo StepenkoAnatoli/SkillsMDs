@@ -2338,7 +2338,7 @@ with socket.socket() as l120:
 end120.append(shell("sh", look120[1].replace("PORT", port120) if look120 else "true", env=s31, cwd=d108)[0])
 text120 = ("So before each run, not only the first, look whether something is there already that the project's files, scripts and tests use, with the values that your shell gives their variables: at each port (" in rec99
            and "and each socket file; where the project names none, or a probe unsets what names it, at the usual one of the client" in rec99
-           and "Where something is there, the steps that use it are run only with the user's yes, told that they can change it and empty it. Without it they are not run, and the report says so. Nor is a test run whose own service did not start: `must`, in the gate script, ends the gate there, and with `free` where one of theirs has come up since the look." in rec99
+           and "Where something is there, the steps that use it are run only with the user's yes, told that they can change it and empty it. Without it they are not run, and the report says so. Nor is a test run whose own service did not start: `must`, in the gate script, ends the gate there, and with `free` where one of theirs has come up since the look, or one that an earlier run left is still up:" in rec99
            and "whether one of the user's own is there already where the tests look for it (they would write to it), and which steps use Docker, which the box does not hold" in flat98)
 check("text: before each run a service of the user's is looked for at a port and a socket file, and what uses it is run only with their yes; the command given for a port tells one in use from a free one (BT25-H2 to H4)", None if text120 and not lo120 else text120 and end120[0] == 0 and end120[1] != 0, "no loopback here" if not lo120 else f"{end120}")
 d121 = os.path.join(d108, "hand121")
@@ -2373,7 +2373,7 @@ check("gate script: must ends the gate where a service of the run's own is not u
 out123 = shell("sh", help108 + 'echo "at $TURBO_CACHE $TURBO_API"', env=dict(s31, TURBO_API="https://cache.example", TURBO_CACHE="remote:rw"), cwd=d108)[1].splitlines()[-1:]
 check("session layout: a Turborepo that does not know TURBO_CACHE does not reach the shared cache either (BT26-H4)", out123 == ["at local:rw http://127.0.0.1:1"], str(out123))
 check("text: a step that uses Docker is run only with the user's yes, told what of theirs it can reach (BT25-H1, H5, BT26-H2, H3, H5, H7)", "The box does not hold Docker." in rec99 and "So, unless the machine is disposable, a step that uses Docker (Compose, a tool that starts containers) is run only with the user's yes, asked before the first run, as where there is no box." in rec99
-      and "each port, and each name of a container, a volume, a network or an image; - each name of a Compose project that wins over the run's: `-p`, a `COMPOSE_PROJECT_NAME` that a script or a Makefile sets, and, where a tool empties the environment of the tests (tox), the file's `name`, or `clone` in every clone if it has none;" in rec99
+      and "each port, and each name of a container, a volume, a network or an image; - each name of a Compose project that wins over the run's: `-p`, a `COMPOSE_PROJECT_NAME` that a script or a Makefile sets, and, where a tool empties the environment of the tests (tox), the file's `name`, or if it has none, the name of the directory that the compose file is in:" in rec99
       and "each directory outside the clone that a container mounts: it is written to, and made in their real home if it is missing. Without the yes these steps are not run, and the report says so." in rec99
       and "Docker still has its build cache and the images it fetched, and in the offline probe it still has its network." in rec99
       and "- Any step that uses Docker, or a service of the user's that is there already, unless the machine is disposable" in text["SKILL.md"], "not in the text")
@@ -2411,6 +2411,8 @@ out127 = shell("sh", help108 + 'cd "$S/fix/clone" && echo "*.html" > "$(git rev-
                env=dict(s31, BT_BOX="agreed", S=os.path.join(d108, "s124")), cwd=d108)[1].splitlines()
 got127 = [l for l in out127 if re.match("rc |!! |NOT COMMITTED", l)]
 check("Fetchproof's project: a commit where that project is there already says so, and what the project's ignore rules leave out of it is named (BT27-H6, H7)", sorted(got127) == sorted(["NOT COMMITTED: docs/research/p is there already", "rc 1", "!! docs/research/p/a.html", "rc 0", "NOT COMMITTED: docs/research/p is there already", "rc 1"]), str(out127[-9:]))
+check("text: the name that Compose takes from the compose file's directory is told, and what an earlier run left at a port is not taken for the user's (BT28-H1, H6)", "`docker` for `docker/compose.yml`, as in the user's checkout, `clone` for one at a clone's top;" in rec99
+      and "is still up: one gate to a box, and with Docker, `undock` after each." in rec99, "not in the text")
 os.makedirs(os.path.join(d108, "none80"))
 write_text(os.path.join(d108, "none80", "unshare"), "#!/bin/sh\necho not permitted >&2\nexit 1\n")
 os.chmod(os.path.join(d108, "none80", "unshare"), 0o755)
