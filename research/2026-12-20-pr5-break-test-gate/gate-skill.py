@@ -26,7 +26,7 @@ def check(name, ok, detail=""):
 
 def finish(note=""):  # the summary line, always: one place, so an early stop prints it as a full run does
     passed, failed, notp = results.count(True), results.count(False), results.count(None)
-    mine = [f"selftest-{os.getpid()}-"] + [os.path.abspath(sys.argv[2]).replace("/", "_") + d for d in ("_fakecg_", "_plain31_")] if len(sys.argv) > 2 else []
+    mine = [f"selftest-{os.getpid()}-"] + [os.path.realpath(sys.argv[2]).replace("/", "_") + d for d in ("_fakecg_", "_plain31_")] if len(sys.argv) > 2 else []
     for lock in os.listdir("/tmp") if mine else ():  # the locks of the cgroups that its own checks made: nobody else has their names
         if lock.startswith("run-contained_") and lock.endswith(".lock") and any(m in lock for m in mine):
             try: os.remove(os.path.join("/tmp", lock))
@@ -69,7 +69,7 @@ for _sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
 
 
 os.environ.setdefault("PATH", os.defpath)  # R71-F1: started with no PATH at all (env -i), the search path a shell uses
-TREE, WORK = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
+TREE, WORK = os.path.abspath(sys.argv[1]), os.path.realpath(sys.argv[2])  # WORK by its real path: the checks compare with it what the recipes print
 SK = os.path.join(TREE, "break-test-20261006T054659Z-1-001", "break-test")
 PARTS = ("session", "probes", "pinned-branch", "process-probes", "contract-probes", "contract-recipes", "rare-cases", "history")  # of references/: the recipes
 VALIDATE = os.environ.get("BT_VALIDATE", "quick_validate.py")
@@ -227,14 +227,14 @@ heads = {os.path.basename(f): set(re.findall(r"(?m)^#+ (?:\d+\w?\. )?(.+)$", rea
 
 
 def astray(md):  # BT36-H2: the pointers of a text, `FILE.md`, *HEADING* or "HEADING", that lead to no such heading
-    to = re.findall(r"`(?:references/)?([\w-]+\.md)`,\s+(?:\*([A-Z][^*]+)\*|\"([A-Z][^\"]+)\")", re.sub(r"\s+", " ", md))
+    to = re.findall(r"`?(?:references/)?\b([\w-]+\.md)`?(?:,|'s)\s+(?:\*([A-Z][^*]+)\*|\"([A-Z][^\"]+)\")", re.sub(r"\s+", " ", md))
     return len(to), [(f, a or b) for f, a, b in to if (a or b).rstrip(",") not in heads.get(f, ())]
 
 
 led36 = [astray(read_text(os.path.join(SK, f))) for f in FILES if f.endswith(".md")]
-sent36 = [astray(x)[1] for x in ("see `rare-cases.md`, *Docker*", "see `references/session.md`,\n*Docker*", 'see `none.md`, "Docker"')]
+sent36 = [astray(x)[1] for x in ("see `rare-cases.md`, *Docker*", "SKILL.md's *Docker*", "see `references/session.md`,\n*Docker*", 'see `none.md`, "Docker"')]
 check("files: each pointer to a heading of another file leads to one that is there (BT36-H2)", sum(n for n, _ in led36) > 15 and not any(b for _, b in led36)
-      and sent36 == [[], [("session.md", "Docker")], [("none.md", "Docker")]], f"{led36} {sent36}")
+      and sent36 == [[], [("SKILL.md", "Docker")], [("session.md", "Docker")], [("none.md", "Docker")]], f"{led36} {sent36}")
 check("frontmatter: name, description <= 1024", front(fm, desc), f"description {len(desc)} characters")
 fm34 = '\nname: "break-test"\n'
 check("gate: another name, a long description and none are a FAIL (BT34-H3)", [front(*x) for x in ((fm34, "d"), ('\nname: "break-tests"\n', "d"), (fm34, "x" * 1025), (fm34, ""))] == [True, False, False, False])
@@ -2046,7 +2046,7 @@ for x in ("file", "dir", "hook"):
     got54 = shell("sh", "mkdir s54" + x + "; " + help108 + 'mkclone clone; echo "rc $?"; BASE_SHA=$HEAD_SHA; (cd "$S/clone" && echo z > z54 && git add z54 && git -c core.hooksPath=/dev/null -c user.name=U -c user.email=u@u -c commit.gpgsign=false commit -qm z); HEAD_SHA=$(git -C "$S/clone" rev-parse HEAD); ' + (hand54[0] if hand54 else "false") + '\necho "rc $?"',
                 env=dict(s31, S=os.path.join(d108, "s54" + x), CHECKOUT=os.path.join(d108, "co52"), FROM=os.path.join(d108, "co52"), HEAD_SHA=shell("sh", "git rev-parse HEAD", cwd=os.path.join(d108, "co52"))[1].strip(), GIT_TEMPLATE_DIR=os.path.join(t54, "t")), cwd=d108)[1] if len(lay) == 4 else ""
     out54.append(([l for l in got54.splitlines() if l.startswith("rc ")], [read_text(os.path.join(t54, "mine", f)) for f in ("exclude", "attributes", "post-commit")]))
-check("clones and the hand-off: a file or a directory of the user's that their git template links to is not written, and a linked hook of it does not reject a clone (R127-P1-F1, R127-P2-F1, R127-P3-F1, FB28-F1)", len(hand54) == 1 and out54 == [(["rc 0"] * 2, ["KEEP\n"] * 3)] * 3 and "--template=" in pin171.split("git clone -q ")[1], str(out54))
+check("clones and the hand-off: a file or a directory of the user's that their git template links to is not written, and a linked hook of it does not reject a clone (R127-P1-F1, R127-P2-F1, R127-P3-F1, FB28-F1)", len(hand54) == 1 and out54 == [(["rc 0"] * 2, ["KEEP\n"] * 3)] * 3 and "--template=" in pin171.split(" clone -q ")[1], str(out54))
 opts55 = """newhome && export JAVA_TOOL_OPTIONS=-Dfile.encoding=UTF-8 && echo "$_JAVA_OPTIONS" | sed "s#$HOME#HOME#"; ! command -v java > /dev/null || java -Duser.home=/z -XshowSettings:properties -version 2>&1 | sed -n "s#^ *user.home = $HOME#user.home = HOME#p" """
 out55 = [shell("sh", FRESH + opts55, env=dict({k: v for k, v in s31.items() if k not in ("JDK_JAVA_OPTIONS", "_JAVA_OPTIONS")}, **e), cwd=d108)[1].splitlines() for e in ({}, {"JDK_JAVA_OPTIONS": "-Duser.home=/x", "_JAVA_OPTIONS": "-Duser.home=/y"})]
 check("session layout: newhome holds against JVM options of the user's, and of a gate that sets JAVA_TOOL_OPTIONS itself (R127-P1-F2, R127-P2-F2, FB29-F1)", out55 == [a + (["user.home = HOME"] if shutil_which("java") else []) for a in (["-Duser.home='HOME'"], ["-Duser.home=/y -Duser.home='HOME'"])], str(out55))
@@ -2068,7 +2068,7 @@ for name57, edit57 in (("m.txt", "echo user >> m.txt"), ("n.txt", "echo user > n
         w57 = os.path.join(d108, f"w57-{name57}-{at57}")
         shell("sh", f"""mkdir '{w57}' && cd '{w57}' && git init -q -b main co && cd co && git config user.name U && git config user.email u@u && echo base > m.txt && echo base > d.txt && git add . && git commit -q -m 1 && mkdir ../s && git clone -q . ../s/p && echo theirs > way &&
 cd ../s/p && echo fix >> m.txt && rm d.txt && echo new > n.txt && mkdir way && echo w > way/w && git add -A && git diff --cached --binary HEAD > ../fix.patch; echo fix > ../msg.txt; echo 0 > ../cnt""", env=dict(os.environ, **OWNGIT), cwd=d108)
-        rc57, out57 = shell("sh", as_file(owned57[0], "as files 57") + "m.txt d.txt n.txt way/w", env=dict({k: v for k, v in s31.items() if k != "GIT_TEMPLATE_DIR"}, S=os.path.join(w57, "s"), CHECKOUT=os.path.join(w57, "co"), B="main", CNT=os.path.join(w57, "s", "cnt"),
+        rc57, out57 = shell("sh", as_file(owned57[0] + 'HEAD_SHA=$(git -C "$CHECKOUT" rev-parse HEAD)\n', "as files 57") + "m.txt d.txt n.txt way/w", env=dict({k: v for k, v in s31.items() if k != "GIT_TEMPLATE_DIR"}, S=os.path.join(w57, "s"), CHECKOUT=os.path.join(w57, "co"), B="main", CNT=os.path.join(w57, "s", "cnt"),
                             AT=str(at57), EDIT=f"cd '{w57}/co' && {edit57}", PATH=os.path.join(d108, "bin57") + ":" + os.environ.get("PATH", os.defpath), GIT_COMMITTER_NAME="U", GIT_COMMITTER_EMAIL="u@u", GIT_AUTHOR_NAME="U", GIT_AUTHOR_EMAIL="u@u"), cwd=w57)
         all57 = int(read_text(os.path.join(w57, "s", "cnt")))
         p57 = os.path.join(w57, "co", name57)
@@ -2091,7 +2091,7 @@ check("text: uv's variables hold for the commands of one job and no others, nor 
 w61 = os.path.join(d108, "w61")
 shell("sh", f"""mkdir '{w61}' && cd '{w61}' && git init -q -b main co && cd co && git config user.name U && git config user.email u@u && echo base > m.txt && echo base > e.txt && git add . && git commit -q -m 1 && mkdir ../s && git clone -q . ../s/p && echo theirs > way &&
 cd ../s/p && rm m.txt && mkdir -p m.txt/deep way && echo i > m.txt/deep/in && echo fix >> e.txt && echo w > way/w && git add -A && git diff --cached --binary HEAD > ../fix.patch; echo fix > ../msg.txt""", env=dict(os.environ, **OWNGIT), cwd=d108)
-out61 = shell("sh", (as_file(owned57[0], "as files 57") + "m.txt m.txt/deep/in e.txt way/w" if owned57 and pin57 else "false") + '\necho "rc $?"; git -C "$CHECKOUT" status --porcelain; cat "$CHECKOUT/way"', env=dict(s31, S=os.path.join(w61, "s"), CHECKOUT=os.path.join(w61, "co"), B="main", GIT_COMMITTER_NAME="U", GIT_COMMITTER_EMAIL="u@u", GIT_AUTHOR_NAME="U", GIT_AUTHOR_EMAIL="u@u"), cwd=w61)[1]
+out61 = shell("sh", (as_file(owned57[0] + 'HEAD_SHA=$(git -C "$CHECKOUT" rev-parse HEAD)\n', "as files 57") + "m.txt m.txt/deep/in e.txt way/w" if owned57 and pin57 else "false") + '\necho "rc $?"; git -C "$CHECKOUT" status --porcelain; cat "$CHECKOUT/way"', env=dict(s31, S=os.path.join(w61, "s"), CHECKOUT=os.path.join(w61, "co"), B="main", GIT_COMMITTER_NAME="U", GIT_COMMITTER_EMAIL="u@u", GIT_AUTHOR_NAME="U", GIT_AUTHOR_EMAIL="u@u"), cwd=w61)[1]
 check("the pinned branch: where git stops halfway a file whose place a directory took is back, and what is set aside goes into a new directory (R130-P2-F1)", re.findall("(?m)^(?:rc .*|theirs|[ MADRC?]{2} .*)$", out61) == ["rc 1", "?? way", "theirs"] and 'mktemp -d "$CHECKOUT/$f.break-test.XXXXXX"' in text["recipes"], out61)
 os.makedirs(os.path.join(d108, "s62", "tmp"))
 write_text(os.path.join(d108, "s62", "gate.sh"), "mkdir \"$HOME/kept\"; exit 3\n")
@@ -2687,19 +2687,30 @@ for x in ("awk", "cat", "chmod", "cksum", "cp", "cut", "date", "dirname", "find"
 e176 = {k: v for k, v in e171.items() if k not in ("S", "CHECKOUT", "HEAD_SHA", "BASE_SHA", "B", "FROM", "FIX")}  # nothing that an agent's own shell does not have
 e176.update(BT_DIR=os.path.join(d176, "s"), HOST171=os.path.join(d176, "host.git"), GONE171=os.path.join(d176, "gone"), BT_HOST=d176, BT_BRANCH="topic")
 def files(args, then, **kw):  # pin.sh start by sh, and then what the texts say, in a shell that has read the layout it filled in
-    return shell("sh", f"""sh {PIN171} start "$PWD/co" {args} > o 2>&1; echo "start $?"; grep -E '^(NOT TESTED|NO BASE|pin)' o; D=$(sed -n 's/^scratch   //p' o); . "$D/layout.sh"; {then}""", env=dict(e176, **kw), cwd=d176)[1]
+    return shell("sh", f"""sh {PIN171} start "$PWD/co" {args} > o 2>&1; echo "start $?"; grep -E '^(NOT TESTED|NO BASE|BEHIND|pin)' o; D=$(sed -n 's/^scratch   //p' o); . "$D/layout.sh"; {then}""", env=dict(e176, **kw), cwd=d176)[1]
 fix176 = """mkclone probe/clone && cd "$S/probe/clone" && echo 3 > sub/c && """ + (pin[0].replace("set -- scripts/x.mjs ", "set -- sub/c ") if pin else "false") + """cd "$CHECKOUT/.." && sh "$S/apply_fix.sh" sub/c; echo "no message $?"; echo "fix c" > "$S/msg.txt"; sh "$S/apply_fix.sh"; echo "no file $?"
 echo mine > co/b; git -C co add b; sh "$S/apply_fix.sh" sub/c; echo "applied $?"; git -C co log --format=%s -1; git -C co status --short; sh "$S/pin.sh" end; echo "end $?"; git -C co push -q origin topic; sh "$S/pin.sh" end; echo "end $?"; """
 hand176 = (hand54[0] if hand54 else "false") + """echo "hand-off $?"; ls "$S/review"; grep -c '^diff' "$S/review.diff"\n"""
 out176 = {"base": files("pr host.git 7", hand176 + """echo "from ${FROM#"$S/"}" """), "no host": files("pr host.git 7", hand176, BT_HOST="/nonexistent"), "fixed": files("branch host.git topic", fix176),
-          "ahead": files("pr host.git 7", """echo "$HEAD_SHA" """, HOST171=os.path.join(d176, "src")) if shell("sh", "git -C src update-ref refs/pull/7/head topic", cwd=d176)[0] == 0 else "",
+          "ahead": files("branch host.git topic", "true") if shell("sh", "cd co && git commit -q --no-verify -a -m mine", cwd=d176)[0] == 0 else "", "apart": files("branch host.git topic", "true") if shell("sh", "cd co && git commit -q --amend -m other && git reset -q --hard HEAD~1 && git commit -q --amend -m amended", cwd=d176)[0] == 0 else "",
+          "level": files("branch host.git topic", "true") if shell("sh", "cd co && git reset -q --hard origin/topic", cwd=d176)[0] == 0 else "",
           "no bash": files("", """command -v bash; mkclone c && git -C "$S/c" log -1 --format=%s; sh "$S/pin.sh" end""", PATH=os.path.join(d176, "nobash"))}
 check("the scripts as the files they are: a pull request whose base the checkout lacks is handed to the reviewer from the host's clone, and without a host it is said what is missing (BT36-H4)", out176["base"].splitlines() == ["start 0", "hand-off 0", "a", "b", "sub", "1", "from clone"]
       and "NO BASE: " in out176["no host"] and "start 0" in out176["no host"] and "NO HAND-OFF: " in out176["no host"] and "hand-off 1" in out176["no host"], f"{out176['base']!r} {out176['no host']!r}")
 said176 = [l for l in out176["fixed"].splitlines() if re.match(r"(no |applied|end|HEAD|fix c$|[MADR ?]{2} )", l)]
 check("the scripts as the files they are: a fix goes into the checkout by apply_fix.sh alone, beside what the user has staged, and stays the run's own once it is pushed (BT36-H5, BT36-H7)", said176 == ["no message 2", "no file 2", "applied 0", "fix c", "M  b", "HEAD UNCHANGED", "end 0", "HEAD UNCHANGED, but for the run's own 1 fix commits", "end 0"]
       and "NOT APPLIED: there is no patch in " in out176["fixed"] and "NOT APPLIED: name the files of the patch: " in out176["fixed"], out176["fixed"])  # the host's branch moves with the push alone
-check("pin.sh: commits of the checkout on top of the host's head are said, and it runs where there is no bash (BT36-H9)", "NOT TESTED: the checkout has 1 commits on top of this head." in out176["ahead"] and out176["no bash"].splitlines()[:1] + out176["no bash"].splitlines()[-2:] == ["start 0", "fix c", "HEAD UNCHANGED"], f"{out176['ahead']!r} {out176['no bash']!r}")
+check("pin.sh: commits of the checkout's own that the host's head lacks are said, on top of it or apart from it, and it runs where there is no bash (BT36-H9, BT37-H3)", all("NOT TESTED: the checkout has 1 commits of its own that this head lacks." in out176[x] for x in ("ahead", "apart")) and "NOT TESTED" not in out176["level"] and out176["no bash"].splitlines()[:1] + out176["no bash"].splitlines()[-2:] == ["start 0", "fix c", "HEAD UNCHANGED"], f"{out176['ahead']!r} {out176['apart']!r} {out176['level']!r} {out176['no bash']!r}")
+shell("sh", """git -C co fetch -q && cd src && git switch -q topic && git pull -q ../host.git topic && mkdir -p .githooks && printf '#!/bin/sh\necho ran >> "$MARK"\n' > .githooks/post-checkout && chmod +x .githooks/post-checkout && echo 5 > b && git add . && """ + GC + """ -m T3 && git push -q ../host.git topic
+mkdir ../hooks-home && cp "$HOME/.gitconfig" ../hooks-home/ && printf '[core]\n\thooksPath = .githooks\n' >> ../hooks-home/.gitconfig""", cwd=d176)
+m176 = os.path.join(d176, "marker")
+out179 = files("branch host.git topic", """mkclone probe/clone && cd "$S/probe/clone" && echo 9 > a && """ + (pin[0].replace("set -- scripts/x.mjs ", "set -- a ") if pin else "false") + """echo m > "$S/msg.txt"; git -C "$CHECKOUT" rev-parse topic; sh "$S/apply_fix.sh" a; echo "applied $?"; git -C "$CHECKOUT" rev-parse topic; ls -d "$S/clone" """,
+                HOME=os.path.join(d176, "hooks-home"), GIT_CONFIG_GLOBAL=os.path.join(d176, "hooks-home", ".gitconfig"), MARK=m176)
+shell("sh", "git clone -q -b topic host.git plain", env=dict(e176, GIT_CONFIG_GLOBAL=os.path.join(d176, "hooks-home", ".gitconfig"), MARK=m176 + " of a plain clone"), cwd=d176)  # the control: there it runs
+new179 = [files(a, "true", BT_BRANCH=b) for a, b in (("", "break-test/new"), ("branch host.git main", "break-test/new"), ("", "topic"))]  # a branch that is not there yet, and one at the head
+said179 = [l for l in out179.splitlines() if re.match(r"applied|[0-9a-f]{40}$", l)]
+check("pin.sh: a fix is not put on a branch that lacks the head under test, and the start says so (BT37-H2)", "BEHIND: the checkout's branch topic does not have this head" in out179 and "NOT APPLIED: the checkout's branch topic does not have the head under test" in out179 and len(said179) == 3 and said179[1] == "applied 2" and said179[0] == said179[2] and all("start 0" in x and "BEHIND" not in x for x in new179), f"{out179} {new179}")
+check("pin.sh: no hook of the project's runs at the start, where the user's git configuration names a directory of the tree for them (BT37-H1)", "/clone" in out179 and not os.path.exists(m176) and os.path.exists(m176 + " of a plain clone"), out179)
 NAME_RO = "pin.sh: a skill whose files are read-only gives a run that can be set up, by an ordinary user too (BT36-H8)"
 if not CHOWNS:
     check(NAME_RO, None, NOT_ROOT)
@@ -2723,9 +2734,9 @@ for x, s in (("nunit.xml", '<test-run><test-case result="Failed"/></test-run>'),
 sum176 = {x: run(["python3", "-I", os.path.join(SK, "scripts", "summarize.py"), x, "f", "ran"], cwd=os.path.join(d176, "r")) + tuple(read_text(os.path.join(d176, "r", y)).split() if os.path.exists(os.path.join(d176, "r", y)) else None for y in ("f", "ran"))
           for x in ("nunit.xml", "cut.xml", "none.json", "gone.xml", "**/TEST-*.xml", "[id].json")}
 check("summarize.py: a report that names no test, or none at all, is an error and writes nothing; several reports are read as one (BT36-H3)", all(sum176[x][0] == 1 and sum176[x][1].startswith("NO TEST in " + x) and sum176[x][2:] == (None, None) for x in ("nunit.xml", "cut.xml", "none.json", "gone.xml"))
-      and sum176["**/TEST-*.xml"] == (0, "2 1 1", ["B::two"], ["A::one", "B::two"]) and sum176["[id].json"][:2] == (0, "0 0 0") and sum176["[id].json"][2] == ["x.js", "(the", "file)"], str(sum176))
+      and run(["python3", "-I", os.path.join(SK, "scripts", "summarize.py"), "a", "b", "c", "d"], cwd=d176)[0] == 1 and sum176["**/TEST-*.xml"] == (0, "2 1 1", ["B::two"], ["A::one", "B::two"]) and sum176["[id].json"][:2] == (0, "0 0 0") and sum176["[id].json"][2] == ["x.js", "(the", "file)"], str(sum176))
 no36 = " ".join(read_text(os.path.join(SK, "SKILL.md")).split())
-check("text: without the box only what is the run's is ended, and the installers are asked first; a start asks once the build is mapped (BT36-H1, BT36-H2)", all(x in no36 for x in ("a new process is the run's where its working directory, `lsof -a -p PID -d cwd`, or its command line is under `$S`: end it by its id as soon as you have looked; any other can be the user's own: leave it",
+check("text: without the box only what is the run's is ended, and the installers are asked first; a start asks once the build is mapped (BT36-H1, BT36-H2)", all(x in no36 for x in ("a new process is the run's where its working directory (`lsof -a -p PID -d cwd`, or `readlink /proc/PID/cwd`) or its command line is under `$S`: end it by its id as soon as you have looked; any other can be the user's own: leave it",
       "an install only after each installer was asked where it writes (`references/rare-cases.md`, *The user's own places for installs and builds*)", "Then ask, in one message, all that *Decisions that are the user's* wants asked before the first run.")), "not in the text")
 skill174 = " ".join(open(os.path.join(SK, "SKILL.md"), encoding="utf-8").read().split())
 want174 = {x[:40]: x in skill174 for x in ("No size leaves out: the pinned commit, throwaway clones, the box or the user's yes, the control before a failure counts, the comparison by what failed *and* by what ran, the recheck of each fix, the kept script of each counterexample that was reproduced, the final gate in a new clone with an empty home directory, and the look at the user's checkout at the end.",
