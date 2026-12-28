@@ -17,15 +17,20 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OB
 S= CHECKOUT=; S="/path/to/scratch" CHECKOUT="/path/to/checkout"  # absolute paths, quoted; S a short one: a socket under
 # TMPDIR has about 100 characters; and not in your home: tools read the settings of every directory above a clone. Where
 # the pinning recipe made one, it is that one. Made with `mktemp -d /var/tmp/bt.XXXXXX`, it is closed to the machine's
-# other accounts, which a copied .env must be
+# other accounts, which a copied .env must be: a step that runs as one of them (su postgres) fails there for the probe's reason
 HEAD_SHA=FULL_COMMIT_ID B=break-test/YYYY-MM-DD  # the head under test (the pinned one, else the checkout's); the fix branch
 # (in the pinned-branch setup, the current branch)
 case $S,$CHECKOUT in /?*,/?*) [ -d "$CHECKOUT" ] ;; *) false ;; esac ||  # an unquoted space leaves both empty
   { echo "NO LAYOUT: S and CHECKOUT must be absolute paths, and CHECKOUT there: nothing was done" >&2; return 1 2> /dev/null || exit 1; }
-mkdir -p "$S/guard" && S=$(CDPATH= cd "$S" && pwd -P) && [ -O "$S" ] && [ -O "$S/guard" ] ||  # by its real path, as tools
+(umask 077; mkdir -p "$S/guard") && S=$(CDPATH= cd "$S" && pwd -P) && [ -O "$S" ] && [ -O "$S/guard" ] ||  # by its real path, as tools
   # name what is in it; and yours: another account could change the scripts there that you run
   { echo "NO LAYOUT: the scratch directory cannot be made, or is another account's" >&2; return 1 2> /dev/null || exit 1; }
 cor=$(CDPATH= cd "$CHECKOUT" && pwd -P); case $S/ in "$cor"/*) echo "NO LAYOUT: S is in the checkout" >&2; return 1 2> /dev/null || exit 1 ;; esac
+[ -e "$S/started" ] || {  # said once, before anything is in it
+  [ -z "$(find "$S" -prune \( -perm -001 -o -perm -010 \))" ] || echo "OPEN: other accounts can go into $S (its group's, or any): chmod 700 it before a .env, or a login, is copied there" >&2
+  up=$S; while [ -n "$up" ]; do up=${up%/*}; for vp in node_modules package.json .npmrc .yarnrc .yarnrc.yml .pnp.cjs .cargo go.work \
+    pyproject.toml pytest.ini tox.ini setup.cfg .eslintrc .eslintrc.json Directory.Build.props; do [ ! -e "$up/$vp" ] ||
+      echo "ABOVE THE CLONES: $up/$vp: their tools read it, whoever's it is: take another scratch directory (none is outside /: for one there, say in the report that a pass can rest on it)" >&2; done; done; }
 own() {  # own PATH: is it the run's, under $S, with its links and .. followed where it is a directory that is there
   case $1 in /*) ow=$(CDPATH= cd "$1" 2> /dev/null && pwd -P) || ow=$1 ;; *) return 1 ;; esac
   case $ow/ in */../*) return 1 ;; "$S"/*) ;; *) return 1 ;; esac
@@ -71,8 +76,10 @@ FIX= FROM=$CHECKOUT  # what clones are made from: "$S/clone", the host's clone, 
 export CI="${CI:-true}"  # as CI has it: without it vitest, for one, writes a missing snapshot and passes
 cn=$(printf %s "$S" | cksum); export COMPOSE_PROJECT_NAME="bt${cn%% *}"  # the run's own: with the name that the project's file
 # gives, a clone's `docker compose` would replace the containers that you have running
-export TURBO_CACHE=local:rw TURBO_API=http://127.0.0.1:1  # Turborepo stores what a probe built in the cache that your team
-# shares, with --force too; one that does not know the first (2.2 and before) gets no further than the second
+export TURBO_API=http://127.0.0.1:1 TURBO_TOKEN=none; unset TURBO_CACHE  # nothing answers there: Turborepo stores what a probe
+# built in the cache that your team shares, with --force too; and where a script names the server itself (--api), that token is
+# refused. One that gives a token too (--token) still writes there: ask before it runs. TURBO_CACHE=local:rw would do it all
+# from 2.3 on, but not beside --no-cache
 boxed() {  # boxed RUN, or boxed with a script on its input, for bash (for sh, where there is no bash), which has this file
   # read first. RUN can write in $S, /tmp, /var/tmp, /dev and /run, as root also the kernel's settings (/proc/sys, /sys),
   # and nowhere else: not in the checkout, not on your disks under /run/media, not in your tools, whatever they are set to. It has your home, but what it writes
@@ -98,12 +105,13 @@ boxed() {  # boxed RUN, or boxed with a script on its input, for bash (for sh, w
         find . -maxdepth 3 -type s 2> /dev/null | while IFS= read -r bx_d; do  # from here, under the layer: a service of yours that
           mount -c --bind "$bx_d" "$bx_h/$bx_d"; done; true ) ||  # listens in the home is reached at its own socket, not at a copy
         { bx_q=$bx_h bx_h=none; mount --rbind "$bx_q" "$bx_q" || bx_no "your home cannot be mounted"
-          echo "YOUR HOME IS READ-ONLY in the box: a run that writes there needs newhome" >&2; } ;; esac
+          echo "YOUR HOME IS READ-ONLY in the box (a disk is mounted in it, or no layer can be put over it): a run that writes there needs newhome" >&2; } ;; esac
     for bx_d in /tmp /var/tmp /dev/shm /run; do [ ! -d "$bx_d" ] || mount --rbind "$bx_d" "$bx_d" || bx_no "$bx_d cannot be mounted"; done
     case $BT_S/ in "$bx_h"/* | "$bx_q"/*) bx_d=y ;; /tmp/* | /var/tmp/* | /dev/shm/*) bx_d= ;; *) bx_d=y ;; esac  # one mount with /tmp: a rename works
     [ -z "$bx_d" ] || mount -c --rbind . "$BT_S" || bx_no "the scratch directory cannot be mounted"  # from here, not through the layer
     case $bx_c/ in "$BT_S"/*) bx_c=none ;; *) mount --bind "$bx_c" "$bx_c" || bx_no "the checkout cannot be mounted" ;; esac
-    bx_m=$(cat /proc/self/mountinfo) && printf "%s\n" "$bx_m" | { while read -r bx_n _ _ _ bx_p bx_o _; do bx_p=$(printf "%b" "$bx_p")
+    bx_m=$(cat /proc/self/mountinfo) && printf "%s\n" "$bx_m" | { while read -r bx_n _ _ _ bx_p bx_o bx_t; do bx_p=$(printf "%b" "$bx_p")
+      case " $bx_t" in *" - autofs "*) continue ;; esac; [ ! -p "$bx_p" ] || continue  # to look at one mounts a share, or waits
       [ -e "$bx_p" ] || continue  # hidden by a later mount, here and on the next line: it cannot be reached
       bx_v=$(sed -n "s/^mnt_id:[[:space:]]*//p" /proc/self/fdinfo/0 < "$bx_p") 2> /dev/null && [ "$bx_v" != "$bx_n" ] && continue
       case $bx_p/ in "$BT_S"/*) continue ;; "$bx_c"/ | "$bx_q"/* | /run/media/* | /run/host/* | /run/user/*/gvfs/* | /run/user/*/doc/*) ;;
@@ -117,7 +125,7 @@ boxed() {  # boxed RUN, or boxed with a script on its input, for bash (for sh, w
     cd "$bx_w" || bx_no "$bx_w is not there"
     bx_i=${BX_I#-r }; case $BX_I in -r*) set -- unshare -U --map-user="${bx_i% *}" --map-group="${bx_i#* }" -- "$@"
       unshare -U --map-user="${bx_i% *}" --map-group="${bx_i#* }" true 2> /dev/null || bx_no "this unshare gives no second user namespace" ;; esac
-    unset BX_I BT_C bx_w bx_c bx_h bx_q bx_o bx_d bx_m bx_i
+    unset BX_I BT_C bx_w bx_c bx_h bx_q bx_o bx_d bx_m bx_i bx_t
     "$@"; exit "$?"' boxed "$@" ) 9> "$S/home-layer/lock"  # the shell stays, as the first process, which takes in what the others
 }  # leave: as the last command, RUN would be that process itself where sh is bash
 endbox() {  # ends the box that is open, and all that is in it, once its process is seen to hold the lock: a number alone can
@@ -169,14 +177,14 @@ renewed() (  # names each file of the layer that has a refresh token, is newer t
   grep -rilE 'refresh[-_ ]?token' . 2> /dev/null | while IFS= read -r re_f; do
     [ ! "$re_f" -nt "$HOME/$re_f" ] || [ ! -f "$HOME/$re_f" ] || cmp -s "$re_f" "$HOME/$re_f" || echo "RENEWED IN THE BOX: $PWD/${re_f#./}"; done
 )
-undock() (  # removes what the run's own compose project has at Docker, and nothing else: what carries Compose's label for it, and
-  # the images named after it (an older builder gives them no label)
-  ud_p=bt${cn%% *} ud_r=0; ud_l=label=com.docker.compose.project=$ud_p
+undock() (  # undock [SUFFIX]: removes what the run's own compose project has at Docker, and nothing else: what carries Compose's
+  # label for it, and the images named after it (an older builder gives them no label, and Compose 1 joins the names with _)
+  ud_p=bt${cn%% *}${1-} ud_r=0; ud_l=label=com.docker.compose.project=$ud_p
   docker ps -q > /dev/null || exit
   for ud_i in $(docker ps -aq --filter "$ud_l"); do docker rm -fv "$ud_i" > /dev/null || ud_r=1; done
   for ud_k in network volume; do
     for ud_i in $(docker "$ud_k" ls -q --filter "$ud_l"); do docker "$ud_k" rm "$ud_i" > /dev/null || ud_r=1; done; done
-  for ud_i in $(for ud_f in "$ud_l" "reference=$ud_p-*"; do
+  for ud_i in $(for ud_f in "$ud_l" "reference=$ud_p-*" "reference=${ud_p}_*"; do
       docker image ls --filter dangling=false --filter "$ud_f" --format '{{.Repository}}:{{.Tag}}'; done | sort -u); do
     docker image rm "$ud_i" > /dev/null || ud_r=1; done
   exit "$ud_r"
@@ -211,8 +219,11 @@ leadsout() (  # leadsout DIR: names each link in a clone, its hooks included, th
   cd "$1" && top=$(pwd -P && echo x) && top=${top%?x} &&
   find . \( -path './.git/*' ! -path './.git/hooks*' \) -prune -o -type l -exec sh -c 'top=$1 bad=0; shift
     for l; do
-      to=$({ readlink -m -- "$l" 2> /dev/null || readlink -f -- "$l"; } && echo x) &&  # -m: what is not built yet too
-        to=${to%?x} || to="(cannot be followed)"
+      to=$({ readlink -m -- "$l" 2> /dev/null || readlink -f -- "$l" 2> /dev/null; } && echo x) &&  # -m: what is not built yet too
+        to=${to%?x} || {  # macOS has no -m, and its -f stops at what is not there: the last directory that is, and the rest
+        to=$(readlink -- "$l" && echo x); to=${to%?x}; case $to in /*) ;; *) to=${l%/*}/$to ;; esac; r=
+        while [ ! -d "$to/" ] && [ -n "$to" ]; do r=/${to##*/}$r; case $to in */*) to=${to%/*} ;; *) to= ;; esac; done
+        case $r/ in */../*) to="(cannot be followed)" ;; *) to=$(CDPATH= cd -P -- "$to/" && pwd -P)$r || to="(cannot be followed)" ;; esac; }
       case $to in "$top" | "$top"/*) ;; *) printf "LEADS OUT: %s -> %s\n" "$l" "$to" >&2; bad=1 ;; esac
     done; exit "$bad"' sh "$top" {} +
 )
@@ -230,6 +241,7 @@ mkclone() {  # mkclone NAME [git clone's options]: a clone of $FROM at $S/NAME, 
   mk_n=${1:?mkclone needs a name}; shift
   mk_d=$S/${mk_n%/*}  # what must not be there yet: the clone, or the directory for it to be alone in
   { [ ! -e "$mk_d" ] && [ ! -L "$mk_d" ]; } || { echo "NO CLONE: $mk_d is there already, checked or not: remove it first, unless it holds commits not handed over" >&2; return 1; }
+  [ -z "$(git -C "$FROM" config --get-regexp "^remote\..*\.promisor$")" ] || echo "PARTIAL: $FROM has not every older file: what reads the history stops in $S/$mk_n. A whole clone of the host's, as FROM, has them" >&2
   git -c core.hooksPath=/dev/null clone -q --origin origin --no-checkout --no-hardlinks --dissociate \
     --template="$S/git-template" "$@" "$FROM" "$S/$mk_n" &&  # not your template: CI has none, and a link in it leads to you
     { git -C "$S/$mk_n" cat-file -e "$HEAD_SHA^{commit}" 2> /dev/null ||  # a head no branch there leads to
@@ -301,7 +313,9 @@ Docker still has its build cache and the images it fetched, and in the offline p
 
 After each run with Docker, outside the box, `undock` removes what the run's own compose project has there, an image that
 the next clone would take for its own too, and nothing else. What else a run made there (`docker run`, `docker build`, a
-project of another name) is removed by its id, once the user has seen it: the next clone would run its images. An empty home
+project of another name, an `image` with a name of its own that an older builder made) is removed by its id, once the user
+has seen it: the next clone would run its images. A gate that starts two projects gives the second a name of its own,
+`COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME}b` for that step, and has `undock b` too. An empty home
 has none of the user's Docker contexts, so before `newhome`:
 `export DOCKER_HOST="$(docker context inspect -f '{{.Endpoints.docker.Host}}')"`.
 
@@ -336,12 +350,12 @@ a disposable machine that holds nothing of theirs, `export BT_BOX=agreed` in eac
 script run; without it nothing is run in a clone, and the report says so. `boxed` only starts RUN then: it neither ends what a
 run leaves nor keeps two runs apart. Section 2 of SKILL.md says what a run without a containment needs.
 
-Each clone gets its own install, with its cache under `$S` (`npm_config_cache="$S/npm-cache" npm ci` in the clone). The first run linked the checkout's `node_modules` into a clone instead; a link lets a probe or an install script write into the user's checkout, and lets a clean-checkout probe pass on the checkout's state, so it is not used. A project that installs into a Python environment gets one for each clone, made in it (`python3 -m venv .venv`, before Poetry's first install too; with conda, unset `PIP_REQUIRE_VIRTUALENV` for it), never yours.
+Each clone gets its own install, with its cache under `$S` (`npm_config_cache="$S/npm-cache" npm ci` in the clone). The first run linked the checkout's `node_modules` into a clone instead; a link lets a probe or an install script write into the user's checkout, and lets a clean-checkout probe pass on the checkout's state, so it is not used. A project that installs into a Python environment gets one for each clone, made in it (`python3 -m venv .venv && echo '*' > .venv/.gitignore`, which keeps it out of `git status` as Python 3.13 does itself, before Poetry's first install too; with conda, unset `PIP_REQUIRE_VIRTUALENV` for it), never yours.
 
 A build directory that your Cargo configuration gives to all your checkouts (`build.target-dir`, `build.build-dir`) does
 what the variables that `layout.sh` unsets do: a broken head's tests pass on another clone's build, and your own next
 build runs a clone's code. So in each clone of a Cargo project, before its first build, `cargo metadata --no-deps
---format-version 1` must name a `target_directory`, and a `build_directory` where it names one, inside the clone. Where
+--format-version 1`, in the directory where the gate runs cargo, must name a `target_directory`, and a `build_directory` where it names one, inside the clone. Where
 one is outside, export `CARGO_TARGET_DIR` and `CARGO_BUILD_BUILD_DIR`, both as `target` in the `workspace_root` that it
 names, in every shell that works on that clone, after `layout.sh`. Any other variable of yours that gives all your
 checkouts one place for an install or a build (`env | grep '=/'`) is unset there too, and so is any that leads into the
@@ -356,7 +370,10 @@ the project is to have, the clone's environment is made with it (`uv venv --pyth
 is the answer of a bare `pip` where the clone's environment has none, as uv's have not (`uv venv --seed`, or `uv pip`).
 A step that names your place by its path
 (`/target/debug/app`) runs what is in yours, and passes on it: search the gate's commands and scripts for each path that
-`UNSET` or `cargo metadata` named, and report such a step as not run.
+`UNSET` or `cargo metadata` named, and report such a step as not run. So too one that names the checkout by its own full path,
+as projects that live in a container do (`/app/...`): before anything is installed there,
+`git -C "$S/probe/clone" grep --no-index -nIwF -e "$CHECKOUT" -e "-I$CHECKOUT" -e "-L$CHECKOUT" -e "-C$CHECKOUT"` finds
+it, in a copied `.env` and in submodules too, but not one spelled `~/...` or through a link; `./app/...` is listed as well.
 
 `layout.sh` looks at variables and PATH, not at what your tools' own configuration says (`uv.toml`, `pip.conf`,
 `.yarnrc`). In the box, an install that would go to yours stops, or, where that is in your home, goes to `$S/home-layer`. Without it, ask each installer that the gate calls where
@@ -465,7 +482,7 @@ program that asks the account for its home (ssh, for one; not a JVM, which `newh
 on its standard error, `Picked up ...`: a test that fails on that line, or because it sets `user.home` itself, fails for
 the probe's reason); a project that names a place itself
 (`-Dmaven.repo.local`, or an `_JAVA_OPTIONS` of its own); a toolchain that installs beside itself, whatever the home is (`gem install`; npm's go to `.local` in the new home):
-give it a place in the ( ), `export GEM_HOME="$HOME/.gem" PATH="$HOME/.gem/bin:$PATH"`; and a variable that names a place for installs, downloads or
+give it a place in the ( ), `export GEM_HOME="$HOME/.gem" PATH="$HOME/.gem/bin:$PATH"; unset GEM_PATH` (Ruby's own directory is read all the same, as `rake` and `minitest` are in it: a gem that you installed there would do for the clone's, and `gem list` shows it); and a variable that names a place for installs, downloads or
 builds, other than Go's, Cargo's, Gradle's, npm's and pnpm's, which `newhome` sees to (`env | grep '=/'` shows them). Unset such a variable
 or option in the ( ); where no step of the gate installs or builds there, it is enough to say in the report that a pass can rest on
 what is there. The `ls` shows what the run kept in the new home (`.m2`,
@@ -535,7 +552,8 @@ step() { name=$1; shift; say "### $name: $*"
 must() { step "$@"; [ "$rc" = 0 ] || { say "### $1 failed: NOTHING AFTER IT WAS RUN"; say "### gate rc=1"; exit 1; }; }
 # for a step that starts a service of the run's own, and fails where that is not up: the tests would go to one of the user's.
 # Just before it, `must free5432 free 5432`, with its port: a start script can take a service that is up already for its own
-free() { command -v bash && ! bash -c "exec 3<> /dev/tcp/localhost/$1"; }
+free() { command -v bash > /dev/null || { echo "no bash here: nobody has looked at port $1" >&2; return 1; }
+  ! bash -c "exec 3<> /dev/tcp/localhost/$1"; }
 if h=$(git rev-parse HEAD) && st=$(git status --porcelain); then
   say "### commit $h, $(printf '%s' "$st" | grep -c .) files changed, in $PWD"
 else GATE=1; say "### commit and changed files NOT KNOWN: git cannot read the clone, in $PWD"; fi
@@ -664,7 +682,7 @@ fresh && ( newhome || exit 2  # a download that an earlier run kept would hide h
 unshare -rn bash -c "python3 $S/lo-up.py || exit 2
   command -v curl >/dev/null || { echo 'NOT PERFORMED: no curl for the control'; exit 2; }
   if curl -sS --max-time 5 https://registry.npmjs.org/ >/dev/null 2>&1; then echo 'NOT PERFORMED: the network is reachable'; exit 2; fi
-  echo offline; node scripts/prepare-fetchproof.mjs && npx vitest run --reporter=json --outputFile=$TMPDIR/offline.json" )
+  echo offline: the report goes to $TMPDIR/offline.json; node scripts/prepare-fetchproof.mjs && npx vitest run --reporter=json --outputFile=$TMPDIR/offline.json" )
 ```
 
 For an ordinary user these tests run as root of a namespace, who may read a file of mode 000, and whom a test can skip: run
@@ -761,10 +779,10 @@ else echo "NOT APPLIED: not your checkout, not on $B, or one of these files is c
 ```
 
 Commit the fix in the clone too, so that the next patch holds the next fix alone: `git -C "$S/probe/clone" -c
-core.hooksPath=/dev/null -c user.name=probe -c user.email=probe@localhost commit -q -F "$S/msg.txt"`. To undo a fix,
+core.hooksPath=/dev/null -c commit.gpgsign=false -c user.name=probe -c user.email=probe@localhost commit -q -F "$S/msg.txt"`. To undo a fix,
 make its reverse the patch, `git -C "$CHECKOUT" diff-tree -p -R --binary --no-ext-diff COMMIT^ COMMIT > "$S/fix.patch"`,
 with its files in the `set` line and a message of its own, and run the second block again; undo it in the clone too,
-with `git -C "$S/probe/clone" -c core.hooksPath=/dev/null -c user.name=probe -c user.email=probe@localhost revert
+with `git -C "$S/probe/clone" -c core.hooksPath=/dev/null -c commit.gpgsign=false -c user.name=probe -c user.email=probe@localhost revert
 --no-edit` of its commit there, so that the next fix is verified on what the branch has. Say in the report that the
 user's hooks did not run on these commits, and that they are not signed.
 
@@ -841,7 +859,8 @@ did not start through the venv's interpreter. Each process that loads
 the shim writes one line, with the arguments it was started with (`sys.orig_argv`):
 
 ```python
-# $S/no_waitid.py: the process APIs Python on macOS lacks (installed into the venv as _bt_shim.py)
+# $S/no_waitid.py: the process APIs Python on macOS lacks (installed into the venv as _bt_shim.py). From 3.13 on it has
+# os.waitid there: take (os, "waitid") out of REMOVE for a project that needs 3.13 or later
 import json, os, signal, sys
 REMOVE = ((os, "waitid"), (os, "pidfd_open"), (signal, "pidfd_send_signal"))
 for module, name in REMOVE:
@@ -993,10 +1012,26 @@ of its own: it is covered when its parent's start is listed.
 # $S/recorder.py: installed into a venv as _bt_shim.py (shim_venv); records, never sends a nonzero signal
 import errno, json, operator, os, signal, sys, time
 LOG = os.environ.get("SIGNAL_LOG") or open(os.path.join(sys.prefix, "LOGPATH")).read().strip()
+_fstat, _open, _write, _close, _getpid, _time = os.fstat, os.open, os.write, os.close, os.getpid, time.time  # kept: a test
+# can put a stand-in in the place of any of them while the code signals
 try:
-    _fd = os.open(LOG, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)    # opened once, one write per line
+    _fd = os.open(LOG, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)    # one write per line
+    _id = _fstat(_fd)[1:3]
 except OSError:
-    _fd = None                         # every line is then reported lost; the wrappers are installed all the same
+    _fd = _id = None                   # every line is then reported lost; the wrappers are installed all the same
+def _logfd():                          # code that closes every descriptor can have given that number to a file of its own
+    global _fd
+    try:
+        if _fstat(_fd)[1:3] == _id:
+            return _fd
+    except (OSError, TypeError):
+        pass
+    fd = _open(LOG, os.O_WRONLY | os.O_APPEND)
+    if _fstat(fd)[1:3] != _id:
+        _close(fd)
+        raise OSError("the log is another file now")
+    _fd = fd
+    return fd
 _waitid = getattr(os, "waitid", None)  # taken before any shim removes it
 def _negative_killpg():                # what this libc does with killpg(-id): found once, before any wrapper
     try:
@@ -1006,19 +1041,19 @@ def _negative_killpg():                # what this libc does with killpg(-id): f
         return "invalid" if e.errno == errno.EINVAL else "unresolved"
 NEGATIVE_KILLPG = _negative_killpg()
 def _log(row):                         # never raises and holds no lock: a lost line is reported, not passed on
-    line = (json.dumps({"pid": os.getpid(), **row}) + "\n").encode()
     try:
-        if os.write(_fd, line) == len(line):
+        line = (json.dumps({"pid": _getpid(), **row}) + "\n").encode()
+        if _write(_logfd(), line) == len(line):
             return
         problem = "a short write"
     except Exception as e:
         problem = repr(e)
     try:
-        os.close(os.open(LOG + ".incomplete", os.O_WRONLY | os.O_CREAT, 0o644))
+        _close(_open(LOG + ".incomplete", os.O_WRONLY | os.O_CREAT, 0o644))
     except Exception:
         pass
     try:
-        os.write(2, f"signal recorder: a line was lost ({problem})\n".encode())
+        _write(2, f"signal recorder: a line was lost ({problem})\n".encode())
     except Exception:
         pass
 def _child_state(pid):                 # one pid, as the sender's child, without reaping; None where waitid is missing
@@ -1063,7 +1098,7 @@ def _group_members(pgid):              # processes this /proc shows in group pgi
     return rows
 def _wrap(real, mechanism):
     def call(target, sig, *rest, **kw):
-        row = {"t": time.time(), "mechanism": mechanism, "target": None, "signal": None, "outcome": "not sent"}
+        row = {"t": _time(), "mechanism": mechanism, "target": None, "signal": None, "outcome": "not sent"}
         f, where = sys._getframe(1), []
         while f is not None and len(where) < 4:
             where.append(f"{os.path.basename(f.f_code.co_filename)}:{f.f_lineno}"); f = f.f_back
@@ -1138,7 +1173,7 @@ StepenkoAnatoli/SkillsMDs pull request #8.
 the history, so later commit messages (which can name the very defects the review should find) do not come along.
 
 ```sh
-set -- .  # then one ':(exclude)DIR' for each directory that keeps counterexamples or earlier break-test reports, as in
+set -- .  # then one ':(exclude)DIR' for each directory that keeps counterexamples, earlier break-test reports or their Fetchproof projects:
 # set -- . ':(exclude)research/break-tests'
 C=$S/clone; [ -d "$C" ] || C=$CHECKOUT  # the host's clone of the pinning recipe, else the checkout: it is only read
 : "${BASE_SHA:=$(sed -n 's/^base //p' "$S/provenance.txt")}"  # the pinned base; where none was pinned, set BASE_SHA first
@@ -1148,8 +1183,8 @@ git -c core.hooksPath=/dev/null clone -q --bare --template= --no-hardlinks "$C" 
   mkdir "$S/review" && git --git-dir="$S/review.git" archive --format=tar -o "$S/review.tar" "$HEAD_SHA" "$@" &&
   env -u TAR_OPTIONS tar -xf "$S/review.tar" -C "$S/review" &&
   from=$(git -C "$C" merge-base "$BASE_SHA" "$HEAD_SHA") &&  # not the base itself: what it gained since is not the change's
-  git -C "$C" diff --no-ext-diff --no-textconv --no-color "$from" "$HEAD_SHA" -- "$@" > "$S/review.diff" ||
-  { echo "NO HAND-OFF: the snapshot or the diff is incomplete" >&2; false; }
+  git -C "$C" diff --no-ext-diff --no-textconv --no-color "$from" "$HEAD_SHA" -- "$@" > "$S/review.diff" && [ -s "$S/review.diff" ] ||  # empty: the base is the head, or the change is left out
+  { echo "NO HAND-OFF: the snapshot or the diff is incomplete, or the diff is empty" >&2; false; }
 ```
 
 A tree that keeps the earlier runs' counterexamples names every earlier defect in their inventory, and a reviewer who
@@ -1185,10 +1220,10 @@ import errno, multiprocessing, os, threading, unittest
 from unittest import mock
 import cache                                          # the module under test
 
-def pin_during_eviction(conn):
-    """Runs in a child process. The eviction is paused after its check, a pin is made, then the eviction is released.
-    The child sends what happened and ends itself inside the patches, so no thread of it ever runs unpatched."""
-    checked, go, settled = threading.Event(), threading.Event(), threading.Event()
+def pin_during_eviction(conn, at):
+    """Runs in a child process. The eviction is paused after its check, or at its removal (a lock given back between the two
+    lets a pin in there alone); a pin is made, then the eviction is released. The child sends what happened and ends itself inside the patches, so no thread of it ever runs unpatched."""
+    checked, go, settled, pinned = (threading.Event() for _ in range(4))
     events, errors, setup = [], [], None
     real_check, real_pin = cache.entry_unused, cache.pin
     real_lock = getattr(cache, "_lock", None)    # the lock the code may hold across check and act, if any
@@ -1202,13 +1237,20 @@ def pin_during_eviction(conn):
         def __exit__(self, *exc):
             if real_lock is not None:
                 real_lock.release()
-    def check(*a):                                # the real check, then a pause before the action
-        ok = real_check(*a); checked.set()
-        if not go.wait(5):
-            raise TimeoutError("the test never released the action")
+            if "pin blocked" in events and threading.current_thread().name != "pin":
+                pinned.wait(2)                    # the pin that waits for it comes next, not this thread again
+    def pause(here):
+        if here == at:
+            checked.set()
+            if not go.wait(5):
+                raise TimeoutError("the test never released the action")
+    def check(*a):
+        ok = real_check(*a); pause("check")
         return ok
+    def remove(path):
+        pause("removal"); events.append("removed")
     def pin(key):
-        real_pin(key); events.append("pinned"); settled.set()
+        real_pin(key); events.append("pinned"); settled.set(); pinned.set()
     def run(fn, *args):                           # a thread's exception is kept for the test, not only printed
         try:
             fn(*args)
@@ -1218,11 +1260,11 @@ def pin_during_eviction(conn):
     r = threading.Thread(target=run, args=(pin, "k"), name="pin")
     with mock.patch.object(cache, "entry_unused", check), \
          mock.patch.object(cache, "_lock", SeenLock(), create=True), \
-         mock.patch.object(cache.os, "remove", lambda path: events.append("removed")):
+         mock.patch.object(cache.os, "remove", remove):
         try:
             t.start()
             if not checked.wait(5):
-                setup = "the eviction never reached its check"
+                setup = "the eviction never reached its " + at
             else:
                 r.start()
                 # Release the action only once the pin has either finished or found the lock taken. Both are events
@@ -1247,27 +1289,33 @@ class Contract(unittest.TestCase):
                 cache.lookup("k")
 
     def test_no_removal_after_the_entry_is_pinned(self):    # failure 2: the interleaving is established, not hoped for
-        ctx = multiprocessing.get_context("fork")  # the child starts from this process, which has no other thread
-        recv, send = ctx.Pipe(duplex=False)
-        child = ctx.Process(target=pin_during_eviction, args=(send,))
-        child.start()
-        try:
-            self.assertTrue(recv.poll(30), "the scenario did not report")
-            got = recv.recv()
-        finally:
-            child.kill(); child.join()            # whatever still runs in it ends now, never unpatched
-        self.assertIsNone(got["setup"], got["setup"])
-        self.assertEqual(got["alive"], [], "a thread did not finish")
-        self.assertEqual(got["errors"], [], "a thread raised")
-        events = got["events"]
-        self.assertIn("removed", events, "the eviction under test never removed anything")
-        self.assertIn("pinned", events, "the pin never happened")
-        self.assertLess(events.index("removed"), events.index("pinned"), "removed after the entry was pinned")
+        for at in ("check", "removal"):
+            with self.subTest(paused_at=at):
+                ctx = multiprocessing.get_context("fork")  # the child starts from this process, which has no other thread
+                recv, send = ctx.Pipe(duplex=False)
+                child = ctx.Process(target=pin_during_eviction, args=(send, at))
+                child.start()
+                try:
+                    self.assertTrue(recv.poll(30), "the scenario did not report")
+                    got = recv.recv()
+                finally:
+                    child.kill(); child.join()            # whatever still runs in it ends now, never unpatched
+                self.assertIsNone(got["setup"], got["setup"])
+                self.assertEqual(got["alive"], [], "a thread did not finish")
+                self.assertEqual(got["errors"], [], "a thread raised")
+                events = got["events"]
+                self.assertIn("pinned", events, "the pin never happened")
+                if at == "removal" or "removed" in events:  # code that checks again under its lock sees a pin made after the check
+                    self.assertIn("removed", events, "the eviction under test never removed anything")
+                    self.assertLess(events.index("removed"), events.index("pinned"), "removed after the entry was pinned")
 ```
 
 The seam is the lock: a test that cannot see the lock the code uses has no event for "blocked", and must say the
-interleaving was not established rather than pass. The test passes only when both threads finished without an
-exception, the removal it is about happened, and it came before the pin; a probe whose operation never ran cannot pass.
+interleaving was not established rather than pass. The eviction is stopped twice, in a run each: after its check, and at
+its removal. The first shows a pin that comes between the two, where the lock is given back there too; the second, a removal that holds
+no lock. The test
+passes only when both threads finished without an exception, the removal happened when it was stopped there, and it never
+came after the pin; a probe whose operation never ran cannot pass.
 The scenario runs in a forked child process, which sends its result and ends with `os._exit` while still inside the
 patches. A thread that outlives its bounded join therefore never runs against the restored functions: it ends with the
 child. The parent kills the child in a `finally`, also when it never reports. When a setup step fails, the child

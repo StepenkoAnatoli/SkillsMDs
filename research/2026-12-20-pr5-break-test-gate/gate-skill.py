@@ -3,7 +3,7 @@
 # compared with what the text says it prints. Each check prints "CHECK <name>: PASS|FAIL|NOT PROBED <detail>"; the last
 # line is "GATE: <passed> PASS, <failed> FAIL, <n> NOT PROBED, <run> run". Exit 1 on any FAIL. The recipes' python3 is
 # the first on PATH; the validator runs under /usr/bin/python3 (it needs yaml). BT_VALIDATE names the validator.
-import ast, hashlib, itertools, json, math, os, pwd, re, shlex, socket, subprocess, sys, tarfile, tempfile, time, zipfile
+import ast, hashlib, itertools, json, math, os, pwd, re, shlex, signal, socket, subprocess, sys, tarfile, tempfile, time, zipfile
 import shutil
 from shutil import which as shutil_which
 
@@ -56,6 +56,17 @@ def crashed(kind, value, tb):  # R73-F1, the class: any error the gate did not e
 
 
 sys.excepthook = crashed
+
+
+def ended(signum, frame):  # BT34-H1: ended from outside (a time limit, Ctrl-C): as an error is, so what is open is closed and
+    signal.signal(signum, signal.SIG_IGN)  # the command that runs ends with it
+    raise KeyboardInterrupt(f"signal {signum}")
+
+for _sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+    if signal.getsignal(_sig) != signal.SIG_IGN:  # as nohup leaves it
+        signal.signal(_sig, ended)
+
+
 os.environ.setdefault("PATH", os.defpath)  # R71-F1: started with no PATH at all (env -i), the search path a shell uses
 TREE, WORK = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
 SK = os.path.join(TREE, "break-test-20261006T054659Z-1-001", "break-test")
@@ -63,16 +74,29 @@ RECIPES = os.path.join(SK, "references", "probe-recipes.md")
 VALIDATE = os.environ.get("BT_VALIDATE", "quick_validate.py")
 BASE = os.environ.get("BT_BASE", "d8df47c4b4813d6de68cfd7f8154519715e0b209")
 SYSADMIN = bool(int([l for l in open("/proc/self/status") if l.startswith("CapEff:")][0].split()[1], 16) >> 21 & 1)
-ROOT = os.geteuid() == 0 and SYSADMIN  # as most containers have it, root cannot make a namespace
-NOT_ROOT = "not root" if os.geteuid() else "root without CAP_SYS_ADMIN"
+CHOWNS = os.geteuid() == 0 and sum(int(l.split()[2]) for l in open("/proc/self/uid_map")) > 65535  # not in a user namespace of one id
+
+
+def mounts():  # BT34-H8: asked of the host: a user namespace, or a policy, can refuse what the capability allows
+    try:
+        return subprocess.run(["unshare", "-m", "mount", "--bind", "/tmp", "/tmp"], capture_output=True, stdin=subprocess.DEVNULL).returncode == 0
+    except OSError:
+        return False
+
+
+MOUNTS = os.geteuid() == 0 and mounts()
+ROOT = CHOWNS and SYSADMIN and MOUNTS  # as most containers have it, root cannot make a namespace
+NOT_ROOT = "not root" if os.geteuid() else "root without CAP_SYS_ADMIN" if not SYSADMIN else "root, but in a user namespace or kept from mounting"
 NNP0 = [l for l in open("/proc/self/status") if l.startswith("NoNewPrivs:")][0].split()[1] == "1"  # R84-F3: inherited
 os.makedirs(WORK, exist_ok=True)
+CALLERS = dict(os.environ)  # for the validator alone, which only reads: its yaml can be in the caller's home (BT34-H6)
 for k in [k for k in os.environ if k.startswith("GIT_")] + ["XDG_CONFIG_HOME", "SNAP"]:
     os.environ.pop(k, None)  # break test 31: a git location or setting of the caller's would send the fixtures' commits and settings there
+os.environ["GIT_CONFIG_NOSYSTEM"] = "1"  # nor the machine's (BT34-H4)
 os.environ["HOME"] = os.path.join(WORK, "gate-home")  # and a recipe that fails to make its empty home would write in theirs
 os.makedirs(os.environ["HOME"], exist_ok=True)
 with open(os.path.join(os.environ["HOME"], ".gitconfig"), "w", encoding="utf-8", errors="surrogateescape") as f:
-    f.write("[safe]\n\tdirectory = " + TREE.replace("\\", "\\\\").replace('"', '\\"') + "\n")
+    f.write("[safe]\n" + "".join("\tdirectory = " + d.replace("\\", "\\\\").replace('"', '\\"') + "\n" for d in dict.fromkeys((TREE, os.path.realpath(TREE)))))
 
 
 def own_cgroup():  # BT8-H1: the cgroup run-contained.sh runs this gate in (its BT_IN_CGROUP, any name, v1 or v2),
@@ -145,9 +169,17 @@ def run(argv, env=None, cwd=None, timeout=90):
                 check("gate: a command that timed out left nothing running", False, f"{argv[:3]}: pids {left}")
                 finish(" (stopped: a timed-out command left processes)")
         return 124, "timed out"
+    except BaseException:  # ended from outside
+        try:
+            os.killpg(p.pid, 9)
+        except ProcessLookupError:
+            pass
+        raise
 
 
 def shell(sh, script, env=None, cwd=None):
+    if env and "BT_OPEN_S" not in env and os.path.isdir(env.get("S") or "") and os.path.realpath(env["S"]).startswith(os.path.realpath(WORK) + "/"):
+        os.chmod(env["S"], 0o700)  # a scratch directory as mktemp -d makes it: layout.sh names one that others can enter
     return run([sh, "-c", script], env=env, cwd=cwd)
 
 
@@ -169,14 +201,25 @@ def envw(**kw):
 # --- the skill's form
 text = {n: open(os.path.join(SK, *n.split("/")), encoding="utf-8").read()
         for n in ("SKILL.md", "references/probe-recipes.md", "references/fetchproof.md")}
-rc, out = run(["/usr/bin/python3", VALIDATE, SK])
+rc, out = run(["/usr/bin/python3", VALIDATE, SK], env=CALLERS)
 check("validator", rc == 0 and "Skill is valid!" in out, out.splitlines()[-1] if out else "")
 fm = text["SKILL.md"].split("---")[1]
 desc = re.search(r"^description:\s*(.*)$", fm, re.M).group(1).strip().strip('"')
 rc, base_skill = run(["git", "-C", TREE, "show", f"{BASE}:break-test-20261006T054659Z-1-001/break-test/SKILL.md"])
-check("frontmatter: name, description <= 1024, unchanged from the base",
-      re.search(r'^name: "break-test"$', fm, re.M) is not None and len(desc) <= 1024
-      and base_skill.split("---")[1] == fm if rc == 0 else None, f"description {len(desc)} characters" if rc == 0 else f"the base {BASE[:7]} is not in this clone (a shallow one?): BT_BASE names another")
+
+def front(fm, desc, rc, base):  # BT34-H3: the name and the length are judged without the base too
+    if re.search(r'^name: "break-test"$', fm, re.M) is None or len(desc) > 1024:
+        return False
+    return None if rc else base.split("---")[1] == fm
+
+
+check("frontmatter: name, description <= 1024, unchanged from the base", front(fm, desc, rc, base_skill), f"description {len(desc)} characters" if rc == 0 else
+      f"not compared with the base {BASE[:7]} (a shallow clone may lack it; BT_BASE names another): {base_skill[-200:]!r}")
+fm34 = '\nname: "break-test"\n'
+check("gate: the frontmatter's name and length are judged where the base is not there (BT34-H3)", [front(f, d, c, b) for f, d, c, b in ((fm34, "d", 0, "---" + fm34 + "---"), (fm34, "d", 0, "---x---"), (fm34, "d", 128, ""),
+      ('\nname: "break-tests"\n', "d", 128, ""), (fm34, "x" * 1025, 128, ""))] == [True, False, None, False, False])
+
+
 def lf_only(path):  # R56-F2: the bytes, not text, which universal newlines turn from CRLF into LF
     with open(path, "rb") as f:
         return b"\r" not in f.read()
@@ -224,7 +267,14 @@ def info_attrs(repo, env):  # BT8-H2: the clone's own $GIT_DIR/info/attributes o
     return [("info/attributes", "rule", l) for l in rules] + ([("git rev-parse", str(rc), gd)] if rc else [])
 
 
-MAIN_GIT = git_env(os.path.join(WORK, "attr-main-home"))
+def tree_git(tree, home):  # BT34-H7: a tree that another account owns too
+    e = git_env(os.path.join(WORK, home))
+    for k, d in enumerate((tree, os.path.realpath(tree))):
+        e.update({"GIT_CONFIG_COUNT": str(k + 1), f"GIT_CONFIG_KEY_{k}": "safe.directory", f"GIT_CONFIG_VALUE_{k}": d})
+    return e
+
+
+MAIN_GIT = tree_git(TREE, "attr-main-home")
 bad_attrs = info_attrs(TREE, MAIN_GIT) + attr_mismatches(TREE, MAIN_GIT)
 check(".gitattributes keeps the skill and the kept gate LF, as git applies it to each file (R65-F1, R66-F1)",
       bad_attrs == [], str(bad_attrs[:4]))
@@ -326,6 +376,14 @@ def failing_walk(top, onerror=None):  # R75-F1 stand-in for root, who can read a
 fix_unread = attr_mismatches(os.path.join(WORK, "attr-nested"), walk=failing_walk)
 check("attributes: a directory it cannot read is a mismatch, not left out (R75-F1, a stand-in)",
       any(m[0] == "cannot read" and m[1].endswith("/sub") for m in fix_unread), str(fix_unread))
+if CHOWNS:
+    attr_fixture("theirs", "", [("x.sh", "x\n")])
+    theirs34 = os.path.join(WORK, "attr-theirs")
+    run(["chown", "-R", "47:47", theirs34])
+    got34 = [info_attrs(theirs34, e) for e in (git_env(os.path.join(WORK, "attr-home")), tree_git(theirs34, "attr-home"))]
+    check("attributes: a tree that another account owns is looked at all the same (BT34-H7)", bool(got34[0]) and got34[1] == [], str(got34))
+else:
+    check("attributes: a tree that another account owns is looked at all the same (BT34-H7)", None, "no file can be given to another account here")
 if os.geteuid() == 0:
     check("attributes: a directory it cannot read, for real (R75-F1)", None, "root reads every directory")
 else:
@@ -611,7 +669,7 @@ with zipfile.ZipFile(zpath) as z:
     z.extractall(unz)
 same = all(hashlib.sha256(open(os.path.join(unz, "break-test", *n.split("/")), "rb").read()).digest()
            == hashlib.sha256(open(os.path.join(SK, *n.split("/")), "rb").read()).digest() for n in text)
-rc, out = run(["/usr/bin/python3", VALIDATE, os.path.join(unz, "break-test")])
+rc, out = run(["/usr/bin/python3", VALIDATE, os.path.join(unz, "break-test")], env=CALLERS)
 check("package: the zip's files unchanged and valid", same and rc == 0, out.splitlines()[-1] if out else "")
 
 # --- the recipes, extracted as written
@@ -892,7 +950,7 @@ check("namespace run: success is judged by where /mnt leads, a link to /var/mnt 
 # the unprivileged namespace run
 mounts_before = open("/proc/self/mountinfo").read().count(" /mnt ")
 rc, out = shell("sh", "sh ns_check.sh", env=envw())
-if not ROOT and "Operation not permitted" in out:
+if not ROOT and ("Operation not permitted" in out or "Invalid argument" in out):  # the second where an id has no place in a user namespace
     check("namespace run", None, NOT_ROOT + ": unshare refused, as the text says")
     skip("namespace run: ", NOT_ROOT + ": unshare refused (the namespace run)")  # BT8-H5: each of its rows gets a record
 elif "rc=126" in out and "Permission denied" in out:  # the interpreter under test is where that uid cannot reach it
@@ -1291,14 +1349,14 @@ if len(lay) == 4:
     subjects = shell("sh", "git -C co log --format=%s,%an $(git -C co branch --list 'break-test/*' --format='%(refname:short)')", cwd=dl)[1].split()
     got += [subjects, shell("sh", "find co fix probe node22 autocrlf -type f -links +1", cwd=dl)[1]]
     # its own hooks path only where one was set; no user.name to copy is not a failure
-    got.append(shell("sh", 'git config --global --unset core.hooksPath; git -C co config --unset user.name; mkdir s2; S=$S/s2\n' + helper
+    got.append(shell("sh", 'git config --global --unset core.hooksPath; git -C co config --unset user.name; mkdir -m 700 s2; S=$S/s2\n' + helper
                      + 'mkclone plain && git -C "$S/plain" config core.hooksPath; ' + lay[1] + 'echo "rc $?"', env=envl, cwd=dl)[1].splitlines()[-1:])
     # FB5-F2: git's own location variables, inherited; then alternates, a hook from a template, and no python3
     was = checkout_state()
     env2 = dict(envl, GIT_DIR=os.path.join(dl, "co", ".git"), GIT_INDEX_FILE=os.path.join(dl, "co", ".git", "index"))
     rc, out = shell("sh", "mkdir s4; S=$S/s4\n" + helper + lay[3] + lay[1], env=env2, cwd=dl)
     more = [rc, checkout_state() == was]
-    one = lambda n, pre: shell("sh", f'mkdir {n}; {pre}; S=$S/{n}; HEAD_SHA=$(git -C co rev-parse pr)\n' + helper
+    one = lambda n, pre: shell("sh", f'mkdir -m 700 {n}; {pre}; S=$S/{n}; HEAD_SHA=$(git -C co rev-parse pr)\n' + helper
                                + 'mkclone one 2> /dev/null; echo "rc $?"; ls "$S/one/.git/objects/info/alternates" 2> /dev/null', env=envl, cwd=dl)[1].splitlines()
     more += [one("s5", "git clone -q --shared co shared; CHECKOUT=$PWD/shared"),
              one("s6", 'mkdir -p tpl/hooks; ln -s "$PWD/ghooks/reference-transaction" tpl/hooks/pre-commit; git config --global init.templateDir "$PWD/tpl"'),
@@ -1533,7 +1591,7 @@ if len(lay) == 4 and len(pin) == 2 and "owned() (" in lay[0]:
                                     'mkdir "$CHECKOUT/build"; echo theirs > "$CHECKOUT/build/o"; echo build > "$CHECKOUT/.git/info/exclude"\n' if ro == "ignored" else "")
         body += second(files) + ('echo "rc $?"; git -C "$CHECKOUT" -c core.hooksPath=/dev/null status --porcelain; ' + f"chmod u+w '{d108}/ro/a' '{d108}/ro/scripts' 2> /dev/null; "
                                  'cat "$CHECKOUT/new dir" "$CHECKOUT/build/o" 2> /dev/null; git -C "$CHECKOUT" clean -fdxq; true')
-        rc, out = run((["unshare", "-m"] if ROOT else []) + ["sh", "-c", body], env=env8, cwd=d108)
+        rc, out = run((["unshare", "-m"] if MOUNTS else []) + ["sh", "-c", body], env=env8, cwd=d108)
         half.append(None if "NO-MOUNT" in out or "unshare failed" in out else sorted({l for l in out.splitlines() if re.match(r"rc |[ADM ][ADM ] |\?\? |NOT APPLIED|theirs", l)}))
     said4 = "NOT APPLIED: not your checkout, not on main, or one of these files is changed or cannot be written:"
     check("the pinned branch: where git stops halfway the files are as they were: a read-only directory, a file or a directory in the way, a name like a pattern, a link (BT10-H4, FB12-F3, FB13-F2, FB14-F2)", None if None in half else half == [[said4, "rc 1"], [said4, "rc 1"],
@@ -1611,7 +1669,7 @@ if len(lay) == 4 and len(pin) == 2 and "owned() (" in lay[0]:
           and more15 == [["<hooks/linked", ">hooks/linked"], ["<hooks"], ["<config", ">config", "git-was:INCOMPLETE: not every hook or setting could be read",
                                                                                 "git-end:INCOMPLETE: not every hook or setting could be read"]],
           f"{handed} {hk} {tz!r} {more15} {odd}")
-    if os.geteuid() == 0:  # another user's repository: refused, nothing written, and a bundle takes its place
+    if CHOWNS:  # another user's repository: refused, nothing written, and a bundle takes its place
         rc, out = shell("sh", 'cp -r co co2 && chown -R 47:47 co2 && find co2 | sort | xargs -d "\n" stat -c "%n %u %Y" > was2', env=envp, cwd=d108)
         env4 = dict(env3, CHECKOUT=os.path.join(d108, "co2"), SUDO_UID="47")
         two = shell("sh", help108 + lay[2] + 'echo "rc $?"; find co2 | sort | xargs -d "\n" stat -c "%n %u %Y" | cmp - was2 && echo same; mv "$S/clone-final" "$S/first"\n' + (final[0].replace('\nfinal "$CHECKOUT"', '\nfinal "$S/fix/clone"') if final else "false") + "\n"
@@ -1621,7 +1679,7 @@ if len(lay) == 4 and len(pin) == 2 and "owned() (" in lay[0]:
         rc, out = shell("sh", "mkdir s10; " + help108 + 'mkclone one; echo "rc $? ${GIT_CONFIG_GLOBAL:-none}"; owned; echo "owned $?"; find co2 | sort | xargs -d "\\n" stat -c "%n %u %Y" | cmp - was2 && echo same', env=env5, cwd=d108)
         dub = [l for l in out.splitlines() if re.match("rc |owned |same", l)] == ["rc 1 none", "owned 1", "same"] and "Do not work on a checkout that another user owns" in rec99 and "GIT_CONFIG_GLOBAL" not in rec99
     else:
-        ok, two = None, "not root: no other user's repository to make"
+        ok, two = None, "no other user's repository can be made here: " + NOT_ROOT
         dub, out = None, two
     check("session layout: another user's checkout is not worked on: the recipes change nothing in it, and set no git configuration (BT10-H7, FB12-F2, FB12-F5, R111-P1-F1, R111-P2-F1, FB13-F1, FB13-F3)", dub, out)
     check("session layout: another user's repository is not written, and a bundle hands the branch over (BT9-H2, R108-P2-F1)", ok, str(two))
@@ -1901,7 +1959,7 @@ check("session layout: a clone alone in its directory does not see what a run le
 out47 = shell("sh", FRESH + """cd "$S/one" && fresh 2> /dev/null && (newhome && echo "$HOME $(ls -A "$HOME" | wc -l)" "${XDG_CACHE_HOME#"$HOME"}" "$XDG_CONFIG_HOME $XDG_DATA_HOME $XDG_STATE_HOME"); echo "$HOME" """,
               env=dict(s31, HOME=d108, XDG_CACHE_HOME=d108, XDG_CONFIG_HOME=d108, XDG_DATA_HOME=d108, XDG_STATE_HOME=d108), cwd=d108)[1].splitlines()
 check("session layout: with newhome a run has a home of its own, no directory of the user's (BT15-H2)", len(out47) == 2 and out47[0].startswith(s31["S"] + "/tmp/home.") and out47[0] == "{0} 0 /.cache {0}/.config {0}/.local/share {0}/.local/state".format(out47[0].split(" 0 ")[0]) and out47[1] == d108, str(out47))
-out48 = shell("sh", "mkdir s48; git -C co31 branch -q main 2> /dev/null; " + help108 + """mkclone fix/clone && cd "$S/fix/clone" && git switch -q -c "$B" && git config user.name U && git config user.email u@u && for i in 1 2; do
+out48 = shell("sh", "mkdir -m 700 s48; git -C co31 branch -q main 2> /dev/null; " + help108 + """mkclone fix/clone && cd "$S/fix/clone" && git switch -q -c "$B" && git config user.name U && git config user.email u@u && for i in 1 2; do
 git commit -q --allow-empty -m "fix $i"; recheck "$S/fix/clone" > /dev/null; echo "rc $?"; done; git -C "$CHECKOUT" fetch -q "$S/fix/clone" "$B:$B"; mv "$S"/recheck-"$(git rev-parse --short HEAD)" "$S/was"; recheck "$CHECKOUT" > /dev/null; echo "rc $?"
 for c in "$S"/recheck-*/clone; do git -C "$c" log -1 --format=%s; git -C "$c" rev-parse -q --verify origin/main > /dev/null && echo main; done | sort; git -C "$CHECKOUT" branch -q -D "$B" """,
               env=dict(s31, S=os.path.join(d108, "s48"), B="break-test/bt15", FROM=s31["CHECKOUT"]), cwd=d108)[1].splitlines() if len(lay) == 4 else []
@@ -1953,7 +2011,7 @@ for x in ("file", "dir", "hook"):
     for f in ("exclude", "attributes", "post-commit"):
         write_text(os.path.join(t54, "mine", f), "KEEP\n")
     shell("sh", {"file": 'mkdir t; mkdir t/info; for f in exclude attributes; do ln -s "$PWD/mine/$f" t/info/$f; done', "dir": 'mkdir t; ln -s "$PWD/mine" t/info', "hook": 'mkdir -p t/hooks; ln -s "$PWD/mine/post-commit" t/hooks/post-commit'}[x], cwd=t54)
-    got54 = shell("sh", "mkdir s54" + x + "; " + help108 + 'mkclone clone; echo "rc $?"; BASE_SHA=$HEAD_SHA; ' + (hand54[0] if hand54 else "false") + '\necho "rc $?"',
+    got54 = shell("sh", "mkdir s54" + x + "; " + help108 + 'mkclone clone; echo "rc $?"; BASE_SHA=$HEAD_SHA; (cd "$S/clone" && echo z > z54 && git add z54 && git -c core.hooksPath=/dev/null -c user.name=U -c user.email=u@u -c commit.gpgsign=false commit -qm z); HEAD_SHA=$(git -C "$S/clone" rev-parse HEAD); ' + (hand54[0] if hand54 else "false") + '\necho "rc $?"',
                 env=dict(s31, S=os.path.join(d108, "s54" + x), CHECKOUT=os.path.join(d108, "co52"), FROM=os.path.join(d108, "co52"), HEAD_SHA=shell("sh", "git rev-parse HEAD", cwd=os.path.join(d108, "co52"))[1].strip(), GIT_TEMPLATE_DIR=os.path.join(t54, "t")), cwd=d108)[1] if len(lay) == 4 else ""
     out54.append(([l for l in got54.splitlines() if l.startswith("rc ")], [read_text(os.path.join(t54, "mine", f)) for f in ("exclude", "attributes", "post-commit")]))
 check("clones and the hand-off: a file or a directory of the user's that their git template links to is not written, and a linked hook of it does not reject a clone (R127-P1-F1, R127-P2-F1, R127-P3-F1, FB28-F1)", len(hand54) == 1 and out54 == [(["rc 0"] * 2, ["KEEP\n"] * 3)] * 3 and "--template=" in [b for b in every if "gh api repos/OWNER/REPO/pulls/N" in b][0].split("git clone -q ")[1], str(out54))
@@ -2037,7 +2095,7 @@ check("the empty home: a tool that a step of the gate installs there is the one 
 one68 = "UV_PROJECT_ENVIRONMENT CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR CARGO_BUILD_BUILD_DIR".split()
 out68 = shell("sh", help108 + "env; echo end68", env=dict(s31, KEPT68="/mine/kept", **{k: "/mine/" + k for k in one68}), cwd=d108)[1].splitlines()
 check("session layout: a variable that gives all the user's checkouts one environment or build directory is unset in every shell that works on a clone, and a Cargo configuration that does so is asked for (R134-F1)", [l for l in out68 if "/mine/" in l and not l.startswith("UNSET in this shell: ")] == ["KEPT68=/mine/kept"] and "end68" in out68
-      and "`cargo metadata --no-deps --format-version 1` must name a `target_directory`, and a `build_directory` where it names one, inside the clone." in rec99
+      and "`cargo metadata --no-deps --format-version 1`, in the directory where the gate runs cargo, must name a `target_directory`, and a `build_directory` where it names one, inside the clone." in rec99
       and "export `CARGO_TARGET_DIR` and `CARGO_BUILD_BUILD_DIR`, both as `target` in the `workspace_root` that it names, in every shell that works on that clone, after `layout.sh`." in rec99, str([l for l in out68 if "/mine/" in l]))
 for d in ("env69", "plain69"):
     os.makedirs(os.path.join(d108, d, "bin"))
@@ -2163,7 +2221,7 @@ got87 = [in82("sock" + str(u), 'mkdir "$HOME/d"; ' + sock87, user=u) for u in (F
 check("the box: a service that listens at a socket in the home is reached (BT17-H7)", None if got87 is None else got87 == [["connected"]] * 2, none82 if got87 is None else str(got87))
 got88 = in82("disk", """unshare -m sh -c 'mount -t tmpfs none /run && mkdir -p /run/media/u/d && mount -t tmpfs none /run/media/u/d && echo keep > /run/media/u/d/f && . "$S/layout.sh" && boxed sh -c "echo x > /run/media/u/d/f" 2> /dev/null; cat /run/media/u/d/f'
 case $S/ in /tmp/*) boxed sh -c 'f=$(mktemp /tmp/bt88.XXXXXX) && { python3 -c "import os, sys; os.rename(sys.argv[1], sys.argv[2])" "$f" "$BT_S/moved" || rm -f "$f"; }; ls "$BT_S/moved" > /dev/null && echo moved' ;; *) echo moved ;; esac""") if BOXES and ROOT else None
-check("the box: a disk of the user's under /run/media cannot be written there, and a rename between /tmp and a scratch directory in it works (BT17-H3, BT17-H6)", None if got88 is None else got88 == ["keep", "moved"], (none82 + ", or not root") if got88 is None else str(got88))
+check("the box: a disk of the user's under /run/media cannot be written there, and a rename between /tmp and a scratch directory in it works (BT17-H3, BT17-H6)", None if got88 is None else got88 == ["keep", "moved"], (none82 if ROOT else NOT_ROOT) if got88 is None else str(got88))
 co89 = os.path.join(d108, "co89")
 os.makedirs(os.path.join(co89, "bin"))
 out89 = shell("sh", help108 + 'echo "${PYTHONPATH-none} ${NODE_PATH-none} ${RUBYLIB-none}"; echo "$PATH"', env=dict(s31, CHECKOUT=co89, PYTHONPATH="/mine/lib:" + co89 + "/src", NODE_PATH=co89, RUBYLIB="/mine/ruby", PATH=co89 + "/bin:" + os.environ.get("PATH", os.defpath)), cwd=d108)[1].splitlines()
@@ -2184,7 +2242,7 @@ reg94 = """D="$HOME/.local/share/kotlin/daemon $HOME/.kotlin/daemon $HOME/g/daem
 got94 = [in82("reg94" + str(u), reg94, user=u) for u in (False, True)] if BOXES else None
 check("the box: the registries of the user's build daemons are hidden where Kotlin keeps its own, where GRADLE_USER_HOME and XDG_DATA_HOME name them, and sccache gets a server of the box's (BT18-H1)", None if got94 is None else got94 == [["0"] * 5 + ["42260 unset", "rc 0", "3reg"]] * 2, none82 if got94 is None else str(got94))
 got95 = in82("ro95", """unshare -m sh -c 'mkdir -p "$S/tm" && mount -t tmpfs none /var/tmp && export HOME=/var/tmp/h && mkdir -p "$HOME/m" && mount -t tmpfs none "$HOME/m" && echo mine | tee "$HOME/f" > "$HOME/m/f" && . "$S/layout.sh" && boxed sh -c "echo box > \\"\\$HOME/f\\"; echo box > \\"\\$HOME/m/f\\"; echo ran" 2>&1 | grep -v "cannot create"; cat "$HOME/f" "$HOME/m/f"' """) if BOXES and ROOT else None
-check("the box: a home that gets no layer is read-only, as the message says, where it is under /tmp too (BT18-H4)", None if got95 is None else got95 == ["YOUR HOME IS READ-ONLY in the box: a run that writes there needs newhome", "ran", "mine", "mine"], (none82 + ", or not root") if got95 is None else str(got95))
+check("the box: a home that gets no layer is read-only, as the message says, where it is under /tmp too (BT18-H4)", None if got95 is None else got95 == ["YOUR HOME IS READ-ONLY in the box (a disk is mounted in it, or no layer can be put over it): a run that writes there needs newhome", "ran", "mine", "mine"], (none82 if ROOT else NOT_ROOT) if got95 is None else str(got95))
 got96 = in82("end96", """boxed true; sleep 30 & u=$!; boxed sh -c 'touch "$BT_S/open96"; sleep 30' & while [ ! -e "$S/open96" ]; do sleep 0.05; done; p=$(cat "$S/home-layer/pid"); echo "$u" > "$S/home-layer/pid"; endbox 2>&1; echo "rc $?"; kill -0 "$u" && echo "yours lives"; echo "$p" > "$S/home-layer/pid"; endbox; echo "rc $?"; sleep 0.3; kill -0 "$p" 2> /dev/null || echo "the box ended"; boxed echo next; kill "$u" """) if BOXES else None
 check("the box: endbox ends the box that is open, and no process that only has its number (BT18-H5)", None if got96 is None else [l for l in got96 if "Killed" not in l] == ["NOTHING ENDED: the process that has the box open is not known, or it has ended", "rc 1", "yours lives", "rc 0", "the box ended", "next"], none82 if got96 is None else str(got96))
 write_text(os.path.join(d108, "first97.py"), """import os, signal, sys, time
@@ -2203,17 +2261,17 @@ os.kill(os.getpid(), signal.SIGTERM); print("still here")
 """)
 bash97 = shutil_which("bash")
 got97 = in82("first97", f"""unshare -m sh -c 'mount --bind "$(readlink -f {bash97})" "$(readlink -f /bin/sh)" && exec sh -c ". \\"\\$S/layout.sh\\"; boxed python3 {os.path.join(d108, "first97.py")}; echo \\"rc \\$?\\""' """) if BOXES and ROOT and bash97 else None
-check("the box: RUN is not the namespace's first process where sh is bash, so a signal ends it and what it leaves is taken in (BT18-H8)", None if got97 is None else [l for l in got97 if "Terminated" not in l] == ["taken in", "rc 143"], (none82 + ", or not root") if got97 is None else str(got97))
-got98 = in82("media98", """unshare -m sh -c 'mount -t tmpfs none /run && mkdir -p /run/media/u/d && mount -t tmpfs none /run/media/u/d && mkdir /run/media/u/d/bt && sed "s#^S=[^#]*#S=/run/media/u/d/bt CHECKOUT=\\"$CHECKOUT\\"  #" "$S/layout.sh" > /run/media/u/d/bt/layout.sh && export S=/run/media/u/d/bt && . /run/media/u/d/bt/layout.sh && echo "touch \\"\\$S/x\\" && echo in" | boxed; ls /run/media/u/d/bt/x' """) if BOXES and ROOT else None
-check("the box: a scratch directory under /run/media can be written (BT18-H10)", None if got98 is None else got98 == ["in", "/run/media/u/d/bt/x"], (none82 + ", or not root") if got98 is None else str(got98))
+check("the box: RUN is not the namespace's first process where sh is bash, so a signal ends it and what it leaves is taken in (BT18-H8)", None if got97 is None else [l for l in got97 if "Terminated" not in l] == ["taken in", "rc 143"], (none82 if ROOT else NOT_ROOT) if got97 is None else str(got97))
+got98 = in82("media98", """unshare -m sh -c 'mount -t tmpfs none /run && mkdir -p /run/media/u/d && mount -t tmpfs none /run/media/u/d && mkdir -m 700 /run/media/u/d/bt && sed "s#^S=[^#]*#S=/run/media/u/d/bt CHECKOUT=\\"$CHECKOUT\\"  #" "$S/layout.sh" > /run/media/u/d/bt/layout.sh && export S=/run/media/u/d/bt && . /run/media/u/d/bt/layout.sh && echo "touch \\"\\$S/x\\" && echo in" | boxed; ls /run/media/u/d/bt/x' """) if BOXES and ROOT else None
+check("the box: a scratch directory under /run/media can be written (BT18-H10)", None if got98 is None else got98 == ["in", "/run/media/u/d/bt/x"], (none82 if ROOT else NOT_ROOT) if got98 is None else str(got98))
 co99 = os.path.join(d108, "co99")
 os.makedirs(os.path.join(co99, "src"))
 os.symlink(co99, os.path.join(d108, "alias99"))
 out99 = shell("sh", help108 + 'echo "${PYTHONPATH-none} ${CLASSPATH-none} ${PERL5LIB-none}"', env=dict(s31, CHECKOUT=co99, PYTHONPATH=os.path.join(d108, "alias99", "src"), CLASSPATH="/mine/a.jar:/" + co99 + "/b.jar", PERL5LIB="lib:/mine/perl"), cwd=co99)[1].splitlines()
 os.makedirs(os.path.join(d108, "s99"))
-if os.getuid() == 0:
+if CHOWNS:
     os.chown(os.path.join(d108, "s99"), 1000, 1000)
-said99 = shell("sh", help108 + "echo READ", env=dict(s31, S=os.path.join(d108, "s99")), cwd=d108) if os.getuid() == 0 else None
+said99 = shell("sh", help108 + "echo READ", env=dict(s31, S=os.path.join(d108, "s99")), cwd=d108) if CHOWNS else None
 check("session layout: what leads into the checkout by another name is unset too, and another account's scratch directory is refused (BT18-H6, BT18-H3)", "none none lib:/mine/perl" in out99 and (said99 is None or (said99[0] == 1 and "NO LAYOUT: the scratch directory cannot be made, or is another account's" in said99[1] and "READ" not in said99[1].split("\n"))), f"{out99} {said99}")
 zsh100 = os.environ.get("BT_ZSH") or shutil_which("zsh")
 got100 = in82("zsh100", f"""PATH=$PATH:/nonexistent {zsh100} -fc '. "$S/layout.sh"; echo "rc $?"; HEAD_SHA=$(git -C "$CHECKOUT" rev-parse HEAD); mkclone c && cd "$S/c" && boxed echo "one word" two; echo "echo in; pwd -P" | boxed' """) if zsh100 and BOXES else None
@@ -2231,7 +2289,7 @@ os.makedirs(os.path.join(d108, "find103"))
 write_text(os.path.join(d108, "find103", "find"), "#!/bin/sh\nfor a; do [ \"$a\" != -cnewer ] || { echo 'find: unrecognized: -cnewer' >&2; exit 1; }; done\nexec " + (shutil_which("find") or "false") + " \"$@\"\n")
 os.chmod(os.path.join(d108, "find103", "find"), 0o755)
 out103 = shell("sh", help108 + "echo READ", env=dict(s31, PATH=os.path.join(d108, "find103") + ":" + os.environ.get("PATH", os.defpath)), cwd=d108)
-got103 = in82("noexec103", """unshare -m sh -c 'mount -t tmpfs -o noexec none "$S/tmp" && mkdir "$S/tmp/s" && sed "s#^S=[^#]*#S=\\"$S/tmp/s\\" CHECKOUT=\\"$CHECKOUT\\"  #" "$S/layout.sh" > "$S/tmp/s/layout.sh" && S="$S/tmp/s" && export S && . "$S/layout.sh"; echo "rc $?"' """) if BOXES and ROOT else None
+got103 = in82("noexec103", """unshare -m sh -c 'mount -t tmpfs -o noexec none "$S/tmp" && mkdir -m 700 "$S/tmp/s" && sed "s#^S=[^#]*#S=\\"$S/tmp/s\\" CHECKOUT=\\"$CHECKOUT\\"  #" "$S/layout.sh" > "$S/tmp/s/layout.sh" && S="$S/tmp/s" && export S && . "$S/layout.sh"; echo "rc $?"' """) if BOXES and ROOT else None
 check("session layout: a find that lacks -cnewer, and a scratch directory where nothing can be executed, stop it, each with its reason (BT19-H5, BT19-H11)", out103[0] == 1 and "NO LAYOUT: this find has no -cnewer or no -samefile, as BusyBox's has not." in out103[1] and "READ" not in out103[1].split("\n") and (got103 is None or (len(got103) == 2 and "rc 1" in got103 and any(l.startswith("NO LAYOUT: no file in ") for l in got103))), f"{out103} {got103}")
 cd104 = {"bash": """cd() { builtin cd "$@" && echo "now in $PWD"; }; f() { builtin cd "$@" && echo "now in $PWD"; }; [ -z "$ALIAS" ] || { unset -f cd; shopt -s expand_aliases; }
 [ -z "$ALIAS" ] || alias cd=f
@@ -2305,12 +2363,12 @@ check("session layout: renewed says so where it is run in the box, and does not 
 check("text: no step that uses a login that renews itself is run with the user's home, no file is copied over theirs, and a clone's own filter runs in the box (BT22-H2, H3, H4)", "So no step that uses such a login (a cloud's or a host's command-line tool) is run with your home: it gets an empty one (`newhome`) and a login that the user makes for the run, or it is not run, and the report says so." in rec99
       and "never copy the file over theirs, which can have a newer login than it, or other settings." in rec99 and "`renewed` names what a step renewed all the same; it does not know every login." in rec99
       and "So does every other git command there but the hand-over's and the bundle's:" in rec99, "not in the text")
-out115 = [shell(sh, help108 + 'echo "$COMPOSE_PROJECT_NAME $TURBO_CACHE"; sh -c \'echo "$COMPOSE_PROJECT_NAME"\'', env=dict(s31, COMPOSE_PROJECT_NAME="app", TURBO_CACHE="remote:rw"), cwd=d108)[1].splitlines()[-2:] for sh in ("sh", "sh")]
-check("session layout: docker compose has a project name of the run's own, whatever the user's shell or the project's file gives, and Turborepo's shared cache is off (BT23-H1, H2)", out115[0] == out115[1] and len(out115[0]) == 2 and re.fullmatch("bt[0-9]+ local:rw", out115[0][0]) is not None and out115[0][1] + " local:rw" == out115[0][0], str(out115))
+out115 = [shell(sh, help108 + 'echo "$COMPOSE_PROJECT_NAME $TURBO_API"; sh -c \'echo "$COMPOSE_PROJECT_NAME"\'', env=dict(s31, COMPOSE_PROJECT_NAME="app", TURBO_CACHE="remote:rw"), cwd=d108)[1].splitlines()[-2:] for sh in ("sh", "sh")]
+check("session layout: docker compose has a project name of the run's own, whatever the user's shell or the project's file gives, and Turborepo's shared cache is off (BT23-H1, H2)", out115[0] == out115[1] and len(out115[0]) == 2 and re.fullmatch("bt[0-9]+ http://127.0.0.1:1", out115[0][0]) is not None and out115[0][1] + " http://127.0.0.1:1" == out115[0][0], str(out115))
 var116 = "KUBECONFIG DOCKER_CONFIG CLOUDSDK_CONFIG AZURE_CONFIG_DIR GH_CONFIG_DIR AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE".split()
 out116 = shell("sh", help108 + "(newhome && env) | grep -c '=/mine/'; env | grep -c '=/mine/'", env=dict(s31, **{v: "/mine/" + v for v in var116}), cwd=d108)[1].splitlines()[-2:]
 check("session layout: an empty home does not leave the user's logins in reach by a variable (BT23-H4)", out116 == ["0", str(len(var116))], str(out116))
-check("text: the run's own containers alone are removed, a name past the variable is looked for, no shared cache is written, every git command in a set-up clone goes in the box (BT23-H1, H2, H5, H10)", "What else a run made there (`docker run`, `docker build`, a project of another name) is removed by its id, once the user has seen it: the next clone would run its images." in rec99
+check("text: the run's own containers alone are removed, a name past the variable is looked for, no shared cache is written, every git command in a set-up clone goes in the box (BT23-H1, H2, H5, H10)", "What else a run made there (`docker run`, `docker build`, a project of another name, an `image` with a name of its own that an older builder made) is removed by its id, once the user has seen it: the next clone would run its images." in rec99
       and "switch a cache that others read (a remote one) off altogether, by its own option, or a probe's build is replayed for them; where that cannot be done, ask the user." in flat98
       and "which `add`, `status`, `diff` and `reset` run. `recheck` is a function: `echo 'recheck \"$S/fix/clone\"' | boxed`." in rec99, "not in the text")
 made117 = re.findall(r'(?m)^(?:  )?mkclone ([^ "$]+)', text["references/probe-recipes.md"]) + re.findall(r"&& mkclone ([^ \"$]+) &&", text["references/probe-recipes.md"])
@@ -2332,7 +2390,7 @@ if a[0] == "rm":
     if a[-1] == os.environ.get("KEEP119"): sys.exit("in use")
     print(kind, a[-1], file=open(os.environ["RAN119"], "a")); sys.exit()
 has = [("container", "c1", own, ""), ("container", "c2", own, ""), ("container", "cu", "co", ""), ("network", "n1", own, ""), ("network", "nu", "co", ""), ("volume", "v1", own, ""), ("volume", "vu", "", ""),
-       ("image", "i1", own, "app:dev"), ("image", "i2", own, own + "-web:latest"), ("image", "i3", "", own + "-old:latest"), ("image", "iu", "", "co-web:latest"), ("image", "ix", "", own + "9-other:latest")]
+       ("image", "i1", own, "app:dev"), ("image", "i2", own, own + "-web:latest"), ("image", "i3", "", own + "-old:latest"), ("image", "iu", "", "co-web:latest"), ("image", "ix", "", own + "9-other:latest"), ("image", "i4", "", own + "_web:latest"), ("image", "i5", "", own + "b-web:latest")]
 want = [a[i + 1].split("=", 1) for i, x in enumerate(a) if x == "--filter"]
 for k, ident, project, name in has:
     ok = {"label": lambda v: project and v == "com.docker.compose.project=" + project, "reference": lambda v: fnmatch.fnmatch(name.split(":")[0], v), "dangling": lambda v: v == "false"}
@@ -2344,8 +2402,8 @@ for sh119, more119 in (("sh", {}), ("bash", {}), (os.environ.get("BT_ZSH") or "s
     ran119 = os.path.join(d108, "ran119"); write_text(ran119, "")
     end119 = shell(sh119, help108 + 'OWN119=$COMPOSE_PROJECT_NAME; export OWN119; undock; echo "rc $?"', env=dict(s31, PATH=os.path.join(d108, "dk119") + ":" + os.environ.get("PATH", os.defpath), RAN119=ran119, **more119), cwd=d108)[1]
     end119 = re.findall("(?m)^rc [0-9]+$", end119)
-    got119.append((end119, sorted(re.sub("bt[0-9]+-", "OWN-", l) for l in read_text(ran119).splitlines())))
-all119 = ["container c1", "container c2", "image OWN-old:latest", "image OWN-web:latest", "image app:dev", "network n1", "volume v1"]
+    got119.append((end119, sorted(re.sub("bt[0-9]+([-_])", r"OWN\1", l) for l in read_text(ran119).splitlines())))
+all119 = ["container c1", "container c2", "image OWN-old:latest", "image OWN-web:latest", "image OWN_web:latest", "image app:dev", "network n1", "volume v1"]
 check("session layout: undock removes what the run's own compose project has at Docker, its images too, and nothing of the user's; it fails where Docker is not reached or a removal is refused (BT25-H1, H6, H7)", got119 == [(["rc 0"], all119)] * 3 + [(["rc 1"], [l for l in all119 if l != "volume v1"]), (["rc 1"], [])], str(got119))
 look120 = re.search(r"`(bash -c 'exec 3<> /dev/tcp/localhost/PORT')`", rec99)
 with socket.socket() as l120:
@@ -2388,8 +2446,8 @@ for first in ("must services false", "must services true", "step services false"
     end122 = shell("sh", "rm -f ran; L=$PWD/l$N sh gate.sh", env=dict(s31, BT_BOX="agreed", N=str(len(out122))), cwd=d122)
     out122.append((end122[0], os.path.exists(os.path.join(d122, "ran")), "NOTHING AFTER IT WAS RUN" in end122[1], re.findall("(?m)^### gate rc=.*$", end122[1]) == ["### gate rc=1"]))
 check("gate script: must ends the gate where a service of the run's own is not up, so that no test goes to one of the user's (BT26-H1)", out122 == [(1, False, True, True), (1, True, False, True), (1, True, False, True)], str(out122))
-out123 = shell("sh", help108 + 'echo "at $TURBO_CACHE $TURBO_API"', env=dict(s31, TURBO_API="https://cache.example", TURBO_CACHE="remote:rw"), cwd=d108)[1].splitlines()[-1:]
-check("session layout: a Turborepo that does not know TURBO_CACHE does not reach the shared cache either (BT26-H4)", out123 == ["at local:rw http://127.0.0.1:1"], str(out123))
+out123 = shell("sh", help108 + 'echo "at ${TURBO_CACHE-unset} $TURBO_API $(sh -c \'echo $TURBO_TOKEN\')"', env=dict(s31, TURBO_API="https://cache.example", TURBO_TOKEN="theirs", TURBO_CACHE="remote:rw"), cwd=d108)[1].splitlines()[-1:]
+check("session layout: a Turborepo that does not know TURBO_CACHE does not reach the shared cache either (BT26-H4)", out123 == ["at unset http://127.0.0.1:1 none"], str(out123))
 check("text: a step that uses Docker is run only with the user's yes, told what of theirs it can reach (BT25-H1, H5, BT26-H2, H3, H5, H7)", "The box does not hold Docker." in rec99 and "So, unless the machine is disposable, a step that uses Docker (Compose, a tool that starts containers) is run only with the user's yes, asked before the first run, as where there is no box." in rec99
       and "each port, and each name of a container, a volume, a network or an image; - each name of a Compose project that wins over the run's: `-p`, a `COMPOSE_PROJECT_NAME` that a script or a Makefile sets, and, where a tool empties the environment of the tests (tox), the file's `name`, or if it has none, the name of the directory that the compose file is in:" in rec99
       and "each directory outside the clone that a container mounts: it is written to, and made in their real home if it is missing. Without the yes these steps are not run, and the report says so." in rec99
@@ -2424,7 +2482,7 @@ for sh126 in ("bash", os.environ.get("BT_ZSH") or "bash"):
     out126.append(shell(sh126, "[ -z \"${BASH_VERSION-}\" ] || shopt -s expand_aliases\nalias g=git co='git checkout'\n" + help108 + '\ng() { echo "g $1"; }\nco() { echo "co $1"; }\ng 1; co 2; git --version | cut -c1-11', env=s31, cwd=d108)[1].splitlines()[-3:])
 check("session layout: an alias of the user's does not change what a function of these recipes is called, in bash and zsh (BT27-H8)", out126 == [["g 1", "co 2", "git version"]] * 2, str(out126))
 check("text: the scratch directory that the pinning recipe makes is short wherever TMPDIR is, and what a compose project named after the clone's directory leaves is removed (BT27-H3, H5)", "S=$(mktemp -d /var/tmp/bt.XXXXXX) || exit 2" in text["references/probe-recipes.md"] and "${TMPDIR:-/tmp}/break-test" not in text["references/probe-recipes.md"]
-      and "a project of another name) is removed by its id, once the user has seen it: the next clone would run its images." in rec99, "not in the text")
+      and "that an older builder made) is removed by its id, once the user has seen it: the next clone would run its images." in rec99, "not in the text")
 out127 = shell("sh", help108 + 'cd "$S/fix/clone" && echo "*.html" > "$(git rev-parse --git-path info/exclude)"; echo h > "$S/kit/clone/docs/research/p/a.html"\n' + "".join((corp124[0].replace("<project>", "p") if len(corp124) == 1 else "false\n") + 'echo "rc $?"\n' + 'cd "$S/fix/clone" && git reset -q --hard HEAD~1 && rm -rf docs\n' * (i == 0) for i in range(3)),
                env=dict(s31, BT_BOX="agreed", S=os.path.join(d108, "s124")), cwd=d108)[1].splitlines()
 got127 = [l for l in out127 if re.match("rc |!! |NOT COMMITTED", l)]
@@ -2448,6 +2506,106 @@ shell("sh", "mkdir -p m/a/b m/c && echo x > m/a/b/f && chmod 444 m/a/b/f && chmo
 rc130 = shell("sh", open130[1] if open130 else "false", env=dict(s31, S=d130), cwd=d108)[0]
 got130 = [oct(os.stat(os.path.join(d130, "m", p)).st_mode & 0o777) for p in ("a", "a/b", "c", "a/b/f")]
 check("SKILL.md: the command given before the last clean-up opens every directory under the scratch one and changes no file (BT29-H3)", rc130 == 0 and got130 == ["0o755", "0o755", "0o700", "0o444"], f"rc {rc130} {got130}")
+py158 = {k: next((b for b in re.findall(r"(?ms)^```python\n(.*?)^```", text["references/probe-recipes.md"]) if k in b), "") for k in ("class SeenLock", "_fd = os.open(LOG")}
+d158 = os.path.join(d108, "f158")
+os.makedirs(d158)
+write_text(os.path.join(d158, "t.py"), py158["class SeenLock"])
+HEAD158 = "import os, threading\n_lock = threading.Lock(); pins = set()\ndef _read(k): return open(k).read()\ndef lookup(k):\n    try: return _read(k)\n    except FileNotFoundError: return 'missing'\ndef entry_unused(k): return k not in pins\ndef pin(k):\n    with _lock: pins.add(k)\ndef evict(k):\n"
+got158 = []
+for body in ("    with _lock:\n        if entry_unused(k): os.remove(k)\n", "    with _lock: u = entry_unused(k)\n    if u: os.remove(k)\n", "    if entry_unused(k):\n        with _lock: os.remove(k)\n",
+             "    if entry_unused(k): os.remove(k)\n", "    if entry_unused(k):\n        with _lock:\n            if entry_unused(k): os.remove(k)\n",
+             "    with _lock: u = entry_unused(k)\n    if u:\n        with _lock: os.remove(k)\n"):  # BT33-H4: by chance, until the pin that waits goes first
+    write_text(os.path.join(d158, "cache.py"), HEAD158 + body)
+    end158 = shell("sh", "python3 -B -m unittest t", env=s31, cwd=d158)
+    got158.append((end158[0] == 0, sorted(set(re.findall("paused_at='([a-z]+)", end158[1])))))
+check("interleaving test: it fails code that holds its lock for the check alone, or for the act alone, and passes code that holds it over both or checks again (follow-up 1)", got158 == [(True, []), (False, ["check", "removal"]), (False, ["check"]), (False, ["check", "removal"]), (True, []), (False, ["check"])], str(got158))
+write_text(os.path.join(d158, "_bt_shim.py"), py158["_fd = os.open(LOG"])
+write_text(os.path.join(d158, "closes.py"), """import sys; sys.path.insert(0, ".")
+import _bt_shim, os, signal, subprocess
+v = subprocess.Popen(["sleep", "30"])
+if os.fork() == 0:
+    os.closerange(3, 256)
+    f = os.open("child.out", os.O_WRONLY | os.O_CREAT | os.O_APPEND)
+    os.kill(v.pid, signal.SIGTERM); os.write(f, b"its own"); os._exit(0)
+os.wait(); subprocess.Popen.kill(v) if False else None
+os.system("kill %d" % v.pid); v.wait()
+""")
+shell("sh", "python3 -B closes.py", env=dict(s31, SIGNAL_LOG=os.path.join(d158, "signals")), cwd=d158)
+rows158 = read_text(os.path.join(d158, "signals")).splitlines() if os.path.exists(os.path.join(d158, "signals")) else []
+check("recorder: a process that closed every descriptor and opened a file of its own has its line in the log (follow-up 2)", len([l for l in rows158 if '"kill"' in l or "SIGTERM" in l or '"sig' in l]) >= 1 and read_text(os.path.join(d158, "child.out")) == "its own", str(rows158)[-400:])
+ran159 = os.path.join(d108, "ran159"); got159 = []
+for arg in ("", " b"):
+    write_text(ran159, "")
+    shell("sh", help108 + 'OWN119=$COMPOSE_PROJECT_NAME; export OWN119; undock' + arg, env=dict(s31, PATH=os.path.join(d108, "dk119") + ":" + os.environ.get("PATH", os.defpath), RAN119=ran159), cwd=d108)
+    got159.append(sorted(re.sub("bt[0-9]+", "OWN", l) for l in read_text(ran159).splitlines() if l.startswith("image")))
+check("session layout: undock removes Compose 1's images too, and those of a second project by its suffix (follow-ups 3 and 17)", "image OWN_web:latest" in got159[0] and "image OWNb-web:latest" not in got159[0] and got159[1] == ["image OWNb-web:latest"], str(got159))
+d160 = os.path.join(d108, "f160")
+os.makedirs(os.path.join(d160, "node_modules")); os.makedirs(os.path.join(d160, "open")); os.chmod(os.path.join(d160, "open"), 0o755)
+os.makedirs(os.path.join(d160, "group")); os.chmod(os.path.join(d160, "group"), 0o750)  # Codex on 0d92010: a shared group's
+got160 = []
+for x in ("open", "open", "new", "group"):
+    end160 = shell("sh", help108, env=dict(s31, S=os.path.join(d160, x), BT_OPEN_S="1"), cwd=d108)[1]
+    got160.append(("OPEN: other accounts can go into" in end160, f"ABOVE THE CLONES: {os.path.realpath(d160)}/node_modules: " in end160))
+check("session layout: a scratch directory that others can enter, and what lies above it that a clone's tools read, are named once (follow-ups 9 and 10)", got160 == [(True, True), (False, False), (False, True), (True, True)] and os.stat(os.path.join(d160, "new")).st_mode & 0o77 == 0, str(got160))
+got161 = in82("pipe161", """mkfifo p q && unshare -m sh -c 'mount --bind p q && . "$S/layout.sh" && cd "$S" && boxed echo ran'; echo "rc $?" """) if BOXES and ROOT else None
+check("the box: a named pipe as a mount point does not stop it (follow-ups 11 and 16)", None if got161 is None else got161[-2:] == ["ran", "rc 0"] and '*" - autofs "*) continue' in text["references/probe-recipes.md"], none82 if got161 is None else str(got161))
+check("session layout: no Turborepo setting that its own flags refuse (follow-up 13)", "TURBO_CACHE=" not in re.sub("#.*", "", lay[0]) and "unset TURBO_CACHE" in lay[0], "not in the text")
+out162 = shell("sh", help108 + 'mkclone probe/clone; echo "rc $?"', env=dict(s31, S=os.path.join(d129, "s-whole"), CHECKOUT=os.path.join(d129, "src"), FROM=os.path.join(d129, "src"), HEAD_SHA=shell("sh", "git rev-parse HEAD", cwd=os.path.join(d129, "src"))[1].strip()), cwd=d129)[1]
+part162 = shell("sh", help108 + 'mkclone two/clone', env=dict(s31, S=os.path.join(d129, "s-part"), CHECKOUT=os.path.join(d129, "part"), FROM=os.path.join(d129, "part"), HEAD_SHA=shell("sh", "git rev-parse HEAD", cwd=os.path.join(d129, "part"))[1].strip()), cwd=d129)[1]
+check("mkclone: a clone of a partial checkout is named as one that lacks older files (follow-up 14)", None if not lacks129 else "PARTIAL: " in part162 and "PARTIAL: " not in out162 and "rc 0" in out162, "no partial clone could be made here" if not lacks129 else f"{part162[-300:]} {out162[-200:]}")
+free163 = re.search(r"(?ms)^free\(\) \{.*?\}\n(?!  )", gate122[0]) if len(gate122) == 1 else None
+os.makedirs(os.path.join(d158, "nobash"))
+out163 = shell("sh", (free163[0] if free163 else "false\n") + 'PATH=$PWD/nobash; free 5432; echo "rc $?"', env=s31, cwd=d158)[1].splitlines()
+check("gate script: free says that there is no bash, not that the port is taken (follow-up 15)", sorted(out163) == ["no bash here: nobody has looked at port 5432", "rc 1"], str(out163))
+d164 = os.path.join(d108, "f164")
+os.makedirs(os.path.join(d164, "bin")); os.makedirs(os.path.join(d164, "co", "sub"))
+write_text(os.path.join(d164, "bin", "readlink"), "#!/bin/sh\ncase $1 in -m) exit 1 ;; -f) for l; do :; done; [ -e \"$l\" ] || exit 1 ;; esac; exec " + (shutil_which("readlink") or "false") + ' "$@"\n')
+os.chmod(os.path.join(d164, "bin", "readlink"), 0o755)
+for l, to in (("current", "build/out"), ("sub/up", "../build/x"), ("away", "/nowhere/at/all"), ("back", "../beside/x"), ("sub/odd", "none/../../../beside")):
+    os.symlink(to, os.path.join(d164, "co", l))
+out164 = shell("sh", help108 + 'leadsout "$D164"; echo "rc $?"', env=dict(s31, D164=os.path.join(d164, "co"), PATH=os.path.join(d164, "bin") + ":" + os.environ.get("PATH", os.defpath)), cwd=d108)[1]
+check("clones: a link to what is not there yet is followed without readlink -m, and one that leads out is still named (follow-up 18)", sorted(re.findall("LEADS OUT: (\\S+)", out164)) == ["./away", "./back", "./sub/odd"] and "rc 1" in out164, out164[-500:])
+sk165, pr165 = text["SKILL.md"], text["references/probe-recipes.md"]
+want165 = {"4": "A check that a fix lets the gate reach for the first time has no baseline yet. Once its failures are judged as above, run it three times with that fix in place" in sk165, "5": "failing now and then before is no excuse for failing most of the time after" in sk165,
+           "6": "`v8.getHeapStatistics().heap_size_limit`" in sk165, "19": "echo '*' > .venv/.gitignore" in pr165,
+           "20": pr165.count("-c commit.gpgsign=false -c user.name=probe") == 2, "21": "the report goes to $TMPDIR/offline.json" in pr165 and "or the diff is empty" in pr165, "22": '`df -h "$S"`' in sk165, "23": "From 3.13 on it has" in pr165, "24": "in the directory where the gate runs cargo" in pr165}
+check("text: the follow-ups that are a sentence or a word (4 to 8, 19 to 24)", all(want165.values()), str([k for k, v in want165.items() if not v]))
+d166 = os.path.join(d108, "f166")
+os.makedirs(os.path.join(d166, "probe", "clone", "vend")); os.makedirs(os.path.join(d166, "app"))
+co166, cl166 = os.path.join(d166, "app"), os.path.join(d166, "probe", "clone")
+grep166 = re.findall(r'`(git -C "\$S/probe/clone" grep[^`]*)`', pr165)
+shell("sh", "git init -q . && git init -q vend", env=dict(os.environ, **OWNGIT), cwd=cl166)
+for f, body in (("end", f"cd {co166} && x"), ("eol", f"P={co166}"), ("quoted", f'cd "{co166}"'), ("slash", f"{co166}/x"), (".env", f"D={co166}/d"), ("vend/s", f"run {co166}/s"), ("option", f"cc -I{co166}/include"), ("longer", f"{co166}lication {co166}2")):
+    write_text(os.path.join(cl166, f), body + "\n")
+write_text(os.path.join(cl166, ".gitignore"), ".env\n")
+out166 = shell("sh", grep166[0] if len(grep166) == 1 else "false", env=dict(s31, S=d166, CHECKOUT=co166), cwd=d108)[1]
+check("clones: a step that names the checkout by its full path is found: at a line's end, in quotes, in a copied .env, in a submodule; a longer name is not (BT32-H1)", sorted(l.split(":")[0] for l in out166.splitlines()) == [".env", "end", "eol", "option", "quoted", "slash", "vend/s"], out166[-600:])
+gem167 = re.findall(r'`(export GEM_HOME=[^`]*)`', pr165)
+os.makedirs(os.path.join(d166, "home")); os.makedirs(os.path.join(d166, "mine"))
+out167 = shell("sh", (gem167[0] if len(gem167) == 1 else "false") + """ && ruby -e 'require "minitest"; puts "minitest"; puts Gem.path' && rake --version""", env=dict(os.environ, HOME=os.path.join(d166, "home"), GEM_PATH=os.path.join(d166, "mine")), cwd=d166)[1].splitlines() if shutil_which("ruby") and shutil_which("rake") and shell("sh", "rake --version && ruby -e 'require \"minitest\"'", cwd=d166)[0] == 0 else None
+check("a new home: a step that installs gems still finds Ruby's own (rake, minitest), and not those of a GEM_PATH of the user's (BT32-H5)", None if out167 is None else out167[:1] == ["minitest"] and out167[-1].startswith("rake, version") and os.path.join(d166, "home", ".gem") in out167 and os.path.join(d166, "mine") not in out167, "no Ruby with its own rake and minitest here" if out167 is None else str(out167)[-500:])
+write_text(os.path.join(d158, "stands.py"), """import sys; sys.path.insert(0, ".")
+import _bt_shim, os
+from unittest import mock
+with mock.patch("os.fstat", return_value=mock.MagicMock()): os.kill(os.getpid(), 0)
+""")
+end168 = shell("sh", "python3 -B stands.py", env=dict(s31, SIGNAL_LOG=os.path.join(d158, "signals168")), cwd=d158)
+rows168 = read_text(os.path.join(d158, "signals168")) if os.path.exists(os.path.join(d158, "signals168")) else ""
+check("recorder: a signal sent while a test has its stand-in for os.fstat is in the log (BT32-H9)", end168[0] == 0 and rows168.count('"mechanism": "kill"') == 1 and "a line was lost" not in end168[1], end168[1][-300:] + rows168[-300:])
+write_text(os.path.join(d158, "clocks.py"), """import sys; sys.path.insert(0, ".")
+import _bt_shim, os, subprocess
+from unittest import mock
+p = subprocess.Popen(["sleep", "30"])
+for name, kw in (("time.time", {}), ("time.time", {"side_effect": []}), ("os.getpid", {})):
+    with mock.patch(name, **kw): os.kill(p.pid, 15)
+subprocess.Popen.poll(p); print("still there", p.returncode is None); os.system("kill -9 %d" % p.pid)
+""")
+end170 = shell("sh", "python3 -B clocks.py", env=dict(s31, SIGNAL_LOG=os.path.join(d158, "signals170")), cwd=d158)
+rows170 = read_text(os.path.join(d158, "signals170")) if os.path.exists(os.path.join(d158, "signals170")) else ""
+check("recorder: a stand-in for the clock or the process id changes nothing in what os.kill does, and the line is written (BT33-H6)", end170[0] == 0 and "still there True" in end170[1] and rows170.count('"mechanism": "kill"') == 3, end170[1][-300:] + rows170[-200:])
+want169 = {"H3, BT33-H2": "on the untouched code a test that this fix repaired fails, and would hide what a later fix breaks." in sk165 and "if not, the fix's failure is new." in sk165, "H4": "If it fails in either rerun, compare how often" in sk165 and "section 2's rule for intermittent failures decides first" in sk165, "H6": 'take (os, "waitid") out of REMOVE' in pr165,
+           "H7": "a step that runs as one of them (su postgres) fails there for the probe's reason" in pr165, "H8": "for one there, say in the report that a pass can rest on it" in pr165, "BT33-H1": "One that gives a token too (--token) still writes there: ask before it runs." in pr165, "BT33-H5": "before anything is installed there," in pr165 and "`./app/...` is listed as well." in pr165}
+check("text: the state a new baseline is taken with, an intermittent test that fails again, the waitid entry, a file in /, another account's step, a token in a script (BT32-H3, H4, H6 to H8, BT33-H1, H2, H5)", all(want169.values()), str([k for k, v in want169.items() if not v]))
 os.makedirs(os.path.join(d108, "none80"))
 write_text(os.path.join(d108, "none80", "unshare"), "#!/bin/sh\necho not permitted >&2\nexit 1\n")
 os.chmod(os.path.join(d108, "none80", "unshare"), 0o755)
@@ -2611,7 +2769,7 @@ check("text: running hide.sh from bash is not offered as a way to keep exported 
       "Run hide.sh from bash" not in flatr and "so running hide.sh from bash does not keep them" in flatr)
 rc, out = shell("bash", 'f(){ echo yes; }; export -f f; bash hide.sh -n unshare bash -c f', env=envw())
 check("hide.sh from bash: an exported function is dropped, as the text now says (R24-F1)",
-      (ROOT and rc == 127 and "f: command not found" in out) or (not ROOT and rc == 4), f"rc {rc}: {out!r}")
+      (rc == 127 and "f: command not found" in out) or (not ROOT and rc == 4), f"rc {rc}: {out!r}")
 check("text: the limits stated (H1, H2, H4, H5, H9)", all(s in flatr for s in (
     "`PWD` set to the working directory when it was unset or named another", "entries whose names are not shell names dropped",
     "a lookup by name through another PATH", "`ctypes.PyDLL`", "`isinstance(lib, ctypes.CDLL)` is false"))
@@ -2696,8 +2854,8 @@ else:
 for sh in ("bash", "sh"):
     rc, out, said = hide(sh, "hide.sh unshare", PROBE, **VENV)
     if not ROOT and rc == 4 and any("NOT PROBED" in l for l in said):
-        check(f"hide.sh [{sh}]", None, "not root: " + said[-1])
-        skip(f"hide.sh [{sh}]: ", "not root (the hide.sh runs under " + sh + ")")  # BT8-H5
+        check(f"hide.sh [{sh}]", None, NOT_ROOT + ": " + said[-1])
+        skip(f"hide.sh [{sh}]: ", NOT_ROOT + " (the hide.sh runs under " + sh + ")")  # BT8-H5
         continue
     check(f"hide.sh [{sh}]: absent, its neighbour and the venv as before", rc == 0 and out == [
         "none", "None True", "config read", "abs 127"] and len(said) == 1 and RUNNING.fullmatch(said[0]) is not None,
@@ -3158,7 +3316,7 @@ for fn, body in FUNCS:  # R50-F1: each function marks that it ran, then does wha
                       env=envw(PATH="/usr/bin:/bin"))
         got.append((fn, runner, rc, out))
 bad = [g for g in got if "FUNCRAN" in g[3] or (not (g[1] == "bash --posix" and "is a special builtin" in g[3]) and (
-       (ROOT and (g[2] != 0 or "cmd-ran" not in g[3])) or (not ROOT and g[2] != 4)))]  # posix bash refuses to define those
+       (g[2] != 0 or "cmd-ran" not in g[3]) and (ROOT or g[2] != 4)))]  # posix bash refuses to define those
 check("hide.sh: an exported function named like a command it runs never runs, by bash, bash --posix or sh (BT6-H2, R50-F1)",
       bad == [], str(bad[:3]))
 rc, out = run(["bash", "-c", 'f9() { :; }; export -f f9; bash "$0" -n unshare bash -c "declare -F f9 || builtin echo f9 gone"',
@@ -3477,8 +3635,8 @@ time.sleep(2.5)
 check("gate: a command that times out is stopped with its descendants (Codex P2)",
       (rc_to, out_to) == (124, "timed out") and time.time() - t0 < 8 and not os.path.exists(mark_to),
       f"{rc_to} {out_to!r}, marker {'written' if os.path.exists(mark_to) else 'not written'}")
-seen31 = run(["git", "config", "--global", "--list", "--show-origin", "--name-only"])[1]
-check("gate: nothing of the caller's git reaches its fixtures, and its home is its own (BT31-H1, H2, H3)", os.environ["HOME"].startswith(WORK + "/") and not [k for k in os.environ if k.startswith("GIT_")] and "XDG_CONFIG_HOME" not in os.environ
+seen31 = run(["git", "-C", "/", "config", "--list", "--show-origin", "--name-only"])[1]  # every scope (BT34-H4)
+check("gate: nothing of the caller's git reaches its fixtures, and its home is its own (BT31-H1, H2, H3)", os.environ["HOME"].startswith(WORK + "/") and [k for k in os.environ if k.startswith("GIT_")] == ["GIT_CONFIG_NOSYSTEM"] and "XDG_CONFIG_HOME" not in os.environ
       and {l.split("\t")[0] for l in seen31.splitlines()} == {"file:" + os.path.join(os.environ["HOME"], ".gitconfig")}, seen31)
 plain31 = os.path.join(WORK, "plain31")
 os.makedirs(plain31, exist_ok=True)
@@ -3491,6 +3649,29 @@ for f, v in (("pids.max", ""), ("pids.current", "0\n"), ("cgroup.procs", "")):
         fh.write(v)
 log31s = [run([sh, rcw, os.path.join(plain31, "no-such-directory", "log"), "touch", os.path.join(plain31, "ran")], env=envw(BT_CGROUP=log31)) for sh in dict.fromkeys(filter(None, (shutil_which("dash"), shutil_which("bash"))))] if end31 else []
 check("run-contained.sh: a LOG it cannot write is 9, said as such, and CMD never runs (BT31-H9)", None if not log31s else all(rc == 9 and "NOT RUN CONTAINED: cannot write " in out for rc, out in log31s) and not os.path.exists(os.path.join(plain31, "ran")), str(log31s) if log31s else "no flock here")
+src34 = read_text(os.path.abspath(sys.argv[0]))
+harness34 = os.path.join(plain31, "ended.py")
+write_text(harness34, "import os, signal, subprocess, sys, time\nresults, CHECKED = [], []\nWORK = os.getcwd()\nsys.argv = sys.argv[:1]\n" + "".join(re.search(r"\ndef %s\(.*?\n\n\n" % f, src34, re.S).group(0) for f in ("check", "finish", "crashed", "own_cgroup", "ancestors", "others_left", "run", "ended"))
+           + "sys.excepthook = crashed\nrun(['sh', '-c', 'echo $$ > pid34; exec sleep 60'])\n")
+def end34(argv, ready, env=None):  # (exit status, output) of argv, in a group of its own that gets a SIGTERM once the file ready has a line
+    p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env, cwd=plain31, start_new_session=True, encoding="utf-8", errors="replace")
+    for _ in range(300):
+        if os.path.exists(ready) and read_text(ready).endswith("\n"):
+            break
+        time.sleep(0.1)
+    os.killpg(p.pid, signal.SIGTERM)
+    try:
+        return p.returncode, p.communicate(timeout=30)[0], p.returncode
+    except subprocess.TimeoutExpired:
+        os.killpg(p.pid, 9)
+        return None, p.communicate()[0], None
+pid34 = os.path.join(plain31, "pid34")
+a34 = end34(["/usr/bin/python3", "-I", harness34], pid34)
+time.sleep(0.2)
+runs34 = os.path.exists(pid34) and os.path.exists("/proc/" + read_text(pid34).strip()) and "sleep" in read_text("/proc/" + read_text(pid34).strip() + "/cmdline")
+write_text(os.path.join(log31, "cgroup.procs"), ""); write_text(os.path.join(log31, "pids.current"), "0\n")
+b34 = end34(["sh", rcw, os.devnull, "sh", "-c", ': > "$0/cgroup.procs"; trap "exit 5" TERM; echo r > "$0/ready"; sleep 30 & wait', log31], os.path.join(log31, "ready"), env=envw(BT_CGROUP=log31)) if end31 else None
+check("gate: ended from outside, it ends its command and gives the summary, and the wrapper still reports (BT34-H1)", a34[2] == 1 and "GATE: 0 PASS, 1 FAIL" in a34[1] and "signal 15" in a34[1] and not runs34 and (b34 is None or (b34[2] == 5 and "rc=5 left=0" in b34[1])), f"{a34} {runs34} {b34}")
 long_cg = "/sys/fs/cgroup/pids/" + "r80" * 100  # R80-F2: a lock file name too long to make (ENAMETOOLONG)
 got80 = []
 for sh80 in ("dash", "bash"):
@@ -3526,7 +3707,7 @@ CONTAINED = [  # Codex P2, run contained: (name, command, under a waiting parent
 
 
 CONTAINED_CAN_RUN = ROOT and os.path.exists(rcw) and "BT_CGROUP" in open(rcw).read()
-CONTAINED_NEEDS = "needs root and the kept run-contained.sh"
+CONTAINED_NEEDS = "needs root with CAP_SYS_ADMIN and the kept run-contained.sh"
 
 
 def contained_checks(cgroot):  # R77-F1, R77-F2: one (name, ok, detail) for every CONTAINED check, whatever is missing
@@ -3592,7 +3773,7 @@ check("gate: a cgroup it makes but cannot use is NOT PROBED for each contained c
               if CONTAINED_CAN_RUN else d == CONTAINED_NEEDS for _, _, d in plain), str(plain))
 NAME_NOCG = "gate: a btgate cgroup a namespace hides is no cgroup, so a timeout cannot stop the gate on it (the no-cgroup run)"
 if not ROOT or own_cgroup() is None:
-    check(NAME_NOCG, None, "needs root and a cgroup it runs in (run contained, BT_IN_CGROUP)")
+    check(NAME_NOCG, None, "needs root with CAP_SYS_ADMIN and a cgroup it runs in (run contained, BT_IN_CGROUP)")
 else:  # the gate's own own_cgroup(), in a mount namespace whose /sys/fs/cgroup is an empty tmpfs
     src_oc = re.search(r"\ndef own_cgroup\(.*?\n\n\n", open(os.path.abspath(sys.argv[0]), encoding="utf-8").read(), re.S).group(0)
     rc_n, out_n = run(["unshare", "-m", "sh", "-c", 'mount -t tmpfs none /sys/fs/cgroup && exec "$@"', "sh",
@@ -3677,13 +3858,24 @@ else:
           f"{rc8} {out8!r}")
 
 
-def reconcile(rows, names, skipped):  # BT8-H5, R82-F1: (row, the record it gets) for each row no check printed; every
+def written_in(src):  # BT34-H5: is there a check of that name in the source: a text, or an f-string, whose own letters are most of
+    texts = set()  # the row's name (its head can be a loop's, and what stands in braces is not known)
+    for n in ast.walk(ast.parse(src)):
+        if isinstance(n, ast.Constant) and isinstance(n.value, str):
+            texts.add((n.value,))
+        elif isinstance(n, ast.JoinedStr):
+            texts.add(tuple(p.value for p in n.values if isinstance(p, ast.Constant)))
+    found = [(sum(map(len, t)), re.compile(".*".join(map(re.escape, t)), re.S)) for t in texts]
+    return lambda row: any(2 * k > len(row) >= k and f.search(row) for k, f in found)
+
+
+def reconcile(rows, names, skipped, written=lambda row: True):  # BT8-H5, R82-F1: (row, the record it gets) for each row no check printed; every
     out = []  # row is one concrete name, each shell's own, so a variant skipped is never covered by another that ran
     for row in rows:
         if row in names:
             continue
         head = row[:row.index(": ") + 2] if ": " in row else row
-        why = [(h, r) for h, r in skipped if h == head]
+        why = [(h, r) for h, r in skipped if h == head and written(row)]
         out.append((row, [(row, r) for _, r in why] or None))
     return out
 
@@ -3763,6 +3955,8 @@ check("gate: a NOT PROBED record with no reason is found, one with a reason is n
 via_skip = unreasoned([(n, None, skip_detail(r)) for n, r in (("x", ""), ("y", "   "), ("z", NOT_ROOT), ("w", None))])
 check("gate: a skipped block's empty reason stays empty through its prefix, and is found (R80-F1)",
       via_skip == ["x", "y", "w"], str(via_skip))  # R81-F1: a reason of None, as "not run: None", passed before
+gone34 = reconcile(["h: a check that is there (A)", "h: a check that is gone (B)"], [], [("h: ", NOT_ROOT)], written_in('check("h: a check that is there (A)", True)'))
+check("gate: a row of a skipped block whose check is gone from the source is a FAIL, not NOT PROBED (BT34-H5)", [bool(w) for _, w in gone34] == [True, False], str(gone34))
 rec_test = reconcile(["a: x (A)", "h [bash]: y (B)", "h [sh]: y (B)", "q: w (D)"], ["a: x (A)", "h [bash]: y (B)"],
                      [("h [sh]: ", NOT_ROOT)])  # R82-F1: one shell's run, the other's skipped
 check("gate: the inventory reconciliation finds a row with no record, and one a skipped block covers (BT8-H5)",
@@ -3782,7 +3976,7 @@ else:
           and dup_test == [False, False, False, True], f"{[r for r in all_rows if '<' in r and '>' in r]}; "
           f"twice: {sorted({r for r in all_rows if all_rows.count(r) > 1})}; a second NAME_INV, NAME_WHY row: {dup_test}; "
           f"not rows of the table: {bad_rows}")
-    missing = reconcile(rows, [n for n, _, _ in CHECKED], SKIPPED)
+    missing = reconcile(rows, [n for n, _, _ in CHECKED], SKIPPED, written_in(read_text(os.path.abspath(sys.argv[0]))))
     for row, records in missing:
         for name, reason in records or []:
             check(name, None, skip_detail(reason))
