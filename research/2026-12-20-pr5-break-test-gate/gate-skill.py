@@ -3,7 +3,7 @@
 # compared with what the text says it prints. Each check prints "CHECK <name>: PASS|FAIL|NOT PROBED <detail>"; the last
 # line is "GATE: <passed> PASS, <failed> FAIL, <n> NOT PROBED, <run> run". Exit 1 on any FAIL. The recipes' python3 is
 # the first on PATH; the validator runs under /usr/bin/python3 (it needs yaml). BT_VALIDATE names the validator.
-import ast, hashlib, itertools, json, math, os, pwd, re, shlex, subprocess, sys, tarfile, tempfile, time, zipfile
+import ast, hashlib, itertools, json, math, os, pwd, re, shlex, socket, subprocess, sys, tarfile, tempfile, time, zipfile
 import shutil
 from shutil import which as shutil_which
 
@@ -2160,7 +2160,7 @@ os.chmod(os.path.join(d108, "old93", "unshare"), 0o755)
 out93 = shell("sh", help108 + 'boxed echo RAN; echo "rc $?"', env=dict({k: v for k, v in s31.items() if k != "BT_BOX"}, PATH=os.path.join(d108, "old93") + ":" + os.environ.get("PATH", os.defpath)), cwd=d108)[1]
 check("the box: a busy one says which process has it and is not NO BOX, killing that process ends it, and an unshare that lacks an option is NO BOX (BT17-H11, BT17-H12)", None if got92 is None else [l for l in got92 if "Killed" not in l] == ["BOX BUSY: process P has one open: nothing was run. Wait for it, or endbox", "next"] and "rc 125" in out93.splitlines() and "NO BOX: this system gives no mount and process namespaces, or has no unshare and flock that can make them" in out93 and "RAN" not in out93.splitlines(), none82 if got92 is None else f"{got92} {out93[-300:]}")
 check("text: a commit in a clone in the box, containers that outlive it, what a run meets only because of the box, ssh's settings with and without a file of the user's (BT17-H2, H5, H6, H8, H10)", 'Commit there in the box too, `boxed git commit -m "..."`: a commit runs the hooks that the clone\'s setup can have put there.' in rec99 and "commit, in the box, with a message naming the finding." in flat98 and "git -c core.hooksPath=/dev/null commit -m" in text["references/fetchproof.md"]
-      and "remove the containers that a run started through Docker before the next run, those of the run's own project alone" in rec99 and "What a run meets only because of the box is not the project's failure: `Read-only file system`; `Invalid cross-device link`," in rec99
+      and "What Docker does for a run is done outside the box and stays after it, an image that the next clone would take for its own too: after each run, `undock` removes what the run's compose project has there, and nothing else." in rec99 and "What a run meets only because of the box is not the project's failure: `Read-only file system`; `Invalid cross-device link`," in rec99
       and "keep `$S` off a small tmpfs." in rec99 and '`export GIT_SSH_COMMAND="ssh -F $([ -e ~/.ssh/config ] && echo ~/.ssh/config || echo none)"`' in rec99, "not in the text")
 reg94 = """D="$HOME/.local/share/kotlin/daemon $HOME/.kotlin/daemon $HOME/g/daemon $HOME/x/kotlin/daemon $HOME/.m2/mvnd/registry"; for d in $D; do mkdir -p "$d" && echo reg > "$d/r"; done; export D GRADLE_USER_HOME="$HOME/g" XDG_DATA_HOME="$HOME/x" SCCACHE_SERVER_PORT=4226 SCCACHE_SERVER_UDS=/x; boxed sh -c 'for d in $D; do ls -A "$d" | wc -l; echo new > "$d/n" || echo refused; done; echo "$SCCACHE_SERVER_PORT ${SCCACHE_SERVER_UDS-unset}"'; echo "rc $?"; cat $HOME/.kotlin/daemon/* $HOME/g/daemon/* $HOME/x/kotlin/daemon/* | sort | uniq -c | tr -d ' '"""
 got94 = [in82("reg94" + str(u), reg94, user=u) for u in (False, True)] if BOXES else None
@@ -2292,8 +2292,8 @@ check("session layout: docker compose has a project name of the run's own, whate
 var116 = "KUBECONFIG DOCKER_CONFIG CLOUDSDK_CONFIG AZURE_CONFIG_DIR GH_CONFIG_DIR AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE".split()
 out116 = shell("sh", help108 + "(newhome && env) | grep -c '=/mine/'; env | grep -c '=/mine/'", env=dict(s31, **{v: "/mine/" + v for v in var116}), cwd=d108)[1].splitlines()[-2:]
 check("session layout: an empty home does not leave the user's logins in reach by a variable (BT23-H4)", out116 == ["0", str(len(var116))], str(out116))
-check("text: the run's own containers alone are removed, a name past the variable is looked for, no shared cache is written, every git command in a set-up clone goes in the box (BT23-H1, H2, H5, H10)", '(`docker compose -p "${COMPOSE_PROJECT_NAME:?}" down -v`), never by a name or a list that can hold the user\'s.' in rec99
-      and "where one of that name is there, no step that uses it is run without the user's yes." in rec99
+check("text: the run's own containers alone are removed, a name past the variable is looked for, no shared cache is written, every git command in a set-up clone goes in the box (BT23-H1, H2, H5, H10)", "What else a run made there (`docker run`, `docker build`, `-p`) is removed by its id, once the user has seen it." in rec99
+      and "there, look for the project's own containers too;" in rec99
       and "switch a cache that others read (a remote one) off altogether, by its own option, or a probe's build is replayed for them; where that cannot be done, ask the user." in flat98
       and "which `add`, `status`, `diff` and `reset` run. `recheck` is a function: `echo 'recheck \"$S/fix/clone\"' | boxed`." in rec99, "not in the text")
 made117 = re.findall(r'(?m)^(?:  )?mkclone ([^ "$]+)', text["references/probe-recipes.md"]) + re.findall(r"&& mkclone ([^ \"$]+) &&", text["references/probe-recipes.md"])
@@ -2301,18 +2301,48 @@ ex117 = [b for _, b in blocks if b.startswith("mkclone probe/clone &&")]
 out117 = shell("sh", help108 + 'HEAD_SHA=$(git -C "$CHECKOUT" rev-parse HEAD)\n' + (ex117[0] if len(ex117) == 1 else "false") + '\nfor c in probe node22 autocrlf; do (cd "$S/$c/clone" && [ ! -e ../left ] && echo x > ../left && echo "$c alone"); done', env=dict(s31, S=os.path.join(d108, "s117")), cwd=d108)[1].splitlines()[-3:]
 again117 = shell("sh", help108 + 'HEAD_SHA=1111111111111111111111111111111111111111; mkclone one/clone; echo "rc $?"; HEAD_SHA=$(git -C "$CHECKOUT" rev-parse HEAD); mkclone one/clone; echo "rc $?"; ls "$S" | grep -c "^one.rejected"', env=dict(s31, S=os.path.join(d108, "t117")), cwd=d108)[1].splitlines()
 check("session layout: each clone that the text has made is alone in its directory, so that none passes on what another wrote beside it (Codex on 76ae666)", len(made117) >= 5 and all(m.count("/") == 1 and m.endswith("/clone") for m in made117) and out117 == ["probe alone", "node22 alone", "autocrlf alone"] and [l for l in again117 if re.fullmatch("rc [01]|[0-9]+", l)] == ["rc 1", "rc 0", "1"], f"{made117} {out117} {again117}")
-down118 = re.search(r'`(docker compose -p [^`]* down -v)`', rec99)
-os.makedirs(os.path.join(d108, "dk118"))
-write_text(os.path.join(d108, "dk118", "docker"), '#!/bin/sh\necho "$3 $4" >> "$RAN118"\n')
-os.chmod(os.path.join(d108, "dk118", "docker"), 0o755)
-env118 = dict({k: v for k, v in s31.items() if k != "COMPOSE_PROJECT_NAME"}, PATH=os.path.join(d108, "dk118") + ":" + os.environ.get("PATH", os.defpath), RAN118=os.path.join(d108, "ran118"))
-out118 = [shell("sh", pre + (down118[1] if down118 else "false"), env=env118, cwd=d108)[0] for pre in ("", "COMPOSE_PROJECT_NAME=; export COMPOSE_PROJECT_NAME; ", "COMPOSE_PROJECT_NAME=bt1; ")]
-ran118 = read_text(os.path.join(d108, "ran118")).splitlines() if os.path.exists(os.path.join(d108, "ran118")) else []
+env118 = {k: v for k, v in s31.items() if k != "COMPOSE_PROJECT_NAME"}
 bare118 = [l for _, b in blocks for l in b.splitlines() if " env -i " in l and "vitest" in l]
 kept118 = shell("sh", "COMPOSE_PROJECT_NAME=bt1; S=/x; " + bare118[0].replace("fresh && ", "").replace("npx vitest run", "env"), env=env118, cwd=d108)[1].splitlines() if len(bare118) == 1 else []
-check("text: a service of the user's own at a port that the tests use is looked for before the first run; the command that removes containers stops where the run's name is not set, and the emptied environment keeps that name (BT24-H1, H2, H3)", out118[0] != 0 and out118[1] != 0 and out118[2] == 0 and ran118 == ["bt1 down"] and "COMPOSE_PROJECT_NAME=bt1" in kept118
-      and "Where something does, the run gets a service of its own at another port, or that step is run only with the user's yes." in rec99
-      and "whether one of the user's own already listens where the tests look for it: they would write to it, so the run gets one of its own, or the user is asked first" in flat98, f"{out118} {ran118} {kept118}")
+check("text: the emptied environment keeps the run's name for docker compose (BT24-H3)", "COMPOSE_PROJECT_NAME=bt1" in kept118, str(kept118))
+os.makedirs(os.path.join(d108, "dk119"))
+write_text(os.path.join(d108, "dk119", "docker"), "#!" + sys.executable + " -I" + """
+import fnmatch, os, sys
+a, own = sys.argv[1:], os.environ["OWN119"]
+if os.environ.get("DOWN119"): sys.exit("no daemon")
+kind = {"ps": "container", "rm": "container"}.get(a[0]) or a.pop(0)
+if a[0] == "rm":
+    if a[-1] == os.environ.get("KEEP119"): sys.exit("in use")
+    print(kind, a[-1], file=open(os.environ["RAN119"], "a")); sys.exit()
+has = [("container", "c1", own, ""), ("container", "c2", own, ""), ("container", "cu", "co", ""), ("network", "n1", own, ""), ("network", "nu", "co", ""), ("volume", "v1", own, ""), ("volume", "vu", "", ""),
+       ("image", "i1", own, "app:dev"), ("image", "i2", own, own + "-web:latest"), ("image", "i3", "", own + "-old:latest"), ("image", "iu", "", "co-web:latest"), ("image", "ix", "", own + "9-other:latest")]
+want = [a[i + 1].split("=", 1) for i, x in enumerate(a) if x == "--filter"]
+for k, ident, project, name in has:
+    ok = {"label": lambda v: project and v == "com.docker.compose.project=" + project, "reference": lambda v: fnmatch.fnmatch(name.split(":")[0], v), "dangling": lambda v: v == "false"}
+    if k == kind and all(ok[f](v) for f, v in want): print(name if "--format" in a else ident)
+""")
+os.chmod(os.path.join(d108, "dk119", "docker"), 0o755)
+got119 = []
+for sh119, more119 in (("sh", {}), ("bash", {}), (os.environ.get("BT_ZSH") or "sh", {}), ("sh", {"KEEP119": "v1"}), ("sh", {"DOWN119": "1"})):
+    ran119 = os.path.join(d108, "ran119"); write_text(ran119, "")
+    end119 = shell(sh119, help108 + 'OWN119=$COMPOSE_PROJECT_NAME; export OWN119; undock; echo "rc $?"', env=dict(s31, PATH=os.path.join(d108, "dk119") + ":" + os.environ.get("PATH", os.defpath), RAN119=ran119, **more119), cwd=d108)[1]
+    end119 = re.findall("(?m)^rc [0-9]+$", end119)
+    got119.append((end119, sorted(re.sub("bt[0-9]+-", "OWN-", l) for l in read_text(ran119).splitlines())))
+all119 = ["container c1", "container c2", "image OWN-old:latest", "image OWN-web:latest", "image app:dev", "network n1", "volume v1"]
+check("session layout: undock removes what the run's own compose project has at Docker, its images too, and nothing of the user's; it fails where Docker is not reached or a removal is refused (BT25-H1, H6, H7)", got119 == [(["rc 0"], all119)] * 3 + [(["rc 1"], [l for l in all119 if l != "volume v1"]), (["rc 1"], [])], str(got119))
+look120 = re.search(r"`(bash -c 'exec 3<> /dev/tcp/localhost/PORT')`", rec99)
+with socket.socket() as l120:
+    l120.bind(("127.0.0.1", 0)); l120.listen(); port120 = str(l120.getsockname()[1])
+    try: socket.create_connection(l120.getsockname(), 5).close(); lo120 = True
+    except OSError: lo120 = False  # a network namespace with its loopback down: nothing can be asked there
+    end120 = [shell("sh", look120[1].replace("PORT", port120) if look120 else "false", env=s31, cwd=d108)[0]]
+end120.append(shell("sh", look120[1].replace("PORT", port120) if look120 else "true", env=s31, cwd=d108)[0])
+text120 = ("So before each run, not only the first, look whether something is there already that the project's files, scripts and tests use, with the values that your shell gives their variables:" in rec99 and "and each socket file; where the project names none, or a probe unsets what names it, at the usual one of the client" in rec99
+           and "a volume (`name`, `external`), a network or an image (`image` beside `build`, `docker build -t`): `docker ps -a`, `docker volume ls`, `docker network ls`, `docker image ls`." in rec99
+           and "in each directory outside the clone that they give a container (`volumes`, `-v`: `~/.m2`, `~/.aws`, Docker's own socket): Docker runs outside the box, so a container writes to the real one." in rec99
+           and "Where something is there, the steps that use it are run only with the user's yes, told that they write to it. Without it they are not run, and the report says so. Nor is a test run whose own service did not start." in rec99
+           and "whether one of the user's own is there already where the tests look for it (a port, a socket file, a name at Docker, a directory that a container mounts): they would write to it, so the user is asked first" in flat98)
+check("text: before each run a service of the user's is looked for at a port, a socket file and each name at Docker, and what a container mounts, and what uses it is run only with their yes; the command given for a port tells one in use from a free one (BT25-H1 to H5)", None if text120 and not lo120 else text120 and end120[0] == 0 and end120[1] != 0, "no loopback here" if not lo120 else f"{end120}")
 os.makedirs(os.path.join(d108, "none80"))
 write_text(os.path.join(d108, "none80", "unshare"), "#!/bin/sh\necho not permitted >&2\nexit 1\n")
 os.chmod(os.path.join(d108, "none80", "unshare"), 0o755)
