@@ -14,8 +14,9 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OB
 # would send the clones' git commands to the checkout. Fill the next four in once, as they are, not as commands: a new
 # shell that worked them out again could get another head, or none.
 S= CHECKOUT=; S="/path/to/scratch" CHECKOUT="/path/to/checkout"  # absolute paths, quoted; S a short one: a socket under
-# TMPDIR has about 100 characters; and not in your home: tools read the settings of every directory above a clone. Made
-# with `mktemp -d /var/tmp/bt.XXXXXX`, it is closed to the machine's other accounts, which a copied .env must be
+# TMPDIR has about 100 characters; and not in your home: tools read the settings of every directory above a clone. Where
+# the pinning recipe made one, it is that one. Made with `mktemp -d /var/tmp/bt.XXXXXX`, it is closed to the machine's
+# other accounts, which a copied .env must be
 HEAD_SHA=FULL_COMMIT_ID B=break-test/YYYY-MM-DD  # the head under test (the pinned one, else the checkout's); the fix branch
 # (in the pinned-branch setup, the current branch)
 case $S,$CHECKOUT in /?*,/?*) [ -d "$CHECKOUT" ] ;; *) false ;; esac ||  # an unquoted space leaves both empty
@@ -68,7 +69,8 @@ FIX= FROM=$CHECKOUT  # what clones are made from: "$S/clone", the host's clone, 
 export CI="${CI:-true}"  # as CI has it: without it vitest, for one, writes a missing snapshot and passes
 cn=$(printf %s "$S" | cksum); export COMPOSE_PROJECT_NAME="bt${cn%% *}"  # the run's own: with the name that the project's file
 # gives, a clone's `docker compose` would replace the containers that you have running
-export TURBO_CACHE=local:rw  # Turborepo stores what a probe built in the cache that your team shares, with --force too
+export TURBO_CACHE=local:rw TURBO_API=http://127.0.0.1:1  # Turborepo stores what a probe built in the cache that your team
+# shares, with --force too; one that does not know the first (2.2 and before) gets no further than the second
 boxed() {  # boxed RUN, or boxed with a script on its input, for bash (for sh, where there is no bash), which has this file
   # read first. RUN can write in $S, /tmp, /var/tmp, /dev and /run, as root also the kernel's settings (/proc/sys, /sys),
   # and nowhere else: not in the checkout, not on your disks under /run/media, not in your tools, whatever they are set to. It has your home, but what it writes
@@ -270,26 +272,31 @@ One box at a time. It is the containment that section 2 asks for: what a script 
 it, so what must run together goes in one script. `BOX BUSY` names the process that has one open: wait for it, or end it
 and all that is in it with `endbox`, not with `kill` and that number, which can name another process by then.
 
-The box has the user's network, their sockets and their Docker. A service that a step of the gate uses there can be the
-user's, with their data: a test writes to it, and passes on it though the run's own did not start. So before each run, not
-only the first, look whether something is there already that the project's files, scripts and tests use, with the values that
-your shell gives their variables:
-- at each port (`bash -c 'exec 3<> /dev/tcp/localhost/PORT'` has status 0 where something listens) and each socket file; where
-  the project names none, or a probe unsets what names it, at the usual one of the client (PostgreSQL, MySQL, Redis);
-- at Docker, where names are everyone's, for each name that they give a container (`container_name`, `docker run --name`), a
-  volume (`name`, `external`), a network or an image (`image` beside `build`, `docker build -t`): `docker ps -a`,
-  `docker volume ls`, `docker network ls`, `docker image ls`. The run's own name for a compose project does not reach a script
-  that gives `-p`, or tests whose tool empties their environment (tox): there, look for the project's own containers too;
-- in each directory outside the clone that they give a container (`volumes`, `-v`: `~/.m2`, `~/.aws`, Docker's own socket):
-  Docker runs outside the box, so a container writes to the real one.
+The box has the user's network and sockets. A service that a step of the gate uses there can be the user's, with their data:
+a test writes to it, and passes on it though the run's own did not start. So before each run, not only the first, look
+whether something is there already that the project's files, scripts and tests use, with the values that your shell gives
+their variables: at each port (`bash -c 'exec 3<> /dev/tcp/localhost/PORT'` has status 0 where something listens) and each
+socket file; where the project names none, or a probe unsets what names it, at the usual one of the client (PostgreSQL,
+MySQL, Redis). Where something is there, the steps that use it are run only with the user's yes, told that they can change
+it and empty it. Without it they are not run, and the report says so. Nor is a test run whose own service did not start:
+`must`, in the gate script, ends the gate there.
 
-Where something is there, the steps that use it are run only with the user's yes, told that they write to it. Without it they
-are not run, and the report says so. Nor is a test run whose own service did not start.
+The box does not hold Docker. What its daemon does for a run is done outside, where the user's containers, volumes and files
+are. So, unless the machine is disposable, a step that uses Docker (Compose, a tool that starts containers) is run only with
+the user's yes, asked before the first run, as where there is no box. Tell them what the project's files, scripts and tests
+give Docker that can be theirs too:
+- each port, and each name of a container, a volume, a network or an image;
+- each name of a Compose project that wins over the run's: `-p`, a `COMPOSE_PROJECT_NAME` that a script or a Makefile sets,
+  and the file's `name` where a tool empties the environment of the tests (tox);
+- each directory outside the clone that a container mounts: it is written to, and made in their real home if it is missing.
 
-What Docker does for a run is done outside the box and stays after it, an image that the next clone would take for its own
-too: after each run, `undock` removes what the run's compose project has there, and nothing else. What else a run made there
-(`docker run`, `docker build`, `-p`) is removed by its id, once the user has seen it. An empty home has none of the user's
-Docker contexts, so before `newhome`: `export DOCKER_HOST="$(docker context inspect -f '{{.Endpoints.docker.Host}}')"`.
+Without the yes these steps are not run, and the report says so. Say there too what a pass can rest on: for a new clone
+Docker still has its build cache and the images it fetched, and in the offline probe it still has its network.
+
+After each run with Docker, outside the box, `undock` removes what the run's own compose project has there, an image that
+the next clone would take for its own too, and nothing else. What else a run made there (`docker run`, `docker build`, `-p`)
+is removed by its id, once the user has seen it. An empty home has none of the user's Docker contexts, so before `newhome`:
+`export DOCKER_HOST="$(docker context inspect -f '{{.Endpoints.docker.Host}}')"`.
 
 The box hides the registries of Gradle's, mvnd's and Kotlin's daemons, so that a build there does not go
 to one of yours that runs already: in their usual places, and in those that `GRADLE_USER_HOME` and `XDG_DATA_HOME` name, not
@@ -518,6 +525,8 @@ step() { name=$1; shift; say "### $name: $*"
   hash -r                              # a tool that a step has just installed, not the one this shell found before
   rc=0; "$@" > "$L/$name.log" 2>&1 || rc=$?; say "### $name rc=$rc"
   [ "$rc" = 0 ] || GATE=1; }           # every step runs and is logged; any failure fails the gate
+must() { step "$@"; [ "$rc" = 0 ] || { say "### $1 failed: NOTHING AFTER IT WAS RUN"; say "### gate rc=1"; exit 1; }; }
+# for a step that starts a service of the run's own, and fails where that is not up: the tests would go to one of the user's
 if h=$(git rev-parse HEAD) && st=$(git status --porcelain); then
   say "### commit $h, $(printf '%s' "$st" | grep -c .) files changed, in $PWD"
 else GATE=1; say "### commit and changed files NOT KNOWN: git cannot read the clone, in $PWD"; fi
@@ -646,7 +655,7 @@ fresh && ( newhome || exit 2  # a download that an earlier run kept would hide h
 unshare -rn bash -c "python3 $S/lo-up.py || exit 2
   command -v curl >/dev/null || { echo 'NOT PERFORMED: no curl for the control'; exit 2; }
   if curl -sS --max-time 5 https://registry.npmjs.org/ >/dev/null 2>&1; then echo 'NOT PERFORMED: the network is reachable'; exit 2; fi
-  echo offline; node scripts/prepare-fetchproof.mjs && npx vitest run --reporter=json --outputFile=$S/logs/offline.json" )
+  echo offline; node scripts/prepare-fetchproof.mjs && npx vitest run --reporter=json --outputFile=$TMPDIR/offline.json" )
 ```
 
 For an ordinary user these tests run as root of a namespace, who may read a file of mode 000, and whom a test can skip: run
@@ -764,7 +773,8 @@ anything is fetched, so an interrupted run leaves that status:
 (
   set -euo pipefail
   unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR
-  S=$(mktemp -d "${TMPDIR:-/tmp}/break-test.XXXXXX") || exit 2      # fresh: no leftover clone is reused
+  S=$(mktemp -d "${TMPDIR:-/tmp}/break-test.XXXXXX") || exit 2      # fresh: no leftover clone is reused;
+  # layout.sh, written after this, gets it as its S
   echo "work directory: $S" >&2
   sha() { [[ $1 =~ ^[0-9a-f]{40}$ ]]; }
   # head and base from one response, so they describe one state of the pull request; read, never typed
