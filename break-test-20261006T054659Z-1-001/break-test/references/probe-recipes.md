@@ -280,7 +280,8 @@ their variables: at each port (`bash -c 'exec 3<> /dev/tcp/localhost/PORT'` has 
 socket file; where the project names none, or a probe unsets what names it, at the usual one of the client (PostgreSQL,
 MySQL, Redis). Where something is there, the steps that use it are run only with the user's yes, told that they can change
 it and empty it. Without it they are not run, and the report says so. Nor is a test run whose own service did not start:
-`must`, in the gate script, ends the gate there, and with `free` where one of theirs has come up since the look.
+`must`, in the gate script, ends the gate there, and with `free` where one of theirs has come up since the
+look, or one that an earlier run left is still up: one gate to a box, and with Docker, `undock` after each.
 
 The box does not hold Docker. What its daemon does for a run is done outside, where the user's containers, volumes and files
 are. So, unless the machine is disposable, a step that uses Docker (Compose, a tool that starts containers) is run only with
@@ -288,7 +289,8 @@ the user's yes, asked before the first run, as where there is no box. Tell them 
 give Docker that can be theirs too:
 - each port, and each name of a container, a volume, a network or an image;
 - each name of a Compose project that wins over the run's: `-p`, a `COMPOSE_PROJECT_NAME` that a script or a Makefile sets,
-  and, where a tool empties the environment of the tests (tox), the file's `name`, or `clone` in every clone if it has none;
+  and, where a tool empties the environment of the tests (tox), the file's `name`, or if it has none, the name of the directory
+  that the compose file is in: `docker` for `docker/compose.yml`, as in the user's checkout, `clone` for one at a clone's top;
 - each directory outside the clone that a container mounts: it is written to, and made in their real home if it is missing.
 
 Without the yes these steps are not run, and the report says so. Say there too what a pass can rest on: for a new clone
