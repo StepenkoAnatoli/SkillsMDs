@@ -6,7 +6,7 @@ How the kit was actually used on 2026-10-03 to close the facts the probes could 
 
 ## The rules
 
-What rule 3 of SKILL.md's *External facts* sends to:
+What rule 3 of `SKILL.md`, *External facts: Fetchproof*, sends to:
 
 1. **One nested research project per break test,** under the repository's research convention (`docs/research/<YYYY-MM-DD>-break-test-external-facts/` unless the project records another), scaffolded with `new-project.mjs` in a clone made for it, not in the user's checkout, nor in the clone the fixes go on, where `recheck` and the gate would meet its files, and never at the repository root. Every kit command after that runs from inside that folder.
 2. **The kit's loop, scoped to the facts the probes left open:** `decompose.mjs --dry-run`, mark every map row (dismissing with a reason is fine, omitting is not), one unknown `U-n` per external fact a cause or recommendation rests on, the owner's pages named directly in `plan.json` (official documentation, the tool's repository, the advisory), `research.mjs --dry-run` then collect, rewrite each `Finding` with a `[quote: ...]` copied from the capture on one line, `preflight.mjs` until `PASS`, `brief.mjs` and answer its two judgement sections.

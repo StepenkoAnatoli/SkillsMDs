@@ -4,6 +4,8 @@
 [ "$#" -gt 0 ] || { echo "NOT APPLIED: name the files of the patch: apply_fix.sh FILE..." >&2; exit 2; }
 . "$(dirname "$0")/layout.sh" || exit
 [ -s "$S/fix.patch" ] && [ -s "$S/msg.txt" ] || { echo "NOT APPLIED: there is no patch in $S/fix.patch, or no message in $S/msg.txt" >&2; exit 2; }
+git -C "$CHECKOUT" merge-base --is-ancestor "$HEAD_SHA" "refs/heads/$B" 2> /dev/null ||
+  { echo "NOT APPLIED: the checkout's branch $B does not have the head under test, $HEAD_SHA: a fix there would not be on what was tested" >&2; exit 2; }
 co() { git -C "$CHECKOUT" -c core.hooksPath=/dev/null "$@"; }  # the user's hooks can build, reformat or stash there
 on_b() { [ "$(co symbolic-ref -q HEAD)" = "refs/heads/$B" ]; }
 oid() { if [ -L "$CHECKOUT/$1" ]; then readlink -n -- "$CHECKOUT/$1" | co hash-object --stdin; else  # oid FILE NAME: what

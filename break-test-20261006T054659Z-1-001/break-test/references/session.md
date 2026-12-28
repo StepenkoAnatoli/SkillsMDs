@@ -5,7 +5,7 @@
 ```sh
 sh SKILL/scripts/pin.sh start CHECKOUT                       # the commit that the checkout has checked out
 sh SKILL/scripts/pin.sh start CHECKOUT pr OWNER/REPO N       # a pull request, by gh
-sh SKILL/scripts/pin.sh start CHECKOUT branch OWNER/REPO NAME  # or any address that git takes, in place of OWNER/REPO
+sh SKILL/scripts/pin.sh start CHECKOUT branch OWNER/REPO NAME  # or an address, or a full path, in place of OWNER/REPO
 ```
 
 Script: `scripts/pin.sh`
@@ -25,8 +25,9 @@ At the end of the run, `sh "$S/pin.sh" end` reads the source again and records o
 - `HEAD NOT READ`, exit 3: the result is unverified, not passed.
 
 A result is for the recorded head, not for a later one, and not for the head's merge with a base that moved since.
-Where the start says `NOT TESTED` of commits that the checkout has on top of the host's head, ask the user which head is meant, and
-without an answer test the checkout's, and say in the report that the host does not have it.
+Where the start says `NOT TESTED` of commits that the checkout has on top of this head, ask the user which head is meant, and
+without an answer test the checkout's, and say in the report that the host does not have it. Where it says `APART` (a branch that was
+amended or rebased, here or on the host), ask too, and without an answer go on with this head and say so. It gives the command for either.
 
 ## Session layout
 
