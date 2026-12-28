@@ -11,7 +11,7 @@ How the kit was actually used on 2026-10-03 to close the facts the probes could 
 ```sh
 export FETCHPROOF_HOME=/path/to/Fetchproof/fetchproof   # the kit folder inside the checkout
 export FETCHPROOF_TRANSPORT=http-keyless                      # free; no key on this machine
-node "$FETCHPROOF_HOME/bin/doctor.mjs"                        # from the repository root
+mkclone kit/clone && cd "${S:?}/kit/clone" && node "$FETCHPROOF_HOME/bin/doctor.mjs"  # a clone made for this
 ```
 
 `doctor` then warns that the commit and edit gates are not installed and that no install state is recorded. Those warnings go in the report; they do not stop a collection. Say in the report that the kit ran from a checkout.
@@ -22,9 +22,10 @@ Read the whole verdict. At MoonAliza's root, `doctor` raised one *critical* that
 
 ```sh
 P=docs/research/$(date +%F)-break-test-external-facts
-node "$FETCHPROOF_HOME/bin/new-project.mjs" "$P" --topic "Facts the break test could not observe: ..." --kit "$FETCHPROOF_HOME"
-cd "$P"
-node "$FETCHPROOF_HOME/bin/decompose.mjs" --dry-run     # writes research/MAP.md; keyless, so spends nothing either way
+cd "${S:?}/kit/clone" &&                                # the same clone, never the user's checkout
+  { [ ! -e "$P" ] || P=$P-$(date +%H%M); } &&           # where an earlier run of this day left a project
+  node "$FETCHPROOF_HOME/bin/new-project.mjs" "$P" --topic "Facts the break test could not observe: ..." --kit "$FETCHPROOF_HOME" &&
+  cd "$P" && node "$FETCHPROOF_HOME/bin/decompose.mjs" --dry-run     # writes research/MAP.md; keyless, so spends nothing either way
 ```
 
 The nine universal map rows are about data sources; for documentation facts most are `DISMISSED` with a reason (no auth, no quota, no cost, public pages) and a few are `COVERED` by the unknowns. Add one topic row per tool (`S-1 npm's install-script policy`, `S-2 esbuild's postinstall`, `S-3 engine-strict`).
@@ -55,11 +56,16 @@ Keep the thin captures: rewrite their `Finding` to say the page is client-render
 
 ## Commit
 
-The ledger is a dotfile and must travel with the corpus:
+The ledger is a dotfile and must travel with the corpus. It goes from the kit's clone to the one the fixes go on, in the box:
 
 ```sh
-git add docs/research/<project>/ && git add -f docs/research/<project>/research/raw/.fetches.jsonl
-git commit -m "research: <topic>"
+boxed <<'END'
+P=docs/research/<project>; cd "$S/fix/clone" && mkdir -p docs/research &&
+  { [ ! -e "$P" ] || { echo "NOT COMMITTED: $P is there already" >&2; false; }; } && cp -R "$S/kit/clone/$P" docs/research/ &&
+  git add "$P" && git add -f "$P/research/raw/.fetches.jsonl" &&
+  git -c core.hooksPath=/dev/null commit -m "research: <topic>" &&  # without the hooks that the clone's setup can have put there
+  git status --short --ignored -- "$P"  # prints what the project's ignore rules kept out: add it with `git add -f`, and commit
+END
 ```
 
 Commit the corpus before the report commit that cites its `E-nn` rows.
