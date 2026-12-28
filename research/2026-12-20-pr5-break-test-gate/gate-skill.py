@@ -2372,8 +2372,8 @@ for first in ("must services false", "must services true", "step services false"
     end122 = shell("sh", "rm -f ran; L=$PWD/l$N sh gate.sh", env=dict(s31, BT_BOX="agreed", N=str(len(out122))), cwd=d122)
     out122.append((end122[0], os.path.exists(os.path.join(d122, "ran")), "NOTHING AFTER IT WAS RUN" in end122[1], re.findall("(?m)^### gate rc=.*$", end122[1]) == ["### gate rc=1"]))
 check("gate script: must ends the gate where a service of the run's own is not up, so that no test goes to one of the user's (BT26-H1)", out122 == [(1, False, True, True), (1, True, False, True), (1, True, False, True)], str(out122))
-out123 = shell("sh", help108 + 'echo "at ${TURBO_CACHE-unset} $TURBO_API"', env=dict(s31, TURBO_API="https://cache.example", TURBO_CACHE="remote:rw"), cwd=d108)[1].splitlines()[-1:]
-check("session layout: a Turborepo that does not know TURBO_CACHE does not reach the shared cache either (BT26-H4)", out123 == ["at unset http://127.0.0.1:1"], str(out123))
+out123 = shell("sh", help108 + 'echo "at ${TURBO_CACHE-unset} $TURBO_API $(sh -c \'echo $TURBO_TOKEN\')"', env=dict(s31, TURBO_API="https://cache.example", TURBO_TOKEN="theirs", TURBO_CACHE="remote:rw"), cwd=d108)[1].splitlines()[-1:]
+check("session layout: a Turborepo that does not know TURBO_CACHE does not reach the shared cache either (BT26-H4)", out123 == ["at unset http://127.0.0.1:1 none"], str(out123))
 check("text: a step that uses Docker is run only with the user's yes, told what of theirs it can reach (BT25-H1, H5, BT26-H2, H3, H5, H7)", "The box does not hold Docker." in rec99 and "So, unless the machine is disposable, a step that uses Docker (Compose, a tool that starts containers) is run only with the user's yes, asked before the first run, as where there is no box." in rec99
       and "each port, and each name of a container, a volume, a network or an image; - each name of a Compose project that wins over the run's: `-p`, a `COMPOSE_PROJECT_NAME` that a script or a Makefile sets, and, where a tool empties the environment of the tests (tox), the file's `name`, or if it has none, the name of the directory that the compose file is in:" in rec99
       and "each directory outside the clone that a container mounts: it is written to, and made in their real home if it is missing. Without the yes these steps are not run, and the report says so." in rec99
@@ -2472,7 +2472,7 @@ for x in ("open", "open", "new", "group"):
     end160 = shell("sh", help108, env=dict(s31, S=os.path.join(d160, x), BT_OPEN_S="1"), cwd=d108)[1]
     got160.append(("OPEN: other accounts can go into" in end160, f"ABOVE THE CLONES: {os.path.realpath(d160)}/node_modules: " in end160))
 check("session layout: a scratch directory that others can enter, and what lies above it that a clone's tools read, are named once (follow-ups 9 and 10)", got160 == [(True, True), (False, False), (False, True), (True, True)] and os.stat(os.path.join(d160, "new")).st_mode & 0o77 == 0, str(got160))
-got161 = in82("pipe161", """mkfifo p q && mount --bind p q && boxed echo ran; echo "rc $?"; umount q""") if BOXES and os.geteuid() == 0 else None
+got161 = in82("pipe161", """mkfifo p q && unshare -m sh -c 'mount --bind p q && . "$S/layout.sh" && cd "$S" && boxed echo ran'; echo "rc $?" """) if BOXES and os.geteuid() == 0 else None
 check("the box: a named pipe as a mount point does not stop it (follow-ups 11 and 16)", None if got161 is None else got161[-2:] == ["ran", "rc 0"] and '*" - autofs "*) continue' in text["references/probe-recipes.md"], none82 if got161 is None else str(got161))
 check("session layout: no Turborepo setting that its own flags refuse (follow-up 13)", "TURBO_CACHE=" not in re.sub("#.*", "", lay[0]) and "unset TURBO_CACHE" in lay[0], "not in the text")
 out162 = shell("sh", help108 + 'mkclone probe/clone; echo "rc $?"', env=dict(s31, S=os.path.join(d129, "s-whole"), CHECKOUT=os.path.join(d129, "src"), FROM=os.path.join(d129, "src"), HEAD_SHA=shell("sh", "git rev-parse HEAD", cwd=os.path.join(d129, "src"))[1].strip()), cwd=d129)[1]
@@ -2492,9 +2492,34 @@ out164 = shell("sh", help108 + 'leadsout "$D164"; echo "rc $?"', env=dict(s31, D
 check("clones: a link to what is not there yet is followed without readlink -m, and one that leads out is still named (follow-up 18)", sorted(re.findall("LEADS OUT: (\\S+)", out164)) == ["./away", "./back", "./sub/odd"] and "rc 1" in out164, out164[-500:])
 sk165, pr165 = text["SKILL.md"], text["references/probe-recipes.md"]
 want165 = {"4": "A check that a fix lets the gate reach for the first time has no baseline yet: run it three times on the untouched code in that way" in sk165, "5": "failing now and then before is no excuse for failing most of the time after" in sk165,
-           "6": "`v8.getHeapStatistics().heap_size_limit`" in sk165, "7": 'grep -nIF -- "$CHECKOUT/"` finds it.' in pr165, "8": 'export GEM_HOME="$HOME/.gem" GEM_PATH="$HOME/.gem"' in pr165, "19": "echo '*' > .venv/.gitignore" in pr165,
+           "6": "`v8.getHeapStatistics().heap_size_limit`" in sk165, "19": "echo '*' > .venv/.gitignore" in pr165,
            "20": pr165.count("-c commit.gpgsign=false -c user.name=probe") == 2, "21": "the report goes to $TMPDIR/offline.json" in pr165 and "or the diff is empty" in pr165, "22": '`df -h "$S"`' in sk165, "23": "From 3.13 on it has" in pr165, "24": "in the directory where the gate runs cargo" in pr165}
 check("text: the follow-ups that are a sentence or a word (4 to 8, 19 to 24)", all(want165.values()), str([k for k, v in want165.items() if not v]))
+d166 = os.path.join(d108, "f166")
+os.makedirs(os.path.join(d166, "probe", "clone", "vend")); os.makedirs(os.path.join(d166, "app"))
+co166, cl166 = os.path.join(d166, "app"), os.path.join(d166, "probe", "clone")
+grep166 = re.findall(r'`(git -C "\$S/probe/clone" grep[^`]*)`', pr165)
+shell("sh", "git init -q . && git init -q vend", env=dict(os.environ, **OWNGIT), cwd=cl166)
+for f, body in (("end", f"cd {co166} && x"), ("eol", f"P={co166}"), ("quoted", f'cd "{co166}"'), ("slash", f"{co166}/x"), (".env", f"D={co166}/d"), ("vend/s", f"run {co166}/s"), ("longer", f"{co166}lication {co166}2")):
+    write_text(os.path.join(cl166, f), body + "\n")
+write_text(os.path.join(cl166, ".gitignore"), ".env\n")
+out166 = shell("sh", grep166[0] if len(grep166) == 1 else "false", env=dict(s31, S=d166, CHECKOUT=co166), cwd=d108)[1]
+check("clones: a step that names the checkout by its full path is found: at a line's end, in quotes, in a copied .env, in a submodule; a longer name is not (BT32-H1)", sorted(l.split(":")[0] for l in out166.splitlines()) == [".env", "end", "eol", "quoted", "slash", "vend/s"], out166[-600:])
+gem167 = re.findall(r'`(export GEM_HOME=[^`]*)`', pr165)
+os.makedirs(os.path.join(d166, "home")); os.makedirs(os.path.join(d166, "mine"))
+out167 = shell("sh", (gem167[0] if len(gem167) == 1 else "false") + """ && ruby -e 'require "minitest"; puts "minitest"; puts Gem.path' && rake --version""", env=dict(os.environ, HOME=os.path.join(d166, "home"), GEM_PATH=os.path.join(d166, "mine")), cwd=d166)[1].splitlines() if shutil_which("ruby") and shutil_which("rake") and shell("sh", "rake --version && ruby -e 'require \"minitest\"'", cwd=d166)[0] == 0 else None
+check("a new home: a step that installs gems still finds Ruby's own (rake, minitest), and not those of a GEM_PATH of the user's (BT32-H5)", None if out167 is None else out167[:1] == ["minitest"] and out167[-1].startswith("rake, version") and os.path.join(d166, "home", ".gem") in out167 and os.path.join(d166, "mine") not in out167, "no Ruby with its own rake and minitest here" if out167 is None else str(out167)[-500:])
+write_text(os.path.join(d158, "stands.py"), """import sys; sys.path.insert(0, ".")
+import _bt_shim, os
+from unittest import mock
+with mock.patch("os.fstat", return_value=mock.MagicMock()): os.kill(os.getpid(), 0)
+""")
+end168 = shell("sh", "python3 -B stands.py", env=dict(s31, SIGNAL_LOG=os.path.join(d158, "signals168")), cwd=d158)
+rows168 = read_text(os.path.join(d158, "signals168")) if os.path.exists(os.path.join(d158, "signals168")) else ""
+check("recorder: a signal sent while a test has its stand-in for os.fstat is in the log (BT32-H9)", end168[0] == 0 and rows168.count('"mechanism": "kill"') == 1 and "a line was lost" not in end168[1], end168[1][-300:] + rows168[-300:])
+want169 = {"H3": "with the state that the earlier check leaves under the fix" in sk165, "H4": "If it fails in a rerun too, compare how often" in sk165 and "section 2's rule for intermittent failures decides first" in sk165, "H6": 'take (os, "waitid") out of REMOVE' in pr165,
+           "H7": "a step that runs as one of them (su postgres) fails there for the probe's reason" in pr165, "H8": "for one there, say in the report that a pass can rest on it" in pr165}
+check("text: the state a new baseline is taken with, an intermittent test that fails again, the waitid entry, a file in /, another account's step (BT32-H3, H4, H6 to H8)", all(want169.values()), str([k for k, v in want169.items() if not v]))
 os.makedirs(os.path.join(d108, "none80"))
 write_text(os.path.join(d108, "none80", "unshare"), "#!/bin/sh\necho not permitted >&2\nexit 1\n")
 os.chmod(os.path.join(d108, "none80", "unshare"), 0o755)
