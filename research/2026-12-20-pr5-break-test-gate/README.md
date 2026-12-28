@@ -1,6 +1,6 @@
 # The gate of PR #5, and its kept counterexamples
 
-`gate-skill.py` is the gate the break-test skill's pull request #5 (branch `claude/break-test-lessons-179`) was reviewed with, from round 7 to the final head. It checks the skill's form, builds and validates the zip, then extracts every recipe the pull request changed from `break-test/references/probe-recipes.md` and runs it as written, comparing each output with what the text says. Every finding a GPT review round or a break test reproduced was kept here as a check that failed on the head it was found on and passes once it is fixed. `inventory.md` lists them, with where each came from.
+`gate-skill.py` is the gate the break-test skill's pull request #5 (branch `claude/break-test-lessons-179`) was reviewed with, from round 7 to the final head, `e2c2943`, merged into `main` as `cb984e7` on 2026-12-28. It checks the skill's form, builds and validates the zip, then extracts every recipe the pull request changed from `break-test/references/probe-recipes.md` and runs it as written, comparing each output with what the text says. Every finding a GPT review round or a break test reproduced was kept here as a check that failed on the head it was found on and passes once it is fixed. `inventory.md` lists them, with where each came from.
 
 ## Files
 
