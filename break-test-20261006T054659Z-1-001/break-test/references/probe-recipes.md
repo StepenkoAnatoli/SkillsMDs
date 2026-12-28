@@ -67,7 +67,7 @@ yours || { echo "NO LAYOUT: a clone's pip would write into it. Take away what le
 FIX= FROM=$CHECKOUT  # what clones are made from: "$S/clone", the host's clone, instead where the checkout lacks that head
 export CI="${CI:-true}"  # as CI has it: without it vitest, for one, writes a missing snapshot and passes
 cn=$(printf %s "$S" | cksum); export COMPOSE_PROJECT_NAME="bt${cn%% *}"  # the run's own: with the name that the project's file
-# gives, a clone's `docker compose` would replace the containers that you have running, and `down -v` delete their volumes
+# gives, a clone's `docker compose` would replace the containers that you have running
 export TURBO_CACHE=local:rw  # Turborepo stores what a probe built in the cache that your team shares, with --force too
 boxed() {  # boxed RUN, or boxed with a script on its input, for bash (for sh, where there is no bash), which has this file
   # read first. RUN can write in $S, /tmp, /var/tmp, /dev and /run, as root also the kernel's settings (/proc/sys, /sys),
@@ -165,6 +165,18 @@ renewed() (  # names each file of the layer that has a refresh token, is newer t
   grep -rilE 'refresh[-_ ]?token' . 2> /dev/null | while IFS= read -r re_f; do
     [ ! "$re_f" -nt "$HOME/$re_f" ] || [ ! -f "$HOME/$re_f" ] || cmp -s "$re_f" "$HOME/$re_f" || echo "RENEWED IN THE BOX: $PWD/${re_f#./}"; done
 )
+undock() (  # removes what the run's own compose project has at Docker, and nothing else: what carries Compose's label for it, and
+  # the images named after it (an older builder gives them no label)
+  ud_p=bt${cn%% *} ud_r=0; ud_l=label=com.docker.compose.project=$ud_p
+  docker ps -q > /dev/null || exit
+  for ud_i in $(docker ps -aq --filter "$ud_l"); do docker rm -fv "$ud_i" > /dev/null || ud_r=1; done
+  for ud_k in network volume; do
+    for ud_i in $(docker "$ud_k" ls -q --filter "$ud_l"); do docker "$ud_k" rm "$ud_i" > /dev/null || ud_r=1; done; done
+  for ud_i in $(for ud_f in "$ud_l" "reference=$ud_p-*"; do
+      docker image ls --filter dangling=false --filter "$ud_f" --format '{{.Repository}}:{{.Tag}}'; done | sort -u); do
+    docker image rm "$ud_i" > /dev/null || ud_r=1; done
+  exit "$ud_r"
+)
 outside() (  # what is new or changed since the run began, by anyone, at places that no clone, TMPDIR or HOME replaces: files
   # and directories, three levels deep. What find says it cannot read was not looked at
   [ -e "$S/started" ] || { echo "NOT LOOKED AT: $S/started is not there" >&2; exit 1; }
@@ -256,19 +268,28 @@ that the user agreed to run in the checkout itself (SKILL.md, section 0, item 3)
 
 One box at a time. It is the containment that section 2 asks for: what a script starts, a build's daemon too, ends with
 it, so what must run together goes in one script. `BOX BUSY` names the process that has one open: wait for it, or end it
-and all that is in it with `endbox`, not with `kill` and that number, which can name another process by then. What a server
-of yours does for a run is done outside the box and stays after it: remove the containers that a run started through Docker
-before the next run, those of the run's own project alone (`docker compose -p "${COMPOSE_PROJECT_NAME:?}" down -v`), never by
-a name or a list that can hold the user's. Where the project gives a name of its own past that variable (`container_name`,
-`-p`, a tool that starts its containers itself, or one that empties the environment of the tests, as tox does), look at
-`docker ps -a` and `docker volume ls` before the first run: where one of that name is there, no step that uses it is run
-without the user's yes.
+and all that is in it with `endbox`, not with `kill` and that number, which can name another process by then.
 
-The box has the user's network, so that a service which the tests reach at a port (a database, a queue, the project's own
-server) can be the user's, with their data: the tests write to it, and pass on it though the run's own did not start. Before
-the first run, look at what listens (`ss -ltn`, or `lsof -nP -iTCP -sTCP:LISTEN`) for each port that the project's
-configuration and tests name. Where something does, the run gets a service of its own at another port, or that step is run
-only with the user's yes.
+The box has the user's network, their sockets and their Docker. A service that a step of the gate uses there can be the
+user's, with their data: a test writes to it, and passes on it though the run's own did not start. So before each run, not
+only the first, look whether something is there already that the project's files, scripts and tests use, with the values that
+your shell gives their variables:
+- at each port (`bash -c 'exec 3<> /dev/tcp/localhost/PORT'` has status 0 where something listens) and each socket file; where
+  the project names none, or a probe unsets what names it, at the usual one of the client (PostgreSQL, MySQL, Redis);
+- at Docker, where names are everyone's, for each name that they give a container (`container_name`, `docker run --name`), a
+  volume (`name`, `external`), a network or an image (`image` beside `build`, `docker build -t`): `docker ps -a`,
+  `docker volume ls`, `docker network ls`, `docker image ls`. The run's own name for a compose project does not reach a script
+  that gives `-p`, or tests whose tool empties their environment (tox): there, look for the project's own containers too;
+- in each directory outside the clone that they give a container (`volumes`, `-v`: `~/.m2`, `~/.aws`, Docker's own socket):
+  Docker runs outside the box, so a container writes to the real one.
+
+Where something is there, the steps that use it are run only with the user's yes, told that they write to it. Without it they
+are not run, and the report says so. Nor is a test run whose own service did not start.
+
+What Docker does for a run is done outside the box and stays after it, an image that the next clone would take for its own
+too: after each run, `undock` removes what the run's compose project has there, and nothing else. What else a run made there
+(`docker run`, `docker build`, `-p`) is removed by its id, once the user has seen it. An empty home has none of the user's
+Docker contexts, so before `newhome`: `export DOCKER_HOST="$(docker context inspect -f '{{.Endpoints.docker.Host}}')"`.
 
 The box hides the registries of Gradle's, mvnd's and Kotlin's daemons, so that a build there does not go
 to one of yours that runs already: in their usual places, and in those that `GRADLE_USER_HOME` and `XDG_DATA_HOME` name, not
