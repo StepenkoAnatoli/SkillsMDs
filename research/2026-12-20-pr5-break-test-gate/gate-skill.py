@@ -106,10 +106,16 @@ def ancestors():  # the gate's own parents (run-contained.sh's shell, a wrapper 
     return seen
 
 
-def others_left(cg):  # processes in the gate's cgroup other than the gate itself and its parents
-    with open(os.path.join(cg, "cgroup.procs")) as f:
-        mine = ancestors() | {os.getpid()}
-        return [int(x) for x in f.read().split() if int(x) not in mine]
+def others_left(cg):  # processes in the gate's cgroup, or in one below it, other than the gate itself and its parents
+    mine, left = ancestors() | {os.getpid()}, []
+    for d, _, _ in os.walk(cg):
+        try:
+            with open(os.path.join(d, "cgroup.procs")) as f:
+                left += [int(x) for x in f.read().split() if int(x) not in mine]
+        except OSError:
+            if d == cg:
+                raise  # one below it can be gone meanwhile
+    return left
 
 
 def run(argv, env=None, cwd=None, timeout=90):
@@ -3510,6 +3516,10 @@ CONTAINED = [  # Codex P2, run contained: (name, command, under a waiting parent
      "setsid sleep 30 & sleep 100", False,
      lambda rc, log: "CHECK gate: a command that timed out left nothing running: FAIL" in log
      and log.rstrip().endswith("(stopped: a timed-out command left processes)") and rc == 9),
+    ("gate: a timed-out command that moved into a cgroup below the gate's stops it too, run contained (Codex on e8a8dd1)",
+     """mkdir "$BT_IN_CGROUP/below" && setsid sh -c 'echo $$ > "$BT_IN_CGROUP/below/cgroup.procs" && exec sleep 30' & sleep 100""", False,
+     lambda rc, log: "CHECK gate: a command that timed out left nothing running: FAIL" in log
+     and log.rstrip().endswith("(stopped: a timed-out command left processes)") and rc == 9),
     ("gate: its own parents in the cgroup are not leftovers of a timed-out command (Codex P2, uid run)",
      "sleep 100", True,
      lambda rc, log: rc == 0 and "left nothing running" not in log and "(124, 'timed out')" in log)]
@@ -3544,8 +3554,9 @@ def contained_checks(cgroot):  # R77-F1, R77-F2: one (name, ok, detail) for ever
         said = ""
         try:  # BT8-H4: a cgroup made but not usable, or a wrapper that refused before its log, is NOT PROBED, not a crash
             rc_s, said = run(["sh", rcw, logp] + argv, env=envw(BT_CGROUP=cgs), timeout=60)
-            for q in open(os.path.join(cgs, "cgroup.procs")).read().split():
-                os.kill(int(q), 9)  # what the harness left, in the cgroup made here
+            for d, _, _ in os.walk(cgs):
+                for q in open(os.path.join(d, "cgroup.procs")).read().split():
+                    os.kill(int(q), 9)  # what the harness left, in the cgroup made here or below it
             for _ in range(50):
                 if open(os.path.join(cgs, "pids.current")).read().strip() == "0":
                     break
@@ -3555,10 +3566,11 @@ def contained_checks(cgroot):  # R77-F1, R77-F2: one (name, ok, detail) for ever
             out.append((name, None, f"not run contained in {cgs}: {error}; the wrapper said {said[-200:]!r}"))
             continue
         finally:
-            try:
-                os.rmdir(cgs)
-            except OSError:
-                pass
+            for d, _, _ in list(os.walk(cgs, topdown=False)):
+                try:
+                    os.rmdir(d)
+                except OSError:
+                    pass
         out.append((name, judge(rc_s, log), f"rc {rc_s}: {log[-200:]!r}"))
     return out
 
