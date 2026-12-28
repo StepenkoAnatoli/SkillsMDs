@@ -11,7 +11,7 @@ How the kit was actually used on 2026-10-03 to close the facts the probes could 
 ```sh
 export FETCHPROOF_HOME=/path/to/Fetchproof/fetchproof   # the kit folder inside the checkout
 export FETCHPROOF_TRANSPORT=http-keyless                      # free; no key on this machine
-cd "${S:?}/clone-fix" && node "$FETCHPROOF_HOME/bin/doctor.mjs"  # the clone the fixes go on, or one made for this
+cd "${S:?}/fix/clone" && node "$FETCHPROOF_HOME/bin/doctor.mjs"  # the clone the fixes go on, or one made for this
 ```
 
 `doctor` then warns that the commit and edit gates are not installed and that no install state is recorded. Those warnings go in the report; they do not stop a collection. Say in the report that the kit ran from a checkout.
@@ -22,7 +22,7 @@ Read the whole verdict. At MoonAliza's root, `doctor` raised one *critical* that
 
 ```sh
 P=docs/research/$(date +%F)-break-test-external-facts
-cd "${S:?}/clone-fix" &&                                # the same clone, never the user's checkout
+cd "${S:?}/fix/clone" &&                                # the same clone, never the user's checkout
   node "$FETCHPROOF_HOME/bin/new-project.mjs" "$P" --topic "Facts the break test could not observe: ..." --kit "$FETCHPROOF_HOME" &&
   cd "$P" && node "$FETCHPROOF_HOME/bin/decompose.mjs" --dry-run     # writes research/MAP.md; keyless, so spends nothing either way
 ```
@@ -58,7 +58,7 @@ Keep the thin captures: rewrite their `Finding` to say the page is client-render
 The ledger is a dotfile and must travel with the corpus:
 
 ```sh
-cd "${S:?}/clone-fix" && git add docs/research/<project>/ && git add -f docs/research/<project>/research/raw/.fetches.jsonl &&
+cd "${S:?}/fix/clone" && git add docs/research/<project>/ && git add -f docs/research/<project>/research/raw/.fetches.jsonl &&
   git -c core.hooksPath=/dev/null commit -m "research: <topic>"  # without the hooks that the clone's setup can have put there
 ```
 
