@@ -646,7 +646,7 @@ fresh && ( newhome || exit 2  # a download that an earlier run kept would hide h
 unshare -rn bash -c "python3 $S/lo-up.py || exit 2
   command -v curl >/dev/null || { echo 'NOT PERFORMED: no curl for the control'; exit 2; }
   if curl -sS --max-time 5 https://registry.npmjs.org/ >/dev/null 2>&1; then echo 'NOT PERFORMED: the network is reachable'; exit 2; fi
-  echo offline; node scripts/prepare-fetchproof.mjs && npx vitest run --reporter=json --outputFile=$OUT" )
+  echo offline; node scripts/prepare-fetchproof.mjs && npx vitest run --reporter=json --outputFile=$S/logs/offline.json" )
 ```
 
 For an ordinary user these tests run as root of a namespace, who may read a file of mode 000, and whom a test can skip: run
@@ -1121,13 +1121,15 @@ the history, so later commit messages (which can name the very defects the revie
 ```sh
 set -- .  # then one ':(exclude)DIR' for each directory that keeps counterexamples or earlier break-test reports, as in
 # set -- . ':(exclude)research/break-tests'
-git -c core.hooksPath=/dev/null clone -q --bare --template= --no-hardlinks "$S/clone" "$S/review.git" &&  # a copy of its own, for
+C=$S/clone; [ -d "$C" ] || C=$CHECKOUT  # the host's clone of the pinning recipe, else the checkout: it is only read
+: "${BASE_SHA:=$(sed -n 's/^base //p' "$S/provenance.txt")}"  # the pinned base; where none was pinned, set BASE_SHA first
+git -c core.hooksPath=/dev/null clone -q --bare --template= --no-hardlinks "$C" "$S/review.git" &&  # a copy of its own, for
   mkdir -p "$S/review.git/info" &&  # attributes that give every file, and as committed: export-subst writes commit titles
   echo '* -export-ignore -export-subst' >> "$S/review.git/info/attributes" &&
-  mkdir "$S/review" && git --git-dir="$S/review.git" archive --format=tar -o "$S/review.tar" "$HEAD" "$@" &&
+  mkdir "$S/review" && git --git-dir="$S/review.git" archive --format=tar -o "$S/review.tar" "$HEAD_SHA" "$@" &&
   env -u TAR_OPTIONS tar -xf "$S/review.tar" -C "$S/review" &&
-  from=$(git -C "$S/clone" merge-base "$BASE" "$HEAD") &&  # not the base itself: what it gained since is not the change's
-  git -C "$S/clone" diff --no-ext-diff --no-textconv --no-color "$from" "$HEAD" -- "$@" > "$S/review.diff" ||
+  from=$(git -C "$C" merge-base "$BASE_SHA" "$HEAD_SHA") &&  # not the base itself: what it gained since is not the change's
+  git -C "$C" diff --no-ext-diff --no-textconv --no-color "$from" "$HEAD_SHA" -- "$@" > "$S/review.diff" ||
   { echo "NO HAND-OFF: the snapshot or the diff is incomplete" >&2; false; }
 ```
 
@@ -1136,7 +1138,7 @@ reads it is no longer fresh. Tell the reviewer which directories were left out.
 
 `git archive` honours the `export-ignore` and `export-subst` attributes, which the copy's own `info/attributes` turns
 off (the clone, where the gate runs, keeps the project's); still check that the snapshot holds every changed file and
-its callers (compare `git ls-tree -r --name-only "$HEAD"` with it, the excluded directories apart) before the handoff.
+its callers (compare `git --git-dir="$S/review.git" ls-tree -r --name-only "$HEAD_SHA"` with it, the excluded directories apart) before the handoff.
 Brief the reviewer with the paths of these two, the section 3A text, and the gate's commands; nothing from the pull
 request's conversation or earlier reviews. Ask for one record per hypothesis, in `$S/hypotheses.md`:
 
@@ -1686,7 +1688,7 @@ same uid may trace, signal or read. Run as root in a PID and mount namespace of 
 directory to `/mnt` (another uid may not be able to reach `$S`), and drop to the uid for the command alone. Keep a
 command after it, so the shell, not the code under test, is the namespace's first process. `SNAP`, when set, is a tar
 of the code under test, from the hand-off's copy, which leaves no file out (`git --git-dir="$S/review.git" archive --format=tar
--o "$S/snap.tar" "$HEAD"`):
+-o "$S/snap.tar" "$HEAD_SHA"`):
 
 ```sh
 id=$(python3 -I -S -c 'import grp, os, pwd  # a uid and gid with no account and no process here: not the user, nor a service
