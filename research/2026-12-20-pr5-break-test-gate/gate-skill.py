@@ -2640,7 +2640,7 @@ d171 = os.path.join(d108, "pin 171's")
 os.makedirs(os.path.join(d171, "bin")); os.makedirs(os.path.join(d171, "s"))
 shell("sh", "git init -q -b main src && cd src && echo 1 > a && git add a && " + GC + " -m 1 && git clone -q --bare . ../host.git && git clone -q ../host.git ../co && git -C ../host.git config uploadpack.allowAnySHA1InWant true && "
       "echo 2 > a && " + GC + "a -m 2 && git push -q ../host.git HEAD:refs/heads/topic HEAD:refs/pull/7/head", cwd=d171)
-write_text(os.path.join(d171, "bin", "gh"), "#!/bin/sh\n[ ! -e \"$GONE171\" ] || exit 1\necho \"$(git -C \"$HOST171\" rev-parse refs/pull/7/head) $(git -C \"$HOST171\" rev-parse refs/heads/main)\"\n")
+write_text(os.path.join(d171, "bin", "gh"), "#!/bin/sh\n[ ! -e \"$GONE171\" ] || exit 1\necho \"$(git -C \"$HOST171\" rev-parse refs/pull/7/head) $(git -C \"$HOST171\" rev-parse refs/heads/main)$(case \"$*\" in *.head.ref*) echo ' topic' ;; esac)\"\n")
 os.chmod(os.path.join(d171, "bin", "gh"), 0o755)
 e171 = dict(s31, BT_DIR=os.path.join(d171, "s"), HOST171=os.path.join(d171, "host.git"), GONE171=os.path.join(d171, "gone"), BT_HOST=d171, PATH=os.path.join(d171, "bin") + ":" + os.environ.get("PATH", os.defpath))
 PIN171 = shlex.quote(os.path.join(SK, "scripts", "pin.sh"))
@@ -2678,7 +2678,7 @@ check("recorder: a stand-in for the calls that the group scan makes changes neit
 d176 = os.path.join(d108, "files 176")
 os.makedirs(os.path.join(d176, "s"))
 C176 = "commit -q -m "
-shell("sh", """git init -q -b main src && cd src && echo 1 > a && echo 1 > b && mkdir -p sub && echo 1 > sub/c && git add . && """ + GC + """ -m 1 && git clone -q --bare . ../host.git && git switch -q -c topic && echo 2 > a && """ + GC + """a -m topic &&
+shell("sh", """git init -q -b main src && cd src && echo 1 > a && echo 1 > b && mkdir -p sub && echo 1 > sub/c && mkdir .githooks && printf '#!/bin/sh\\necho ran >> "$MARK"\\n' > .githooks/post-checkout && chmod +x .githooks/post-checkout && git add . && """ + GC + """ -m 1 && git clone -q --bare . ../host.git && git switch -q -c topic && echo 2 > a && """ + GC + """a -m topic &&
 git push -q ../host.git HEAD:refs/heads/topic HEAD:refs/pull/7/head && git clone -q -b topic ../host.git ../co && git switch -q main && echo later > later && git add . && """ + GC + """ -m later && git push -q ../host.git main &&
 cd .. && git -C co config user.name U && git -C co config user.email u@u && git -C co config commit.gpgsign false""", cwd=d176)
 os.makedirs(os.path.join(d176, "nobash"))
@@ -2687,30 +2687,46 @@ for x in ("awk", "cat", "chmod", "cksum", "cp", "cut", "date", "dirname", "find"
 e176 = {k: v for k, v in e171.items() if k not in ("S", "CHECKOUT", "HEAD_SHA", "BASE_SHA", "B", "FROM", "FIX")}  # nothing that an agent's own shell does not have
 e176.update(BT_DIR=os.path.join(d176, "s"), HOST171=os.path.join(d176, "host.git"), GONE171=os.path.join(d176, "gone"), BT_HOST=d176, BT_BRANCH="topic")
 def files(args, then, **kw):  # pin.sh start by sh, and then what the texts say, in a shell that has read the layout it filled in
-    return shell("sh", f"""sh {PIN171} start "$PWD/co" {args} > o 2>&1; echo "start $?"; grep -E '^(NOT TESTED|NO BASE|BEHIND|pin)' o; D=$(sed -n 's/^scratch   //p' o); . "$D/layout.sh"; {then}""", env=dict(e176, **kw), cwd=d176)[1]
+    return shell("sh", f"""sh {PIN171} start "$PWD/co" {args} > o 2>&1; echo "start $?"; grep -E '^(NOT TESTED|APART|NO BASE|BEHIND|pin)' o; D=$(sed -n 's/^scratch   //p' o); . "$D/layout.sh"; {then}""", env=dict(e176, **kw), cwd=d176)[1]
 fix176 = """mkclone probe/clone && cd "$S/probe/clone" && echo 3 > sub/c && """ + (pin[0].replace("set -- scripts/x.mjs ", "set -- sub/c ") if pin else "false") + """cd "$CHECKOUT/.." && sh "$S/apply_fix.sh" sub/c; echo "no message $?"; echo "fix c" > "$S/msg.txt"; sh "$S/apply_fix.sh"; echo "no file $?"
 echo mine > co/b; git -C co add b; sh "$S/apply_fix.sh" sub/c; echo "applied $?"; git -C co log --format=%s -1; git -C co status --short; sh "$S/pin.sh" end; echo "end $?"; git -C co push -q origin topic; sh "$S/pin.sh" end; echo "end $?"; """
 hand176 = (hand54[0] if hand54 else "false") + """echo "hand-off $?"; ls "$S/review"; grep -c '^diff' "$S/review.diff"\n"""
 out176 = {"base": files("pr host.git 7", hand176 + """echo "from ${FROM#"$S/"}" """), "no host": files("pr host.git 7", hand176, BT_HOST="/nonexistent"), "fixed": files("branch host.git topic", fix176),
-          "ahead": files("branch host.git topic", "true") if shell("sh", "cd co && git commit -q --no-verify -a -m mine", cwd=d176)[0] == 0 else "", "apart": files("branch host.git topic", "true") if shell("sh", "cd co && git commit -q --amend -m other && git reset -q --hard HEAD~1 && git commit -q --amend -m amended", cwd=d176)[0] == 0 else "",
+          "ahead": files("branch host.git topic", "true") + files("pr host.git 7", "true") if shell("sh", "cd co && git commit -q --no-verify -a -m mine", cwd=d176)[0] == 0 else "", "apart": files("branch host.git topic", "true") + files("pr host.git 7", "true") if shell("sh", "cd co && git commit -q --amend -m other && git reset -q --hard HEAD~1 && git commit -q --amend -m amended", cwd=d176)[0] == 0 else "",
           "level": files("branch host.git topic", "true") if shell("sh", "cd co && git reset -q --hard origin/topic", cwd=d176)[0] == 0 else "",
+          "elsewhere": files("pr host.git 7", "git -C co switch -q topic; git -C co reset -q --hard origin/topic") if shell("sh", "cd co && git commit -q --no-verify --allow-empty -m mine && git switch -q -c elsewhere HEAD~3", cwd=d176)[0] == 0 else "",  # known by the name that gh gives
           "no bash": files("", """command -v bash; mkclone c && git -C "$S/c" log -1 --format=%s; sh "$S/pin.sh" end""", PATH=os.path.join(d176, "nobash"))}
 check("the scripts as the files they are: a pull request whose base the checkout lacks is handed to the reviewer from the host's clone, and without a host it is said what is missing (BT36-H4)", out176["base"].splitlines() == ["start 0", "hand-off 0", "a", "b", "sub", "1", "from clone"]
       and "NO BASE: " in out176["no host"] and "start 0" in out176["no host"] and "NO HAND-OFF: " in out176["no host"] and "hand-off 1" in out176["no host"], f"{out176['base']!r} {out176['no host']!r}")
 said176 = [l for l in out176["fixed"].splitlines() if re.match(r"(no |applied|end|HEAD|fix c$|[MADR ?]{2} )", l)]
 check("the scripts as the files they are: a fix goes into the checkout by apply_fix.sh alone, beside what the user has staged, and stays the run's own once it is pushed (BT36-H5, BT36-H7)", said176 == ["no message 2", "no file 2", "applied 0", "fix c", "M  b", "HEAD UNCHANGED", "end 0", "HEAD UNCHANGED, but for the run's own 1 fix commits", "end 0"]
       and "NOT APPLIED: there is no patch in " in out176["fixed"] and "NOT APPLIED: name the files of the patch: " in out176["fixed"], out176["fixed"])  # the host's branch moves with the push alone
-check("pin.sh: commits of the checkout's own that the host's head lacks are said, on top of it or apart from it, and it runs where there is no bash (BT36-H9, BT37-H3)", all("NOT TESTED: the checkout has 1 commits of its own that this head lacks." in out176[x] for x in ("ahead", "apart")) and "NOT TESTED" not in out176["level"] and out176["no bash"].splitlines()[:1] + out176["no bash"].splitlines()[-2:] == ["start 0", "fix c", "HEAD UNCHANGED"], f"{out176['ahead']!r} {out176['apart']!r} {out176['level']!r} {out176['no bash']!r}")
-shell("sh", """git -C co fetch -q && cd src && git switch -q topic && git pull -q ../host.git topic && mkdir -p .githooks && printf '#!/bin/sh\necho ran >> "$MARK"\n' > .githooks/post-checkout && chmod +x .githooks/post-checkout && echo 5 > b && git add . && """ + GC + """ -m T3 && git push -q ../host.git topic
+check("pin.sh: commits of the checkout's own that the host's head lacks are said, on top of it or apart from it, for a branch and a pull request, and it runs where there is no bash (BT36-H9, BT37-H3)", out176["ahead"].count("start 0") == 2 == out176["ahead"].count("NOT TESTED: the checkout has 1 commits of its own on top of this head, on topic.") and out176["apart"].count("start 0") == 2 and out176["apart"].count("APART: the checkout's branch topic has commits that this head lacks") == 1 == out176["apart"].count("NOT TESTED: the checkout has 1 commits")
+      and out176["level"].splitlines() == ["start 0"] and out176["elsewhere"].startswith("start 0\nNOT TESTED: the checkout has 1 commits of its own on top of this head, on topic.") and out176["no bash"].splitlines()[:1] + out176["no bash"].splitlines()[-2:] == ["start 0", "fix c", "HEAD UNCHANGED"], f"{out176['ahead']!r} {out176['apart']!r} {out176['level']!r} {out176['elsewhere']!r} {out176['no bash']!r}")
+shell("sh", """git -C co fetch -q && cd src && git switch -q topic && git pull -q ../host.git topic && echo 5 > b && git add . && """ + GC + """ -m T3 && git push -q ../host.git topic
 mkdir ../hooks-home && cp "$HOME/.gitconfig" ../hooks-home/ && printf '[core]\n\thooksPath = .githooks\n' >> ../hooks-home/.gitconfig""", cwd=d176)
 m176 = os.path.join(d176, "marker")
-out179 = files("branch host.git topic", """mkclone probe/clone && cd "$S/probe/clone" && echo 9 > a && """ + (pin[0].replace("set -- scripts/x.mjs ", "set -- a ") if pin else "false") + """echo m > "$S/msg.txt"; git -C "$CHECKOUT" rev-parse topic; sh "$S/apply_fix.sh" a; echo "applied $?"; git -C "$CHECKOUT" rev-parse topic; ls -d "$S/clone" """,
+out179 = files("branch host.git topic", """mkclone probe/clone && cd "$S/probe/clone" && echo 9 > a && """ + (pin[0].replace("set -- scripts/x.mjs ", "set -- a ") if pin else "false") + """echo m > "$S/msg.txt"; git -C "$CHECKOUT" rev-parse topic; sh "$S/apply_fix.sh" a; echo "applied $?"; git -C "$CHECKOUT" rev-parse topic; [ ! -e "$S/clone/.git" ] || echo "the host was cloned" """,
                 HOME=os.path.join(d176, "hooks-home"), GIT_CONFIG_GLOBAL=os.path.join(d176, "hooks-home", ".gitconfig"), MARK=m176)
-shell("sh", "git clone -q -b topic host.git plain", env=dict(e176, GIT_CONFIG_GLOBAL=os.path.join(d176, "hooks-home", ".gitconfig"), MARK=m176 + " of a plain clone"), cwd=d176)  # the control: there it runs
+shell("sh", "git clone -q host.git plain", env=dict(e176, GIT_CONFIG_GLOBAL=os.path.join(d176, "hooks-home", ".gitconfig"), MARK=m176 + " of a plain clone"), cwd=d176)  # the control: there it runs
 new179 = [files(a, "true", BT_BRANCH=b) for a, b in (("", "break-test/new"), ("branch host.git main", "break-test/new"), ("", "topic"))]  # a branch that is not there yet, and one at the head
 said179 = [l for l in out179.splitlines() if re.match(r"applied|[0-9a-f]{40}$", l)]
 check("pin.sh: a fix is not put on a branch that lacks the head under test, and the start says so (BT37-H2)", "BEHIND: the checkout's branch topic does not have this head" in out179 and "NOT APPLIED: the checkout's branch topic does not have the head under test" in out179 and len(said179) == 3 and said179[1] == "applied 2" and said179[0] == said179[2] and all("start 0" in x and "BEHIND" not in x for x in new179), f"{out179} {new179}")
-check("pin.sh: no hook of the project's runs at the start, where the user's git configuration names a directory of the tree for them (BT37-H1)", "/clone" in out179 and not os.path.exists(m176) and os.path.exists(m176 + " of a plain clone"), out179)
+check("pin.sh: no hook of the project's runs at the start, where the user's git configuration names a directory of the tree for them (BT37-H1)", "the host was cloned" in out179.splitlines() and not os.path.exists(m176) and os.path.exists(m176 + " of a plain clone"), out179)
+CASES180 = """git init -q -b main src && cd src && echo 1 > a && git add a && {GC} -m 1 && git clone -q --bare . ../host.git && git switch -q -c topic && echo 2 > a && {GC}a -m A && git push -q ../host.git topic main:release && cd ..
+say() { sh {PIN171} start "$PWD/$2" branch "$PWD/host.git" "${3:-topic}" > o 2>&1; echo "$1 $? $(sed -nE 's/^(NOT TESTED|APART|BEHIND): .*/\\1/p' o | tr '\\n' ' ')"; }
+git clone -q --single-branch -b main host.git h1 && git -C h1 fetch -q origin refs/heads/topic:refs/heads/topic
+git clone -q -b topic host.git h2; git clone -q -b topic host.git h4 && cd h4 && git switch -q -c work && echo 8 > a && {GC}a -m W && cd ..
+(cd src && echo 3 > a && {GC}a -m B && git push -q ../host.git topic && git switch -q main && echo 7 > b && git add b && {GC} -m later && git push -q ../host.git main)
+say behind h1; git clone -q host.git k5; say further-on k5 release; say other-branch h4 release; git -C h4 reset -q --hard topic; say pushed h4
+(cd src && git switch -q topic && git reset -q --hard HEAD~2 && echo 4 > a && {GC}a -m B2 && git push -q -f ../host.git topic); git -C h2 fetch -q; say replaced h2; git clone -q host.git h3 && cd h3 && git switch -q topic && echo 9 > a && {GC}a -m mine && git switch -q main && cd ..; say not-out h3
+c=$(sed -n "s/^NOT TESTED: .*for the checkout's: //p" o); sh -c "$c" | sed -n 's/^head  *\\([0-9a-f]*\\),.*/\\1/p' > p; [ "$(cat p)" = "$(git -C h3 rev-parse topic)" ] && echo "its command tests them"
+""".replace("{GC}", GC).replace("{PIN171}", PIN171)
+d180 = os.path.join(d108, "cases 180")
+os.makedirs(os.path.join(d180, "s"))
+out180 = shell("sh", CASES180, env=dict({k: v for k, v in e176.items() if k != "BT_BRANCH"}, BT_DIR=os.path.join(d180, "s")), cwd=d180)[1]
+check("pin.sh: a checkout that is only behind, or is on a branch that the host has, is not said to have commits of its own; one that the host has replaced is APART; those on another branch are named, and the command given tests them (BT38-H1 to H4)", [l for l in out180.splitlines() if re.match(r"[a-z-]+ [0-9] |its command", l)] ==
+      ["behind 0 ", "further-on 0 ", "other-branch 0 NOT TESTED ", "pushed 0 ", "replaced 0 APART ", "not-out 0 NOT TESTED ", "its command tests them"], out180)
 NAME_RO = "pin.sh: a skill whose files are read-only gives a run that can be set up, by an ordinary user too (BT36-H8)"
 if not CHOWNS:
     check(NAME_RO, None, NOT_ROOT)
@@ -2733,8 +2749,11 @@ for x, s in (("nunit.xml", '<test-run><test-case result="Failed"/></test-run>'),
     write_text(os.path.join(d176, "r", x), s)
 sum176 = {x: run(["python3", "-I", os.path.join(SK, "scripts", "summarize.py"), x, "f", "ran"], cwd=os.path.join(d176, "r")) + tuple(read_text(os.path.join(d176, "r", y)).split() if os.path.exists(os.path.join(d176, "r", y)) else None for y in ("f", "ran"))
           for x in ("nunit.xml", "cut.xml", "none.json", "gone.xml", "**/TEST-*.xml", "[id].json")}
+os.makedirs(os.path.join(d176, "r2"))
+shutil.copyfile(os.path.join(d176, "r", "a", "TEST-A.xml"), os.path.join(d176, "r2", "TEST-A.xml"))
+spread176 = run(["python3", "-I", os.path.join(SK, "scripts", "summarize.py"), "TEST-A.xml", "TEST-B.xml", "TEST-C.xml", "TEST-D.xml"], cwd=os.path.join(d176, "r2"))  # a pattern that the shell has spread
 check("summarize.py: a report that names no test, or none at all, is an error and writes nothing; several reports are read as one (BT36-H3)", all(sum176[x][0] == 1 and sum176[x][1].startswith("NO TEST in " + x) and sum176[x][2:] == (None, None) for x in ("nunit.xml", "cut.xml", "none.json", "gone.xml"))
-      and run(["python3", "-I", os.path.join(SK, "scripts", "summarize.py"), "a", "b", "c", "d"], cwd=d176)[0] == 1 and sum176["**/TEST-*.xml"] == (0, "2 1 1", ["B::two"], ["A::one", "B::two"]) and sum176["[id].json"][:2] == (0, "0 0 0") and sum176["[id].json"][2] == ["x.js", "(the", "file)"], str(sum176))
+      and spread176[0] == 1 and "in quotes" in spread176[1] and os.listdir(os.path.join(d176, "r2")) == ["TEST-A.xml"] and sum176["**/TEST-*.xml"] == (0, "2 1 1", ["B::two"], ["A::one", "B::two"]) and sum176["[id].json"][:2] == (0, "0 0 0") and sum176["[id].json"][2] == ["x.js", "(the", "file)"], str(sum176))
 no36 = " ".join(read_text(os.path.join(SK, "SKILL.md")).split())
 check("text: without the box only what is the run's is ended, and the installers are asked first; a start asks once the build is mapped (BT36-H1, BT36-H2)", all(x in no36 for x in ("a new process is the run's where its working directory (`lsof -a -p PID -d cwd`, or `readlink /proc/PID/cwd`) or its command line is under `$S`: end it by its id as soon as you have looked; any other can be the user's own: leave it",
       "an install only after each installer was asked where it writes (`references/rare-cases.md`, *The user's own places for installs and builds*)", "Then ask, in one message, all that *Decisions that are the user's* wants asked before the first run.")), "not in the text")
