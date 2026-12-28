@@ -258,10 +258,19 @@ One box at a time. It is the containment that section 2 asks for: what a script 
 it, so what must run together goes in one script. `BOX BUSY` names the process that has one open: wait for it, or end it
 and all that is in it with `endbox`, not with `kill` and that number, which can name another process by then. What a server
 of yours does for a run is done outside the box and stays after it: remove the containers that a run started through Docker
-before the next run, those of the run's own project alone (`docker compose -p "$COMPOSE_PROJECT_NAME" down -v`), never by a
-name or a list that can hold the user's. Where the project gives a name of its own past that variable (`container_name`, `-p`,
-a tool that starts its containers itself), look at `docker ps -a` and `docker volume ls` before the first run: where one of
-that name is there, no step that uses it is run without the user's yes. The box hides the registries of Gradle's, mvnd's and Kotlin's daemons, so that a build there does not go
+before the next run, those of the run's own project alone (`docker compose -p "${COMPOSE_PROJECT_NAME:?}" down -v`), never by
+a name or a list that can hold the user's. Where the project gives a name of its own past that variable (`container_name`,
+`-p`, a tool that starts its containers itself, or one that empties the environment of the tests, as tox does), look at
+`docker ps -a` and `docker volume ls` before the first run: where one of that name is there, no step that uses it is run
+without the user's yes.
+
+The box has the user's network, so that a service which the tests reach at a port (a database, a queue, the project's own
+server) can be the user's, with their data: the tests write to it, and pass on it though the run's own did not start. Before
+the first run, look at what listens (`ss -ltn`, or `lsof -nP -iTCP -sTCP:LISTEN`) for each port that the project's
+configuration and tests name. Where something does, the run gets a service of its own at another port, or that step is run
+only with the user's yes.
+
+The box hides the registries of Gradle's, mvnd's and Kotlin's daemons, so that a build there does not go
 to one of yours that runs already: in their usual places, and in those that `GRADLE_USER_HOME` and `XDG_DATA_HOME` name, not
 where a property names another. So before the first build with one of these, in the clone:
 
@@ -591,7 +600,7 @@ fresh && TZ=Pacific/Kiritimati LANG=C LC_ALL=C npx vitest run
 fresh && TZ=America/St_Johns LANG=de_DE.UTF-8 LC_ALL=de_DE.UTF-8 npx vitest run
 # HOME below a file: not even root can make it. A read there answers ENOTDIR, where a missing home answers ENOENT: a
 # failure that a HOME which is only absent does not give is this probe's own. TMPDIR stays, or the tests write in /tmp
-fresh && env -i PATH="$PATH" TMPDIR="$TMPDIR" CI="$CI" HOME="${S:?}/layout.sh/none" npx vitest run
+fresh && env -i PATH="$PATH" TMPDIR="$TMPDIR" CI="$CI" COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT_NAME" HOME="${S:?}/layout.sh/none" npx vitest run
 fresh && ( ulimit -n 256 && NODE_OPTIONS=--max-old-space-size=512 npx vitest run )
 ```
 
