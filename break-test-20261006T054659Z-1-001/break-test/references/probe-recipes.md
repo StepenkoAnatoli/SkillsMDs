@@ -27,7 +27,7 @@ case $S,$CHECKOUT in /?*,/?*) [ -d "$CHECKOUT" ] ;; *) false ;; esac ||  # an un
   { echo "NO LAYOUT: the scratch directory cannot be made, or is another account's" >&2; return 1 2> /dev/null || exit 1; }
 cor=$(CDPATH= cd "$CHECKOUT" && pwd -P); case $S/ in "$cor"/*) echo "NO LAYOUT: S is in the checkout" >&2; return 1 2> /dev/null || exit 1 ;; esac
 [ -e "$S/started" ] || {  # said once, before anything is in it
-  [ -z "$(find "$S" -prune -perm -001)" ] || echo "OPEN: other accounts can go into $S: chmod 700 it before a .env, or a login, is copied there" >&2
+  [ -z "$(find "$S" -prune \( -perm -001 -o -perm -010 \))" ] || echo "OPEN: other accounts can go into $S (its group's, or any): chmod 700 it before a .env, or a login, is copied there" >&2
   up=$S; while [ -n "$up" ]; do up=${up%/*}; for vp in node_modules package.json .npmrc .yarnrc .yarnrc.yml .pnp.cjs .cargo go.work \
     pyproject.toml pytest.ini tox.ini setup.cfg .eslintrc .eslintrc.json Directory.Build.props; do [ ! -e "$up/$vp" ] ||
       echo "ABOVE THE CLONES: $up/$vp: their tools read it, whoever's it is: take another scratch directory" >&2; done; done; }
