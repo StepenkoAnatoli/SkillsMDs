@@ -29,7 +29,7 @@ exit "$status"
 - The recipes run under the first `python3` on PATH: put another version first to run them under it.
 - One check (BT2-H8, the interpreter under test) uses `/usr/bin/python3.11` and `/usr/bin/python3.12` as a version manager's two choices; it was written on a host that has both.
 - Where no such cgroup can be made (an unprivileged container, another user), run the gate without the wrapper: `/usr/bin/python3 -I gate-skill.py "$PWD/../.." "$S/work" < /dev/null > "$S/gate.log"`, with `BT_VALIDATE` as above. What a timed-out command leaves outside its session is not looked for then.
-- A run takes about three minutes. Ended from outside (SIGTERM, SIGHUP, Ctrl-C), it ends the command that runs, removes what it made and prints the summary as a FAIL.
+- A run takes about three minutes. Ended from outside (SIGTERM, SIGHUP, Ctrl-C), it ends the command that runs, removes what it made and prints the summary as a FAIL. A cgroup or a process that one of its own tests had just made can stay then: the cgroup's name begins with `selftest-`.
 - `/bin/sh` is dash, as on Debian and Ubuntu: where it is bash, some checks (nine, when it was tried) compare with dash's wording or behaviour and FAIL.
 - The gate uses nothing of the caller's git settings or the machine's, and a home of its own under `WORK`.
 - `TREE` and `WORK`: paths without spaces or shell metacharacters. Many of the older checks put them into shell commands as they are; the wrapper's own checks quote them.

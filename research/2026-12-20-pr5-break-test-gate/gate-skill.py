@@ -17,6 +17,7 @@ CHECKED, SKIPPED = [], []  # BT8-H5, R79-F1: each record (name, verdict, detail)
 
 
 def check(name, ok, detail=""):
+    ok = None if ok is None else ok is True  # any other verdict is a FAIL, and counted as one
     results.append(ok)
     CHECKED.append((name, ok, detail))
     word = "PASS" if ok is True else "NOT PROBED" if ok is None else "FAIL"
@@ -222,6 +223,18 @@ def front(fm, desc):  # BT34-H3: judged in every clone, whatever it lacks
     return re.search(r'^name: "break-test"$', fm, re.M) is not None and 0 < len(desc) <= 1024
 
 
+heads = {os.path.basename(f): set(re.findall(r"(?m)^#+ (?:\d+\w?\. )?(.+)$", read_text(os.path.join(SK, f)))) for f in FILES if f.endswith(".md")}
+
+
+def astray(md):  # BT36-H2: the pointers of a text, `FILE.md`, *HEADING* or "HEADING", that lead to no such heading
+    to = re.findall(r"`(?:references/)?([\w-]+\.md)`,\s+(?:\*([A-Z][^*]+)\*|\"([A-Z][^\"]+)\")", re.sub(r"\s+", " ", md))
+    return len(to), [(f, a or b) for f, a, b in to if (a or b).rstrip(",") not in heads.get(f, ())]
+
+
+led36 = [astray(read_text(os.path.join(SK, f))) for f in FILES if f.endswith(".md")]
+sent36 = [astray(x)[1] for x in ("see `rare-cases.md`, *Docker*", "see `references/session.md`,\n*Docker*", 'see `none.md`, "Docker"')]
+check("files: each pointer to a heading of another file leads to one that is there (BT36-H2)", sum(n for n, _ in led36) > 15 and not any(b for _, b in led36)
+      and sent36 == [[], [("session.md", "Docker")], [("none.md", "Docker")]], f"{led36} {sent36}")
 check("frontmatter: name, description <= 1024", front(fm, desc), f"description {len(desc)} characters")
 fm34 = '\nname: "break-test"\n'
 check("gate: another name, a long description and none are a FAIL (BT34-H3)", [front(*x) for x in ((fm34, "d"), ('\nname: "break-tests"\n', "d"), (fm34, "x" * 1025), (fm34, ""))] == [True, False, False, False])
@@ -1028,7 +1041,7 @@ elif not ROOT:
     check("namespace run: the command's status passes through (R70-F2)", None, NOT_ROOT)
 else:
     write_text(os.path.join(WORK, "ns_fail.sh"), found["ns_check.sh"].replace(
-        pyline[0], '    "$1" -c "raise SystemExit(5)"'))
+        pyline[0], '  py=$1; set -- -c "raise SystemExit(5)"'))
     rc, out = shell("sh", "sh ns_fail.sh", env=envw())
     if "rc=126" in out and "Permission denied" in out:  # as the namespace run above: that uid cannot reach it
         check("namespace run: the command's status passes through (R70-F2)", None,
@@ -1068,7 +1081,7 @@ else:  # outside the scratch directory, where any uid can go: a directory of /tm
         shutil.copyfile(shutil_which("id", path="/usr/bin:/bin"), os.path.join(d101, "id"))
         os.chmod(os.path.join(d101, "id"), 0o4755)
         os.mkdir(os.path.join(d101, "a b"))  # a mount whose name holds a space, with options of its own to keep
-        write_text(os.path.join(WORK, "ns_wall.sh"), found["ns_check.sh"].replace(pyline[0], f'    "$1" {d101}/wall.py'))
+        write_text(os.path.join(WORK, "ns_wall.sh"), found["ns_check.sh"].replace(pyline[0], f'  py=$1; set -- {d101}/wall.py'))
         rc, out = shell("bash", f'unshare -m bash -c \'mount -t tmpfs -o nosuid,noexec,mode=1777 none "{d101}/a b" && '
                         f'chown 47113 {d101}/own && exec 12>>{d101}/fd && bash ns_wall.sh 9>>{d101}/fd\'', env=envw())
         said = dict(l.split(" ", 1) for l in out.splitlines() if " " in l)
@@ -1114,7 +1127,7 @@ else:
     with tarfile.open(os.path.join(d97, "snap.tar"), "w") as tar97:
         tar97.add(os.path.join(d97, "repo"), arcname="pkg")
     write_text(os.path.join(WORK, "ns_snap.sh"), found["ns_check.sh"].replace(pyline[0] if len(pyline) == 1 else "\0",
-               '    "$1" -c "import os; print(open(\\"pkg/object\\").read().strip(), os.stat(\\"pkg/object\\").st_uid, '
+               '  py=$1; set -- -c "import os; print(open(\\"pkg/object\\").read().strip(), os.stat(\\"pkg/object\\").st_uid, '
                'open(\\"new\\", \\"w\\").close())"'))
     NAME_ROOT = "namespace run: nothing inherited runs first: not tar's options, Python's startup module or bash's file (R104-P2-F1, R104-P2-F2)"
     os.mkdir(os.path.join(d97, "s2"))
@@ -1488,6 +1501,16 @@ stops = [shell(sh, c, env=dict(bare, **old), cwd=os.path.join(d108, "un quoted")
          for old in ({}, {"S": d108, "CHECKOUT": d108})]
 check("session layout: a path with a space left unquoted stops it before anything is written, read or run, and in a shell with another layout's values (FB15-F4, FB16-F2)", lay15 != "" and all("rc 1" in out.splitlines() and "NO LAYOUT: " in out and "WROTE" not in out for _, out in stops) and os.listdir(os.path.join(d108, "un quoted")) == ["l.sh"], str(stops))
 pin = [b for _, b in blocks if 'cat "$S/fix.patch"' in b] + [b for _, b in blocks if "co commit-tree" in b]
+
+
+def as_file(layout, name="as files"):  # BT36-H5: apply_fix.sh started as the text says, beside a layout.sh, which it reads: what starts it
+    d = os.path.join(d108, name)
+    os.makedirs(d, exist_ok=True)
+    write_text(os.path.join(d, "layout.sh"), layout)
+    shutil.copyfile(os.path.join(SK, "scripts", "apply_fix.sh"), os.path.join(d, "apply_fix.sh"))
+    return "sh " + shlex.quote(os.path.join(d, "apply_fix.sh")) + " "
+
+
 said109 = {n: re.search(x, rec99) for n, x in (("clone", r"`(git -C \"\$S/probe/clone\" -c core\.hooksPath=/dev/null [^`]* commit [^`]*)`"),
                                                ("unclone", r"`(git -C \"\$S/probe/clone\" [^`]* revert --no-edit)`"), ("undo", r"`(git -C \"\$CHECKOUT\" diff-tree -p -R [^`]*)`"))}
 found_by_time = [b for _, b in blocks if b.startswith('find "$CHECKOUT/"')]
@@ -1504,7 +1527,8 @@ if len(lay) == 4 and len(pin) == 2 and "owned() (" in lay[0]:
     base108 = shell("sh", "git -C co rev-parse HEAD", cwd=d108)[1].strip()
     envp["HEAD_SHA"] = base108
     make = lambda fix, files: (help108 + f'cd "$S/probe/clone" && {fix} && cd / && echo "fix {files}" > "$S/msg.txt"\n' + pin[0].replace("set -- scripts/x.mjs ", f"set -- {files} "))
-    second = lambda files: pin[1].replace("set -- scripts/x.mjs ", f"set -- {files} ")
+    fixer = as_file(help108)
+    second = lambda files: fixer + files + "\n"
     both = (said109["clone"][1] if said109["clone"] else "false") + "\n"
     shell("sh", "for h in post-index-change reference-transaction post-commit prepare-commit-msg commit-msg; do cp .git/hooks/pre-commit .git/hooks/$h; done; "
                 "git config diff.external /nonexistent/tool; git config diff.conv.textconv /nonexistent/conv; echo 'scripts/x.mjs diff=conv' > .git/info/attributes; ln -s co ../link",
@@ -1516,7 +1540,7 @@ if len(lay) == 4 and len(pin) == 2 and "owned() (" in lay[0]:
                f'exec {shlex.quote(shutil_which("git"))} "$@"\n')
     os.chmod(os.path.join(d108, "late", "git"), 0o755)
     one = shell("sh", help108 + "mkclone probe/clone && sleep 0.05\n" + make("printf 'a  \\nFIXED\\nc\\n' > scripts/x.mjs && chmod +x scripts/x.mjs", "scripts/x.mjs")
-                + 'PATH="$S/../late:$PATH"\n' + pin[1] + state + "\n" + both, env=envp, cwd=d108)
+                + 'PATH="$S/../late:$PATH"\n' + second("scripts/x.mjs") + state + "\n" + both, env=envp, cwd=d108)
     same = shell("sh", 'git -C co show HEAD:scripts/x.mjs | cmp - s/probe/clone/scripts/x.mjs && [ -x co/scripts/x.mjs ] && [ "$(tail -1 co/scripts/x.mjs)" = "SAVED LATE" ] && '
                        '[ ! -e s/hook-ran ] && git -c core.hooksPath=/dev/null -C co checkout -q -- scripts/x.mjs', cwd=d108)[0]
     shell("sh", make("echo n > new && git rm -q gone && printf 'a  \\nFIXED\\nC2\\n' > scripts/x.mjs", "scripts/x.mjs new gone"), env=envp, cwd=d108)
@@ -1533,7 +1557,7 @@ if len(lay) == 4 and len(pin) == 2 and "owned() (" in lay[0]:
     os.chmod(os.path.join(late2, "git"), 0o755)
     no = []
     for pre in ('git -C "$CHECKOUT" -c core.hooksPath=/dev/null switch -q -c other', 'PATH="$S/../late2:$PATH"', 'echo "USER WORK" >> "$CHECKOUT/scripts/x.mjs"'):
-        rc, out = shell("sh", make("echo more >> scripts/x.mjs", "scripts/x.mjs") + pre + "\nwas=$(" + snap108 + ")\n" + pin[1] + 'echo "rc $?"; [ "$was" = "$(' + snap108 + ')" ] && echo same; '
+        rc, out = shell("sh", make("echo more >> scripts/x.mjs", "scripts/x.mjs") + pre + "\nwas=$(" + snap108 + ")\n" + second("scripts/x.mjs") + 'echo "rc $?"; [ "$was" = "$(' + snap108 + ')" ] && echo same; '
                         'git -C "$CHECKOUT" -c core.hooksPath=/dev/null switch -q main 2> /dev/null; git -C "$S/probe/clone" checkout -q HEAD -- scripts/x.mjs', env=envp, cwd=d108)
         no.append([l for l in out.splitlines() if l in ("rc 1", "same") or l.startswith(("NOT APPLIED: ", "NOT COMMITTED: "))])
     ran = os.path.exists(os.path.join(d108, "s", "hook-ran")) or os.path.exists("/dev/null/hook-ran")
@@ -1547,7 +1571,7 @@ if len(lay) == 4 and len(pin) == 2 and "owned() (" in lay[0]:
         write_text(os.path.join(d108, "sw " + when, "git"), f'#!/bin/sh\ncase " $* " in *" {when} "*) R={shlex.quote(shutil_which("git"))}; "$R" -C "$CHECKOUT" symbolic-ref HEAD refs/heads/other2;; esac\n'
                    f'exec {shlex.quote(shutil_which("git"))} "$@"\n')
         os.chmod(os.path.join(d108, "sw " + when, "git"), 0o755)
-        rc, out = shell("sh", make(f"echo '{when}' >> scripts/x.mjs", "scripts/x.mjs") + f"PATH='{os.path.join(d108, 'sw ' + when)}':$PATH\n" + pin[1] + 'echo "rc $?"; PATH=${PATH#*:}\n'
+        rc, out = shell("sh", make(f"echo '{when}' >> scripts/x.mjs", "scripts/x.mjs") + f"PATH='{os.path.join(d108, 'sw ' + when)}':$PATH\n" + second("scripts/x.mjs") + 'echo "rc $?"; PATH=${PATH#*:}\n'
                         'git -C "$CHECKOUT" rev-parse other2; git -C "$CHECKOUT" log -1 --format=%s main; git -C "$CHECKOUT" -c core.hooksPath=/dev/null status --porcelain -b; '
                         'git -C "$CHECKOUT" symbolic-ref HEAD refs/heads/main; git -C "$CHECKOUT" -c core.hooksPath=/dev/null reset -q --hard "$HEAD_SHA"; '
                         'git -C "$S/probe/clone" -c core.hooksPath=/dev/null reset -q --hard', env=env6, cwd=d108)
@@ -1562,7 +1586,7 @@ if len(lay) == 4 and len(pin) == 2 and "owned() (" in lay[0]:
         os.makedirs(w)
         write_text(os.path.join(w, "git"), f'#!/bin/sh\nR={shlex.quote(shutil_which("git"))}; "$R" "$@"; rc=$?\ncase " $* " in *" update-ref "*) "$R" -C "$CHECKOUT" -c core.hooksPath=/dev/null {to};; esac\nexit $rc\n')
         os.chmod(os.path.join(w, "git"), 0o755)
-        rc, out = shell("sh", make("echo after >> scripts/x.mjs", "scripts/x.mjs") + f"PATH='{w}':$PATH\n" + pin[1] + 'echo "rc $?"; PATH=${PATH#*:}\n'
+        rc, out = shell("sh", make("echo after >> scripts/x.mjs", "scripts/x.mjs") + f"PATH='{w}':$PATH\n" + second("scripts/x.mjs") + 'echo "rc $?"; PATH=${PATH#*:}\n'
                         'git -C "$CHECKOUT" -c core.hooksPath=/dev/null status --porcelain -b; git -C "$CHECKOUT" log -1 --format=%s main; '
                         'git -C "$CHECKOUT" -c core.hooksPath=/dev/null switch -q -f main; git -C "$CHECKOUT" -c core.hooksPath=/dev/null reset -q --hard "$HEAD_SHA"; '
                         'git -C "$S/probe/clone" -c core.hooksPath=/dev/null reset -q --hard', env=env6, cwd=d108)
@@ -1572,7 +1596,7 @@ if len(lay) == 4 and len(pin) == 2 and "owned() (" in lay[0]:
     os.makedirs(w)
     write_text(os.path.join(w, "git"), f'#!/bin/sh\nR={shlex.quote(shutil_which("git"))}\ncase " $* " in *" update-ref "*) "$R" -C "$CHECKOUT" -c core.hooksPath=/dev/null commit -q -m mine;; esac\nexec "$R" "$@"\n')
     os.chmod(os.path.join(w, "git"), 0o755)
-    rc, out = shell("sh", make("echo mine >> scripts/x.mjs", "scripts/x.mjs") + f"PATH='{w}':$PATH\n" + pin[1] + 'echo "rc $?"; PATH=${PATH#*:}\n'
+    rc, out = shell("sh", make("echo mine >> scripts/x.mjs", "scripts/x.mjs") + f"PATH='{w}':$PATH\n" + second("scripts/x.mjs") + 'echo "rc $?"; PATH=${PATH#*:}\n'
                     'git -C "$CHECKOUT" -c core.hooksPath=/dev/null status --porcelain -b; git -C "$CHECKOUT" log -1 --format=%s main; '
                     'git -C "$CHECKOUT" -c core.hooksPath=/dev/null reset -q --hard "$HEAD_SHA"; git -C "$S/probe/clone" -c core.hooksPath=/dev/null reset -q --hard', env=env6, cwd=d108)
     lines = out.splitlines()
@@ -1742,7 +1766,7 @@ def h8():
     shell("sh", "mkdir s14 && git init -q -b main co14 && cd co14 && git config user.name U && git config user.email u@u && echo a > a.txt && echo b > b.txt && git add . && git commit -q -m 1", env=e, cwd=d108)
     e["HEAD_SHA"] = shell("sh", "git -C co14 rev-parse HEAD", cwd=d108)[1].strip()
     shell("sh", help108 + "mkclone probe/clone; echo mine >> co14/a.txt", env=e, cwd=d108)
-    said = [shell("sh", make(f"echo fix > {f} && echo new > {f}.new && echo left > {f}.left", f"{f} {f}.new") + pin[1].replace("set -- scripts/x.mjs ", f"set -- {f} {f}.new ") + 'echo "rc $?"\n' + then, env=e, cwd=d108)[1]
+    said = [shell("sh", make(f"echo fix > {f} && echo new > {f}.new && echo left > {f}.left", f"{f} {f}.new") + second(f"{f} {f}.new") + 'echo "rc $?"\n' + then, env=e, cwd=d108)[1]
             for f, then in (("a.txt", reset[1]), ("b.txt", said109["clone"][1]))]
     trees = [shell("sh", f"git -C {d} rev-parse 'HEAD^{{tree}}'", cwd=d108)[1] for d in ("co14", "s14/probe/clone")]
     return "rc 1" in said[0].splitlines() and "rc 0" in said[1].splitlines() and trees[0] == trees[1] and not any(os.path.exists(os.path.join(d108, "s14/probe/clone/a.txt." + x)) for x in ("new", "left")) or f"{said} {trees}"
@@ -2030,7 +2054,7 @@ check("text: a log directory for each run, set-up that keeps things at home afte
 check("text: a Python that uv installs for the run puts nothing in the user's ~/.local/bin; an empty home is looked at after the run (FB29-F2, FB29-F1)", re.findall("[^ `]+(?= uv python install 3.10 )", flat98) == ["UV_PYTHON_INSTALL_BIN=0;"] and "The `ls` shows what the run kept in the new home" in rec99, "")
 out56 = [shell("sh", help108 + c + '; echo "rc $?"', env=s31, cwd=s31["S"])[1] for c in ('mkdir "$S/used56"; mkclone used56/probe', "mkclone new56/probe", '(mkclone "")')] if len(lay) == 4 else []
 check("session layout: a clone in any directory that is there already is refused, and one with no name (R128-P2-F1)", [("is there already" in o, re.findall("(?m)^rc .*", o)) for o in out56[:2]] == [(True, ["rc 1"]), (False, ["rc 0"])] and "mkclone needs a name" in out56[2] and "rc 0" not in out56[2], str(out56))
-pin57 = [b for _, b in blocks if b.startswith("set -- scripts/x.mjs  # the same files")]
+pin57 = pin[1:]
 owned57 = re.findall(r"(?ms)^owned\(\) \(.*?^\)\n", lay[0]) if lay else []
 os.makedirs(os.path.join(d108, "bin57"), exist_ok=True)
 for t57 in ("rm", "mv"):
@@ -2044,7 +2068,7 @@ for name57, edit57 in (("m.txt", "echo user >> m.txt"), ("n.txt", "echo user > n
         w57 = os.path.join(d108, f"w57-{name57}-{at57}")
         shell("sh", f"""mkdir '{w57}' && cd '{w57}' && git init -q -b main co && cd co && git config user.name U && git config user.email u@u && echo base > m.txt && echo base > d.txt && git add . && git commit -q -m 1 && mkdir ../s && git clone -q . ../s/p && echo theirs > way &&
 cd ../s/p && echo fix >> m.txt && rm d.txt && echo new > n.txt && mkdir way && echo w > way/w && git add -A && git diff --cached --binary HEAD > ../fix.patch; echo fix > ../msg.txt; echo 0 > ../cnt""", env=dict(os.environ, **OWNGIT), cwd=d108)
-        rc57, out57 = shell("sh", owned57[0] + re.sub("^set -- .*", "set -- m.txt d.txt n.txt way/w", pin57[0]), env=dict({k: v for k, v in s31.items() if k != "GIT_TEMPLATE_DIR"}, S=os.path.join(w57, "s"), CHECKOUT=os.path.join(w57, "co"), B="main", CNT=os.path.join(w57, "s", "cnt"),
+        rc57, out57 = shell("sh", as_file(owned57[0], "as files 57") + "m.txt d.txt n.txt way/w", env=dict({k: v for k, v in s31.items() if k != "GIT_TEMPLATE_DIR"}, S=os.path.join(w57, "s"), CHECKOUT=os.path.join(w57, "co"), B="main", CNT=os.path.join(w57, "s", "cnt"),
                             AT=str(at57), EDIT=f"cd '{w57}/co' && {edit57}", PATH=os.path.join(d108, "bin57") + ":" + os.environ.get("PATH", os.defpath), GIT_COMMITTER_NAME="U", GIT_COMMITTER_EMAIL="u@u", GIT_AUTHOR_NAME="U", GIT_AUTHOR_EMAIL="u@u"), cwd=w57)
         all57 = int(read_text(os.path.join(w57, "s", "cnt")))
         p57 = os.path.join(w57, "co", name57)
@@ -2067,7 +2091,7 @@ check("text: uv's variables hold for the commands of one job and no others, nor 
 w61 = os.path.join(d108, "w61")
 shell("sh", f"""mkdir '{w61}' && cd '{w61}' && git init -q -b main co && cd co && git config user.name U && git config user.email u@u && echo base > m.txt && echo base > e.txt && git add . && git commit -q -m 1 && mkdir ../s && git clone -q . ../s/p && echo theirs > way &&
 cd ../s/p && rm m.txt && mkdir -p m.txt/deep way && echo i > m.txt/deep/in && echo fix >> e.txt && echo w > way/w && git add -A && git diff --cached --binary HEAD > ../fix.patch; echo fix > ../msg.txt""", env=dict(os.environ, **OWNGIT), cwd=d108)
-out61 = shell("sh", (owned57[0] + re.sub("^set -- .*", "set -- m.txt m.txt/deep/in e.txt way/w", pin57[0]) if owned57 and pin57 else "false") + '\necho "rc $?"; git -C "$CHECKOUT" status --porcelain; cat "$CHECKOUT/way"', env=dict(s31, S=os.path.join(w61, "s"), CHECKOUT=os.path.join(w61, "co"), B="main", GIT_COMMITTER_NAME="U", GIT_COMMITTER_EMAIL="u@u", GIT_AUTHOR_NAME="U", GIT_AUTHOR_EMAIL="u@u"), cwd=w61)[1]
+out61 = shell("sh", (as_file(owned57[0], "as files 57") + "m.txt m.txt/deep/in e.txt way/w" if owned57 and pin57 else "false") + '\necho "rc $?"; git -C "$CHECKOUT" status --porcelain; cat "$CHECKOUT/way"', env=dict(s31, S=os.path.join(w61, "s"), CHECKOUT=os.path.join(w61, "co"), B="main", GIT_COMMITTER_NAME="U", GIT_COMMITTER_EMAIL="u@u", GIT_AUTHOR_NAME="U", GIT_AUTHOR_EMAIL="u@u"), cwd=w61)[1]
 check("the pinned branch: where git stops halfway a file whose place a directory took is back, and what is set aside goes into a new directory (R130-P2-F1)", re.findall("(?m)^(?:rc .*|theirs|[ MADRC?]{2} .*)$", out61) == ["rc 1", "?? way", "theirs"] and 'mktemp -d "$CHECKOUT/$f.break-test.XXXXXX"' in text["recipes"], out61)
 os.makedirs(os.path.join(d108, "s62", "tmp"))
 write_text(os.path.join(d108, "s62", "gate.sh"), "mkdir \"$HOME/kept\"; exit 3\n")
@@ -2275,12 +2299,12 @@ check("the box: a scratch directory under /run/media can be written (BT18-H10)",
 co99 = os.path.join(d108, "co99")
 os.makedirs(os.path.join(co99, "src"))
 os.symlink(co99, os.path.join(d108, "alias99"))
-out99 = shell("sh", help108 + 'echo "${PYTHONPATH-none} ${CLASSPATH-none} ${PERL5LIB-none}"', env=dict(s31, CHECKOUT=co99, PYTHONPATH=os.path.join(d108, "alias99", "src"), CLASSPATH="/mine/a.jar:/" + co99 + "/b.jar", PERL5LIB="lib:/mine/perl"), cwd=co99)[1].splitlines()
+out99, bash99 = [shell(x, help108 + 'echo "${PYTHONPATH-none} ${CLASSPATH-none} ${PERL5LIB-none}"', env=dict(s31, CHECKOUT=co99, PYTHONPATH=os.path.join(d108, "alias99", "src"), CLASSPATH="/mine/a.jar:/" + co99 + "/b.jar", PERL5LIB="lib:/mine/perl"), cwd=co99)[1].splitlines() for x in ("sh", "bash")]  # bash keeps // at the start of a path
 os.makedirs(os.path.join(d108, "s99"))
 if CHOWNS:
     os.chown(os.path.join(d108, "s99"), 1000, 1000)
 said99 = shell("sh", help108 + "echo READ", env=dict(s31, S=os.path.join(d108, "s99")), cwd=d108) if CHOWNS else None
-check("session layout: what leads into the checkout by another name is unset too, and another account's scratch directory is refused (BT18-H6, BT18-H3)", "none none lib:/mine/perl" in out99 and (said99 is None or (said99[0] == 1 and "NO LAYOUT: the scratch directory cannot be made, or is another account's" in said99[1] and "READ" not in said99[1].split("\n"))), f"{out99} {said99}")
+check("session layout: what leads into the checkout by another name is unset too, and another account's scratch directory is refused (BT18-H6, BT18-H3)", out99[:1] == bash99[:1] and "none none lib:/mine/perl" in out99 and (said99 is None or (said99[0] == 1 and "NO LAYOUT: the scratch directory cannot be made, or is another account's" in said99[1] and "READ" not in said99[1].split("\n"))), f"{out99} {said99}")
 zsh100 = os.environ.get("BT_ZSH") or shutil_which("zsh")
 got100 = in82("zsh100", f"""PATH=$PATH:/nonexistent {zsh100} -fc '. "$S/layout.sh"; echo "rc $?"; HEAD_SHA=$(git -C "$CHECKOUT" rev-parse HEAD); mkclone c && cd "$S/c" && boxed echo "one word" two; echo "echo in; pwd -P" | boxed' """) if zsh100 and BOXES else None
 check("session layout: zsh reads it, makes a clone and runs in the box (BT18-H12)", None if got100 is None else got100 == ["rc 0", "one word two", "in", "T/s/c"], "no zsh here (BT_ZSH names one), or " + none82 if got100 is None else str(got100))
@@ -2620,16 +2644,17 @@ write_text(os.path.join(d171, "bin", "gh"), "#!/bin/sh\n[ ! -e \"$GONE171\" ] ||
 os.chmod(os.path.join(d171, "bin", "gh"), 0o755)
 e171 = dict(s31, BT_DIR=os.path.join(d171, "s"), HOST171=os.path.join(d171, "host.git"), GONE171=os.path.join(d171, "gone"), BT_HOST=d171, PATH=os.path.join(d171, "bin") + ":" + os.environ.get("PATH", os.defpath))
 PIN171 = shlex.quote(os.path.join(SK, "scripts", "pin.sh"))
-def pin(args, then="true"):  # the start's output and status, then what the shell of the run says
-    out = shell("bash", f"""bash {PIN171} start "$PWD/co" {args} > o 2>&1; echo "start $?"; S=$(sed -n 's/^scratch   //p' o); {then}""", env=e171, cwd=d171)[1]
+sh171 = "sh"
+def pinned(args, then="true"):  # the start's output and status, then what the shell of the run says
+    out = shell("bash", f"""{sh171} {PIN171} start "$PWD/co" {args} > o 2>&1; echo "start $?"; S=$(sed -n 's/^scratch   //p' o); {then}""", env=e171, cwd=d171)[1]
     return [l for l in out.splitlines() if not l.startswith("hint")]
 head171 = shell("sh", "git -C src rev-parse HEAD HEAD~1", cwd=d171)[1].split()
-END171 = '''bash "$S/pin.sh" end; echo "end $?"'''
+END171 = '''sh "$S/pin.sh" end; echo "end $?"'''
 IN171 = '''sh -c '. "$1/layout.sh" && mkclone c && git -C "$S/c" rev-parse HEAD' sh "$S"; '''
-got171 = {"here": pin("", IN171 + END171), "branch": pin("branch \"$HOST171\" topic", IN171 + END171), "pr": pin("pr host.git 7", IN171 + END171 + '; touch "$GONE171"; ' + END171 + '; rm "$GONE171"'),
-          "fixed": pin("", 'cd co && echo 3 > a && ' + GC + 'a -m fix && git rev-parse HEAD > "$S/fixes.txt" && ' + END171 + '; echo 4 > a && ' + GC + "a -m mine && " + END171 + "; git reset -q --hard HEAD~2"),
-          "none": pin("branch \"$HOST171\" nothing", 'ls s | wc -l; echo "made $S"')}
-moved171 = pin("branch \"$HOST171\" topic", 'git -C "$HOST171" update-ref refs/heads/topic refs/heads/main; ' + END171)
+got171 = {"here": pinned("", IN171 + END171), "branch": pinned("branch \"$HOST171\" topic", IN171 + END171), "pr": pinned("pr host.git 7", IN171 + END171 + '; touch "$GONE171"; ' + END171 + '; rm "$GONE171"'),
+          "fixed": pinned("", 'cd co && echo 3 > a && ' + GC + 'a -m fix && git rev-parse HEAD > "$S/fixes.txt" && ' + END171 + '; echo 4 > a && ' + GC + "a -m mine && " + END171 + "; git reset -q --hard HEAD~2"),
+          "none": pinned("branch \"$HOST171\" nothing", 'ls s | wc -l; echo "made $S"')}
+moved171 = pinned("branch \"$HOST171\" topic", 'git -C "$HOST171" update-ref refs/heads/topic refs/heads/main; ' + END171)
 check("pin.sh: the head that the checkout has, a branch's and a pull request's; a moved head, a fix of the run's own, a source that is gone, a name with a quote and a space", got171["here"] == ["start 0", head171[1], "HEAD UNCHANGED", "end 0"] and got171["branch"] == ["start 0", head171[0], "HEAD UNCHANGED", "end 0"]
       and got171["pr"] == ["start 0", head171[0], "HEAD UNCHANGED", "end 0", "HEAD NOT READ: the result is unverified", "end 3"] and got171["fixed"][:3] == ["start 0", "HEAD UNCHANGED, but for the run's own 1 fix commits", "end 0"]
       and got171["fixed"][-1] == "end 1" and got171["fixed"][-2].startswith("HEAD MOVED to ") and got171["none"][0] == "start 2" and got171["none"][-1] == "made" and moved171[1:] == [f"HEAD MOVED to {head171[1]}: the run is void for it", "end 1"], f"{got171} {moved171}")
@@ -2650,8 +2675,60 @@ os.system("kill -9 %d" % p.pid)
 end173 = shell("sh", "python3 -B scan.py", env=dict(s31, SIGNAL_LOG=os.path.join(d158, "signals173")), cwd=d158)
 rows173 = [json.loads(l) for l in read_text(os.path.join(d158, "signals173")).splitlines() if '"mechanism"' in l] if os.path.exists(os.path.join(d158, "signals173")) else []
 check("recorder: a stand-in for the calls that the group scan makes changes neither the record nor the call (BT35-H6)", end173[0] == 0 and [(r["outcome"], r["group_members"] is None or len(r["group_members"])) for r in rows173] in ([("not sent", 1)] * 4, [("not sent", True)] * 4), f"{end173} {rows173}"[-500:])
+d176 = os.path.join(d108, "files 176")
+os.makedirs(os.path.join(d176, "s"))
+C176 = "commit -q -m "
+shell("sh", """git init -q -b main src && cd src && echo 1 > a && echo 1 > b && mkdir -p sub && echo 1 > sub/c && git add . && """ + GC + """ -m 1 && git clone -q --bare . ../host.git && git switch -q -c topic && echo 2 > a && """ + GC + """a -m topic &&
+git push -q ../host.git HEAD:refs/heads/topic HEAD:refs/pull/7/head && git clone -q -b topic ../host.git ../co && git switch -q main && echo later > later && git add . && """ + GC + """ -m later && git push -q ../host.git main &&
+cd .. && git -C co config user.name U && git -C co config user.email u@u && git -C co config commit.gpgsign false""", cwd=d176)
+os.makedirs(os.path.join(d176, "nobash"))
+for x in ("awk", "cat", "chmod", "cksum", "cp", "cut", "date", "dirname", "find", "gh", "git", "grep", "head", "id", "ls", "mkdir", "mktemp", "mv", "paste", "python3", "readlink", "rm", "rmdir", "sed", "sh", "sort", "tr", "wc", "xargs"):
+    if shutil_which(x): os.symlink(shutil_which(x), os.path.join(d176, "nobash", x))
+e176 = {k: v for k, v in e171.items() if k not in ("S", "CHECKOUT", "HEAD_SHA", "BASE_SHA", "B", "FROM", "FIX")}  # nothing that an agent's own shell does not have
+e176.update(BT_DIR=os.path.join(d176, "s"), HOST171=os.path.join(d176, "host.git"), GONE171=os.path.join(d176, "gone"), BT_HOST=d176, BT_BRANCH="topic")
+def files(args, then, **kw):  # pin.sh start by sh, and then what the texts say, in a shell that has read the layout it filled in
+    return shell("sh", f"""sh {PIN171} start "$PWD/co" {args} > o 2>&1; echo "start $?"; grep -E '^(NOT TESTED|NO BASE|pin)' o; D=$(sed -n 's/^scratch   //p' o); . "$D/layout.sh"; {then}""", env=dict(e176, **kw), cwd=d176)[1]
+fix176 = """mkclone probe/clone && cd "$S/probe/clone" && echo 3 > sub/c && """ + (pin[0].replace("set -- scripts/x.mjs ", "set -- sub/c ") if pin else "false") + """cd "$CHECKOUT/.." && sh "$S/apply_fix.sh" sub/c; echo "no message $?"; echo "fix c" > "$S/msg.txt"; sh "$S/apply_fix.sh"; echo "no file $?"
+echo mine > co/b; git -C co add b; sh "$S/apply_fix.sh" sub/c; echo "applied $?"; git -C co log --format=%s -1; git -C co status --short; sh "$S/pin.sh" end; echo "end $?"; git -C co push -q origin topic; sh "$S/pin.sh" end; echo "end $?"; """
+hand176 = (hand54[0] if hand54 else "false") + """echo "hand-off $?"; ls "$S/review"; grep -c '^diff' "$S/review.diff"\n"""
+out176 = {"base": files("pr host.git 7", hand176 + """echo "from ${FROM#"$S/"}" """), "no host": files("pr host.git 7", hand176, BT_HOST="/nonexistent"), "fixed": files("branch host.git topic", fix176),
+          "ahead": files("pr host.git 7", """echo "$HEAD_SHA" """, HOST171=os.path.join(d176, "src")) if shell("sh", "git -C src update-ref refs/pull/7/head topic", cwd=d176)[0] == 0 else "",
+          "no bash": files("", """command -v bash; mkclone c && git -C "$S/c" log -1 --format=%s; sh "$S/pin.sh" end""", PATH=os.path.join(d176, "nobash"))}
+check("the scripts as the files they are: a pull request whose base the checkout lacks is handed to the reviewer from the host's clone, and without a host it is said what is missing (BT36-H4)", out176["base"].splitlines() == ["start 0", "hand-off 0", "a", "b", "sub", "1", "from clone"]
+      and "NO BASE: " in out176["no host"] and "start 0" in out176["no host"] and "NO HAND-OFF: " in out176["no host"] and "hand-off 1" in out176["no host"], f"{out176['base']!r} {out176['no host']!r}")
+said176 = [l for l in out176["fixed"].splitlines() if re.match(r"(no |applied|end|HEAD|fix c$|[MADR ?]{2} )", l)]
+check("the scripts as the files they are: a fix goes into the checkout by apply_fix.sh alone, beside what the user has staged, and stays the run's own once it is pushed (BT36-H5, BT36-H7)", said176 == ["no message 2", "no file 2", "applied 0", "fix c", "M  b", "HEAD UNCHANGED", "end 0", "HEAD UNCHANGED, but for the run's own 1 fix commits", "end 0"]
+      and "NOT APPLIED: there is no patch in " in out176["fixed"] and "NOT APPLIED: name the files of the patch: " in out176["fixed"], out176["fixed"])  # the host's branch moves with the push alone
+check("pin.sh: commits of the checkout on top of the host's head are said, and it runs where there is no bash (BT36-H9)", "NOT TESTED: the checkout has 1 commits on top of this head." in out176["ahead"] and out176["no bash"].splitlines()[:1] + out176["no bash"].splitlines()[-2:] == ["start 0", "fix c", "HEAD UNCHANGED"], f"{out176['ahead']!r} {out176['no bash']!r}")
+NAME_RO = "pin.sh: a skill whose files are read-only gives a run that can be set up, by an ordinary user too (BT36-H8)"
+if not CHOWNS:
+    check(NAME_RO, None, NOT_ROOT)
+else:
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="r176.") as v176:
+        out177 = shell("sh", f"""chmod 755 . && mkdir ro w && cp {shlex.quote(os.path.join(SK, 'scripts'))}/* ro/ && chmod 444 ro/* && git init -q -b main co && cd co && echo 1 > a && git add a && {GC} -m 1 && cd .. && chown -R 47113:47113 co w &&
+HOME=$PWD/w BT_DIR=$PWD/w setpriv --reuid 47113 --regid 47113 --clear-groups sh ro/pin.sh start co > o 2>&1; echo "start $?"; find w -name gate.sh -perm -200 | wc -l""", env={k: v for k, v in e176.items() if k != "BT_BRANCH"}, cwd=v176)[1]
+        check(NAME_RO, out177.split() == ["start", "0", "1"], out177)
+if not ROOT:
+    check("namespace run: as the file it is, its arguments are what the interpreter runs (BT36-H6)", None, NOT_ROOT)
+else:
+    out178 = files("", """export S; sh "$S/ns_run.sh" -c 'import os, sys; print(sys.argv[1:], os.getuid() > 47000)' 'a b' c; echo "ends $?"; unset S; sh "$D/ns_run.sh"; echo "no S $?" """)
+    check("namespace run: as the file it is, its arguments are what the interpreter runs (BT36-H6)", None if "rc=126" in out178 else "['a b', 'c'] True\nrc=0\nends 0\nno S 2\n" in out178 + "\n" and "export S first" in out178,
+          "that uid cannot reach the interpreter under test: " + out178 if "rc=126" in out178 else out178)
+os.makedirs(os.path.join(d176, "r", "a")); os.makedirs(os.path.join(d176, "r", "b"))
+for x, n in (("a/TEST-A.xml", "one"), ("b/TEST-B.xml", "two")):
+    write_text(os.path.join(d176, "r", x), f'<testsuite><testcase classname="{x[7]}" name="{n}">{"<failure/>" if n == "two" else ""}</testcase></testsuite>')
+for x, s in (("nunit.xml", '<test-run><test-case result="Failed"/></test-run>'), ("cut.xml", "<testsuites/>"), ("none.json", json.dumps({"numTotalTests": 0, "numPassedTests": 0, "numFailedTests": 0, "testResults": []})),
+             ("[id].json", json.dumps({"numTotalTests": 0, "numPassedTests": 0, "numFailedTests": 0, "testResults": [{"name": os.path.join(d176, "r", "x.js"), "status": "failed", "assertionResults": []}]}))):
+    write_text(os.path.join(d176, "r", x), s)
+sum176 = {x: run(["python3", "-I", os.path.join(SK, "scripts", "summarize.py"), x, "f", "ran"], cwd=os.path.join(d176, "r")) + tuple(read_text(os.path.join(d176, "r", y)).split() if os.path.exists(os.path.join(d176, "r", y)) else None for y in ("f", "ran"))
+          for x in ("nunit.xml", "cut.xml", "none.json", "gone.xml", "**/TEST-*.xml", "[id].json")}
+check("summarize.py: a report that names no test, or none at all, is an error and writes nothing; several reports are read as one (BT36-H3)", all(sum176[x][0] == 1 and sum176[x][1].startswith("NO TEST in " + x) and sum176[x][2:] == (None, None) for x in ("nunit.xml", "cut.xml", "none.json", "gone.xml"))
+      and sum176["**/TEST-*.xml"] == (0, "2 1 1", ["B::two"], ["A::one", "B::two"]) and sum176["[id].json"][:2] == (0, "0 0 0") and sum176["[id].json"][2] == ["x.js", "(the", "file)"], str(sum176))
+no36 = " ".join(read_text(os.path.join(SK, "SKILL.md")).split())
+check("text: without the box only what is the run's is ended, and the installers are asked first; a start asks once the build is mapped (BT36-H1, BT36-H2)", all(x in no36 for x in ("a new process is the run's where its working directory, `lsof -a -p PID -d cwd`, or its command line is under `$S`: end it by its id as soon as you have looked; any other can be the user's own: leave it",
+      "an install only after each installer was asked where it writes (`references/rare-cases.md`, *The user's own places for installs and builds*)", "Then ask, in one message, all that *Decisions that are the user's* wants asked before the first run.")), "not in the text")
 skill174 = " ".join(open(os.path.join(SK, "SKILL.md"), encoding="utf-8").read().split())
-want174 = {x[:40]: x in skill174 for x in ("No size leaves out: the pinned commit, throwaway clones, the box or the user's yes, the control before a failure counts, the comparison by what failed *and* by what ran, the recheck of each fix, the final gate in a new clone with an empty home directory, and the look at the user's checkout at the end.",
+want174 = {x[:40]: x in skill174 for x in ("No size leaves out: the pinned commit, throwaway clones, the box or the user's yes, the control before a failure counts, the comparison by what failed *and* by what ran, the recheck of each fix, the kept script of each counterexample that was reproduced, the final gate in a new clone with an empty home directory, and the look at the user's checkout at the end.",
     "**Without a yes, or with nobody to ask,** run nothing in a clone.", "A finding blocks a merge when it was made to happen, needs no rare setup", "Say how many runs will use it (20 to 30 in a standard run), and, by the names of its variables, what it points at.",
     "**Limits of this run:** `$S/limits.md`", "a fresh reader on the diff since the last run (section 3A)")}
 check("text: the sizes, what no size leaves out, where the box cannot be made, when to stop, copied credentials, the limits in the report", all(want174.values()), str([k for k, v in want174.items() if not v]))
@@ -3910,8 +3987,12 @@ else:
 
 
 def written_in(src):  # BT34-H5: is there a check of that name in the source: a text, or an f-string, whose own letters are most of
-    texts = set()  # the row's name (its head can be a loop's, and what stands in braces is not known)
-    for n in ast.walk(ast.parse(src)):
+    texts, tree = set(), ast.parse(src)  # the row's name (its head can be a loop's, and what stands in braces is not known)
+    no = {id(m) for n in ast.walk(tree) for o in ([n.left] + n.comparators if isinstance(n, ast.Compare) else n.args[1:] if isinstance(n, ast.Call)
+          and isinstance(n.func, ast.Name) and n.func.id == "check" else []) for m in ast.walk(o)}  # BT35-H8: nor what a check only compares or says
+    for n in ast.walk(tree):
+        if id(n) in no:
+            continue
         if isinstance(n, ast.Constant) and isinstance(n.value, str):
             texts.add((n.value,))
         elif isinstance(n, ast.JoinedStr):
@@ -4006,7 +4087,7 @@ check("gate: a NOT PROBED record with no reason is found, one with a reason is n
 via_skip = unreasoned([(n, None, skip_detail(r)) for n, r in (("x", ""), ("y", "   "), ("z", NOT_ROOT), ("w", None))])
 check("gate: a skipped block's empty reason stays empty through its prefix, and is found (R80-F1)",
       via_skip == ["x", "y", "w"], str(via_skip))  # R81-F1: a reason of None, as "not run: None", passed before
-gone34 = reconcile(["h: a check that is there (A)", "h: a check that is gone (B)"], [], [("h: ", NOT_ROOT)], written_in('check("h: a check that is there (A)", True)'))
+gone34 = reconcile(["h: a check that is there (A)", "h: a check that is gone (B)"], [], [("h: ", NOT_ROOT)], written_in('check("h: a check that is there (A)", "h: a check that is gone (B)" in x, "h: a check that is gone (B)")'))
 check("gate: a row of a skipped block whose check is gone from the source is a FAIL, not NOT PROBED (BT34-H5)", [bool(w) for _, w in gone34] == [True, False], str(gone34))
 rec_test = reconcile(["a: x (A)", "h [bash]: y (B)", "h [sh]: y (B)", "q: w (D)"], ["a: x (A)", "h [bash]: y (B)"],
                      [("h [sh]: ", NOT_ROOT)])  # R82-F1: one shell's run, the other's skipped
