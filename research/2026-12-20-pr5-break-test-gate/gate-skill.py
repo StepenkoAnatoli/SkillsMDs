@@ -130,6 +130,8 @@ def run(argv, env=None, cwd=None, timeout=90):
 
 
 def shell(sh, script, env=None, cwd=None):
+    if env and "BT_OPEN_S" not in env and os.path.isdir(env.get("S") or "") and os.path.realpath(env["S"]).startswith(os.path.realpath(WORK) + "/"):
+        os.chmod(env["S"], 0o700)  # a scratch directory as mktemp -d makes it: layout.sh names one that others can enter
     return run([sh, "-c", script], env=env, cwd=cwd)
 
 
@@ -1273,14 +1275,14 @@ if len(lay) == 4:
     subjects = shell("sh", "git -C co log --format=%s,%an $(git -C co branch --list 'break-test/*' --format='%(refname:short)')", cwd=dl)[1].split()
     got += [subjects, shell("sh", "find co fix probe node22 autocrlf -type f -links +1", cwd=dl)[1]]
     # its own hooks path only where one was set; no user.name to copy is not a failure
-    got.append(shell("sh", 'git config --global --unset core.hooksPath; git -C co config --unset user.name; mkdir s2; S=$S/s2\n' + helper
+    got.append(shell("sh", 'git config --global --unset core.hooksPath; git -C co config --unset user.name; mkdir -m 700 s2; S=$S/s2\n' + helper
                      + 'mkclone plain && git -C "$S/plain" config core.hooksPath; ' + lay[1] + 'echo "rc $?"', env=envl, cwd=dl)[1].splitlines()[-1:])
     # FB5-F2: git's own location variables, inherited; then alternates, a hook from a template, and no python3
     was = checkout_state()
     env2 = dict(envl, GIT_DIR=os.path.join(dl, "co", ".git"), GIT_INDEX_FILE=os.path.join(dl, "co", ".git", "index"))
     rc, out = shell("sh", "mkdir s4; S=$S/s4\n" + helper + lay[3] + lay[1], env=env2, cwd=dl)
     more = [rc, checkout_state() == was]
-    one = lambda n, pre: shell("sh", f'mkdir {n}; {pre}; S=$S/{n}; HEAD_SHA=$(git -C co rev-parse pr)\n' + helper
+    one = lambda n, pre: shell("sh", f'mkdir -m 700 {n}; {pre}; S=$S/{n}; HEAD_SHA=$(git -C co rev-parse pr)\n' + helper
                                + 'mkclone one 2> /dev/null; echo "rc $?"; ls "$S/one/.git/objects/info/alternates" 2> /dev/null', env=envl, cwd=dl)[1].splitlines()
     more += [one("s5", "git clone -q --shared co shared; CHECKOUT=$PWD/shared"),
              one("s6", 'mkdir -p tpl/hooks; ln -s "$PWD/ghooks/reference-transaction" tpl/hooks/pre-commit; git config --global init.templateDir "$PWD/tpl"'),
@@ -1883,7 +1885,7 @@ check("session layout: a clone alone in its directory does not see what a run le
 out47 = shell("sh", FRESH + """cd "$S/one" && fresh 2> /dev/null && (newhome && echo "$HOME $(ls -A "$HOME" | wc -l)" "${XDG_CACHE_HOME#"$HOME"}" "$XDG_CONFIG_HOME $XDG_DATA_HOME $XDG_STATE_HOME"); echo "$HOME" """,
               env=dict(s31, HOME=d108, XDG_CACHE_HOME=d108, XDG_CONFIG_HOME=d108, XDG_DATA_HOME=d108, XDG_STATE_HOME=d108), cwd=d108)[1].splitlines()
 check("session layout: with newhome a run has a home of its own, no directory of the user's (BT15-H2)", len(out47) == 2 and out47[0].startswith(s31["S"] + "/tmp/home.") and out47[0] == "{0} 0 /.cache {0}/.config {0}/.local/share {0}/.local/state".format(out47[0].split(" 0 ")[0]) and out47[1] == d108, str(out47))
-out48 = shell("sh", "mkdir s48; git -C co31 branch -q main 2> /dev/null; " + help108 + """mkclone fix/clone && cd "$S/fix/clone" && git switch -q -c "$B" && git config user.name U && git config user.email u@u && for i in 1 2; do
+out48 = shell("sh", "mkdir -m 700 s48; git -C co31 branch -q main 2> /dev/null; " + help108 + """mkclone fix/clone && cd "$S/fix/clone" && git switch -q -c "$B" && git config user.name U && git config user.email u@u && for i in 1 2; do
 git commit -q --allow-empty -m "fix $i"; recheck "$S/fix/clone" > /dev/null; echo "rc $?"; done; git -C "$CHECKOUT" fetch -q "$S/fix/clone" "$B:$B"; mv "$S"/recheck-"$(git rev-parse --short HEAD)" "$S/was"; recheck "$CHECKOUT" > /dev/null; echo "rc $?"
 for c in "$S"/recheck-*/clone; do git -C "$c" log -1 --format=%s; git -C "$c" rev-parse -q --verify origin/main > /dev/null && echo main; done | sort; git -C "$CHECKOUT" branch -q -D "$B" """,
               env=dict(s31, S=os.path.join(d108, "s48"), B="break-test/bt15", FROM=s31["CHECKOUT"]), cwd=d108)[1].splitlines() if len(lay) == 4 else []
@@ -1935,7 +1937,7 @@ for x in ("file", "dir", "hook"):
     for f in ("exclude", "attributes", "post-commit"):
         write_text(os.path.join(t54, "mine", f), "KEEP\n")
     shell("sh", {"file": 'mkdir t; mkdir t/info; for f in exclude attributes; do ln -s "$PWD/mine/$f" t/info/$f; done', "dir": 'mkdir t; ln -s "$PWD/mine" t/info', "hook": 'mkdir -p t/hooks; ln -s "$PWD/mine/post-commit" t/hooks/post-commit'}[x], cwd=t54)
-    got54 = shell("sh", "mkdir s54" + x + "; " + help108 + 'mkclone clone; echo "rc $?"; BASE_SHA=$HEAD_SHA; ' + (hand54[0] if hand54 else "false") + '\necho "rc $?"',
+    got54 = shell("sh", "mkdir s54" + x + "; " + help108 + 'mkclone clone; echo "rc $?"; BASE_SHA=$HEAD_SHA; (cd "$S/clone" && echo z > z54 && git add z54 && git -c core.hooksPath=/dev/null -c user.name=U -c user.email=u@u -c commit.gpgsign=false commit -qm z); HEAD_SHA=$(git -C "$S/clone" rev-parse HEAD); ' + (hand54[0] if hand54 else "false") + '\necho "rc $?"',
                 env=dict(s31, S=os.path.join(d108, "s54" + x), CHECKOUT=os.path.join(d108, "co52"), FROM=os.path.join(d108, "co52"), HEAD_SHA=shell("sh", "git rev-parse HEAD", cwd=os.path.join(d108, "co52"))[1].strip(), GIT_TEMPLATE_DIR=os.path.join(t54, "t")), cwd=d108)[1] if len(lay) == 4 else ""
     out54.append(([l for l in got54.splitlines() if l.startswith("rc ")], [read_text(os.path.join(t54, "mine", f)) for f in ("exclude", "attributes", "post-commit")]))
 check("clones and the hand-off: a file or a directory of the user's that their git template links to is not written, and a linked hook of it does not reject a clone (R127-P1-F1, R127-P2-F1, R127-P3-F1, FB28-F1)", len(hand54) == 1 and out54 == [(["rc 0"] * 2, ["KEEP\n"] * 3)] * 3 and "--template=" in [b for b in every if "gh api repos/OWNER/REPO/pulls/N" in b][0].split("git clone -q ")[1], str(out54))
@@ -2019,7 +2021,7 @@ check("the empty home: a tool that a step of the gate installs there is the one 
 one68 = "UV_PROJECT_ENVIRONMENT CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR CARGO_BUILD_BUILD_DIR".split()
 out68 = shell("sh", help108 + "env; echo end68", env=dict(s31, KEPT68="/mine/kept", **{k: "/mine/" + k for k in one68}), cwd=d108)[1].splitlines()
 check("session layout: a variable that gives all the user's checkouts one environment or build directory is unset in every shell that works on a clone, and a Cargo configuration that does so is asked for (R134-F1)", [l for l in out68 if "/mine/" in l and not l.startswith("UNSET in this shell: ")] == ["KEPT68=/mine/kept"] and "end68" in out68
-      and "`cargo metadata --no-deps --format-version 1` must name a `target_directory`, and a `build_directory` where it names one, inside the clone." in rec99
+      and "`cargo metadata --no-deps --format-version 1`, in the directory where the gate runs cargo, must name a `target_directory`, and a `build_directory` where it names one, inside the clone." in rec99
       and "export `CARGO_TARGET_DIR` and `CARGO_BUILD_BUILD_DIR`, both as `target` in the `workspace_root` that it names, in every shell that works on that clone, after `layout.sh`." in rec99, str([l for l in out68 if "/mine/" in l]))
 for d in ("env69", "plain69"):
     os.makedirs(os.path.join(d108, d, "bin"))
@@ -2166,7 +2168,7 @@ reg94 = """D="$HOME/.local/share/kotlin/daemon $HOME/.kotlin/daemon $HOME/g/daem
 got94 = [in82("reg94" + str(u), reg94, user=u) for u in (False, True)] if BOXES else None
 check("the box: the registries of the user's build daemons are hidden where Kotlin keeps its own, where GRADLE_USER_HOME and XDG_DATA_HOME name them, and sccache gets a server of the box's (BT18-H1)", None if got94 is None else got94 == [["0"] * 5 + ["42260 unset", "rc 0", "3reg"]] * 2, none82 if got94 is None else str(got94))
 got95 = in82("ro95", """unshare -m sh -c 'mkdir -p "$S/tm" && mount -t tmpfs none /var/tmp && export HOME=/var/tmp/h && mkdir -p "$HOME/m" && mount -t tmpfs none "$HOME/m" && echo mine | tee "$HOME/f" > "$HOME/m/f" && . "$S/layout.sh" && boxed sh -c "echo box > \\"\\$HOME/f\\"; echo box > \\"\\$HOME/m/f\\"; echo ran" 2>&1 | grep -v "cannot create"; cat "$HOME/f" "$HOME/m/f"' """) if BOXES and os.getuid() == 0 else None
-check("the box: a home that gets no layer is read-only, as the message says, where it is under /tmp too (BT18-H4)", None if got95 is None else got95 == ["YOUR HOME IS READ-ONLY in the box: a run that writes there needs newhome", "ran", "mine", "mine"], (none82 + ", or not root") if got95 is None else str(got95))
+check("the box: a home that gets no layer is read-only, as the message says, where it is under /tmp too (BT18-H4)", None if got95 is None else got95 == ["YOUR HOME IS READ-ONLY in the box (a disk is mounted in it, or no layer can be put over it): a run that writes there needs newhome", "ran", "mine", "mine"], (none82 + ", or not root") if got95 is None else str(got95))
 got96 = in82("end96", """boxed true; sleep 30 & u=$!; boxed sh -c 'touch "$BT_S/open96"; sleep 30' & while [ ! -e "$S/open96" ]; do sleep 0.05; done; p=$(cat "$S/home-layer/pid"); echo "$u" > "$S/home-layer/pid"; endbox 2>&1; echo "rc $?"; kill -0 "$u" && echo "yours lives"; echo "$p" > "$S/home-layer/pid"; endbox; echo "rc $?"; sleep 0.3; kill -0 "$p" 2> /dev/null || echo "the box ended"; boxed echo next; kill "$u" """) if BOXES else None
 check("the box: endbox ends the box that is open, and no process that only has its number (BT18-H5)", None if got96 is None else [l for l in got96 if "Killed" not in l] == ["NOTHING ENDED: the process that has the box open is not known, or it has ended", "rc 1", "yours lives", "rc 0", "the box ended", "next"], none82 if got96 is None else str(got96))
 write_text(os.path.join(d108, "first97.py"), """import os, signal, sys, time
@@ -2186,7 +2188,7 @@ os.kill(os.getpid(), signal.SIGTERM); print("still here")
 bash97 = shutil_which("bash")
 got97 = in82("first97", f"""unshare -m sh -c 'mount --bind "$(readlink -f {bash97})" "$(readlink -f /bin/sh)" && exec sh -c ". \\"\\$S/layout.sh\\"; boxed python3 {os.path.join(d108, "first97.py")}; echo \\"rc \\$?\\""' """) if BOXES and os.getuid() == 0 and bash97 else None
 check("the box: RUN is not the namespace's first process where sh is bash, so a signal ends it and what it leaves is taken in (BT18-H8)", None if got97 is None else [l for l in got97 if "Terminated" not in l] == ["taken in", "rc 143"], (none82 + ", or not root") if got97 is None else str(got97))
-got98 = in82("media98", """unshare -m sh -c 'mount -t tmpfs none /run && mkdir -p /run/media/u/d && mount -t tmpfs none /run/media/u/d && mkdir /run/media/u/d/bt && sed "s#^S=[^#]*#S=/run/media/u/d/bt CHECKOUT=\\"$CHECKOUT\\"  #" "$S/layout.sh" > /run/media/u/d/bt/layout.sh && export S=/run/media/u/d/bt && . /run/media/u/d/bt/layout.sh && echo "touch \\"\\$S/x\\" && echo in" | boxed; ls /run/media/u/d/bt/x' """) if BOXES and os.getuid() == 0 else None
+got98 = in82("media98", """unshare -m sh -c 'mount -t tmpfs none /run && mkdir -p /run/media/u/d && mount -t tmpfs none /run/media/u/d && mkdir -m 700 /run/media/u/d/bt && sed "s#^S=[^#]*#S=/run/media/u/d/bt CHECKOUT=\\"$CHECKOUT\\"  #" "$S/layout.sh" > /run/media/u/d/bt/layout.sh && export S=/run/media/u/d/bt && . /run/media/u/d/bt/layout.sh && echo "touch \\"\\$S/x\\" && echo in" | boxed; ls /run/media/u/d/bt/x' """) if BOXES and os.getuid() == 0 else None
 check("the box: a scratch directory under /run/media can be written (BT18-H10)", None if got98 is None else got98 == ["in", "/run/media/u/d/bt/x"], (none82 + ", or not root") if got98 is None else str(got98))
 co99 = os.path.join(d108, "co99")
 os.makedirs(os.path.join(co99, "src"))
@@ -2213,7 +2215,7 @@ os.makedirs(os.path.join(d108, "find103"))
 write_text(os.path.join(d108, "find103", "find"), "#!/bin/sh\nfor a; do [ \"$a\" != -cnewer ] || { echo 'find: unrecognized: -cnewer' >&2; exit 1; }; done\nexec " + (shutil_which("find") or "false") + " \"$@\"\n")
 os.chmod(os.path.join(d108, "find103", "find"), 0o755)
 out103 = shell("sh", help108 + "echo READ", env=dict(s31, PATH=os.path.join(d108, "find103") + ":" + os.environ.get("PATH", os.defpath)), cwd=d108)
-got103 = in82("noexec103", """unshare -m sh -c 'mount -t tmpfs -o noexec none "$S/tmp" && mkdir "$S/tmp/s" && sed "s#^S=[^#]*#S=\\"$S/tmp/s\\" CHECKOUT=\\"$CHECKOUT\\"  #" "$S/layout.sh" > "$S/tmp/s/layout.sh" && S="$S/tmp/s" && export S && . "$S/layout.sh"; echo "rc $?"' """) if BOXES and os.getuid() == 0 else None
+got103 = in82("noexec103", """unshare -m sh -c 'mount -t tmpfs -o noexec none "$S/tmp" && mkdir -m 700 "$S/tmp/s" && sed "s#^S=[^#]*#S=\\"$S/tmp/s\\" CHECKOUT=\\"$CHECKOUT\\"  #" "$S/layout.sh" > "$S/tmp/s/layout.sh" && S="$S/tmp/s" && export S && . "$S/layout.sh"; echo "rc $?"' """) if BOXES and os.getuid() == 0 else None
 check("session layout: a find that lacks -cnewer, and a scratch directory where nothing can be executed, stop it, each with its reason (BT19-H5, BT19-H11)", out103[0] == 1 and "NO LAYOUT: this find has no -cnewer or no -samefile, as BusyBox's has not." in out103[1] and "READ" not in out103[1].split("\n") and (got103 is None or (len(got103) == 2 and "rc 1" in got103 and any(l.startswith("NO LAYOUT: no file in ") for l in got103))), f"{out103} {got103}")
 cd104 = {"bash": """cd() { builtin cd "$@" && echo "now in $PWD"; }; f() { builtin cd "$@" && echo "now in $PWD"; }; [ -z "$ALIAS" ] || { unset -f cd; shopt -s expand_aliases; }
 [ -z "$ALIAS" ] || alias cd=f
@@ -2287,12 +2289,12 @@ check("session layout: renewed says so where it is run in the box, and does not 
 check("text: no step that uses a login that renews itself is run with the user's home, no file is copied over theirs, and a clone's own filter runs in the box (BT22-H2, H3, H4)", "So no step that uses such a login (a cloud's or a host's command-line tool) is run with your home: it gets an empty one (`newhome`) and a login that the user makes for the run, or it is not run, and the report says so." in rec99
       and "never copy the file over theirs, which can have a newer login than it, or other settings." in rec99 and "`renewed` names what a step renewed all the same; it does not know every login." in rec99
       and "So does every other git command there but the hand-over's and the bundle's:" in rec99, "not in the text")
-out115 = [shell(sh, help108 + 'echo "$COMPOSE_PROJECT_NAME $TURBO_CACHE"; sh -c \'echo "$COMPOSE_PROJECT_NAME"\'', env=dict(s31, COMPOSE_PROJECT_NAME="app", TURBO_CACHE="remote:rw"), cwd=d108)[1].splitlines()[-2:] for sh in ("sh", "sh")]
-check("session layout: docker compose has a project name of the run's own, whatever the user's shell or the project's file gives, and Turborepo's shared cache is off (BT23-H1, H2)", out115[0] == out115[1] and len(out115[0]) == 2 and re.fullmatch("bt[0-9]+ local:rw", out115[0][0]) is not None and out115[0][1] + " local:rw" == out115[0][0], str(out115))
+out115 = [shell(sh, help108 + 'echo "$COMPOSE_PROJECT_NAME $TURBO_API"; sh -c \'echo "$COMPOSE_PROJECT_NAME"\'', env=dict(s31, COMPOSE_PROJECT_NAME="app", TURBO_CACHE="remote:rw"), cwd=d108)[1].splitlines()[-2:] for sh in ("sh", "sh")]
+check("session layout: docker compose has a project name of the run's own, whatever the user's shell or the project's file gives, and Turborepo's shared cache is off (BT23-H1, H2)", out115[0] == out115[1] and len(out115[0]) == 2 and re.fullmatch("bt[0-9]+ http://127.0.0.1:1", out115[0][0]) is not None and out115[0][1] + " http://127.0.0.1:1" == out115[0][0], str(out115))
 var116 = "KUBECONFIG DOCKER_CONFIG CLOUDSDK_CONFIG AZURE_CONFIG_DIR GH_CONFIG_DIR AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE".split()
 out116 = shell("sh", help108 + "(newhome && env) | grep -c '=/mine/'; env | grep -c '=/mine/'", env=dict(s31, **{v: "/mine/" + v for v in var116}), cwd=d108)[1].splitlines()[-2:]
 check("session layout: an empty home does not leave the user's logins in reach by a variable (BT23-H4)", out116 == ["0", str(len(var116))], str(out116))
-check("text: the run's own containers alone are removed, a name past the variable is looked for, no shared cache is written, every git command in a set-up clone goes in the box (BT23-H1, H2, H5, H10)", "What else a run made there (`docker run`, `docker build`, a project of another name) is removed by its id, once the user has seen it: the next clone would run its images." in rec99
+check("text: the run's own containers alone are removed, a name past the variable is looked for, no shared cache is written, every git command in a set-up clone goes in the box (BT23-H1, H2, H5, H10)", "What else a run made there (`docker run`, `docker build`, a project of another name, an `image` with a name of its own that an older builder made) is removed by its id, once the user has seen it: the next clone would run its images." in rec99
       and "switch a cache that others read (a remote one) off altogether, by its own option, or a probe's build is replayed for them; where that cannot be done, ask the user." in flat98
       and "which `add`, `status`, `diff` and `reset` run. `recheck` is a function: `echo 'recheck \"$S/fix/clone\"' | boxed`." in rec99, "not in the text")
 made117 = re.findall(r'(?m)^(?:  )?mkclone ([^ "$]+)', text["references/probe-recipes.md"]) + re.findall(r"&& mkclone ([^ \"$]+) &&", text["references/probe-recipes.md"])
@@ -2314,7 +2316,7 @@ if a[0] == "rm":
     if a[-1] == os.environ.get("KEEP119"): sys.exit("in use")
     print(kind, a[-1], file=open(os.environ["RAN119"], "a")); sys.exit()
 has = [("container", "c1", own, ""), ("container", "c2", own, ""), ("container", "cu", "co", ""), ("network", "n1", own, ""), ("network", "nu", "co", ""), ("volume", "v1", own, ""), ("volume", "vu", "", ""),
-       ("image", "i1", own, "app:dev"), ("image", "i2", own, own + "-web:latest"), ("image", "i3", "", own + "-old:latest"), ("image", "iu", "", "co-web:latest"), ("image", "ix", "", own + "9-other:latest")]
+       ("image", "i1", own, "app:dev"), ("image", "i2", own, own + "-web:latest"), ("image", "i3", "", own + "-old:latest"), ("image", "iu", "", "co-web:latest"), ("image", "ix", "", own + "9-other:latest"), ("image", "i4", "", own + "_web:latest"), ("image", "i5", "", own + "b-web:latest")]
 want = [a[i + 1].split("=", 1) for i, x in enumerate(a) if x == "--filter"]
 for k, ident, project, name in has:
     ok = {"label": lambda v: project and v == "com.docker.compose.project=" + project, "reference": lambda v: fnmatch.fnmatch(name.split(":")[0], v), "dangling": lambda v: v == "false"}
@@ -2326,8 +2328,8 @@ for sh119, more119 in (("sh", {}), ("bash", {}), (os.environ.get("BT_ZSH") or "s
     ran119 = os.path.join(d108, "ran119"); write_text(ran119, "")
     end119 = shell(sh119, help108 + 'OWN119=$COMPOSE_PROJECT_NAME; export OWN119; undock; echo "rc $?"', env=dict(s31, PATH=os.path.join(d108, "dk119") + ":" + os.environ.get("PATH", os.defpath), RAN119=ran119, **more119), cwd=d108)[1]
     end119 = re.findall("(?m)^rc [0-9]+$", end119)
-    got119.append((end119, sorted(re.sub("bt[0-9]+-", "OWN-", l) for l in read_text(ran119).splitlines())))
-all119 = ["container c1", "container c2", "image OWN-old:latest", "image OWN-web:latest", "image app:dev", "network n1", "volume v1"]
+    got119.append((end119, sorted(re.sub("bt[0-9]+([-_])", r"OWN\1", l) for l in read_text(ran119).splitlines())))
+all119 = ["container c1", "container c2", "image OWN-old:latest", "image OWN-web:latest", "image OWN_web:latest", "image app:dev", "network n1", "volume v1"]
 check("session layout: undock removes what the run's own compose project has at Docker, its images too, and nothing of the user's; it fails where Docker is not reached or a removal is refused (BT25-H1, H6, H7)", got119 == [(["rc 0"], all119)] * 3 + [(["rc 1"], [l for l in all119 if l != "volume v1"]), (["rc 1"], [])], str(got119))
 look120 = re.search(r"`(bash -c 'exec 3<> /dev/tcp/localhost/PORT')`", rec99)
 with socket.socket() as l120:
@@ -2370,8 +2372,8 @@ for first in ("must services false", "must services true", "step services false"
     end122 = shell("sh", "rm -f ran; L=$PWD/l$N sh gate.sh", env=dict(s31, BT_BOX="agreed", N=str(len(out122))), cwd=d122)
     out122.append((end122[0], os.path.exists(os.path.join(d122, "ran")), "NOTHING AFTER IT WAS RUN" in end122[1], re.findall("(?m)^### gate rc=.*$", end122[1]) == ["### gate rc=1"]))
 check("gate script: must ends the gate where a service of the run's own is not up, so that no test goes to one of the user's (BT26-H1)", out122 == [(1, False, True, True), (1, True, False, True), (1, True, False, True)], str(out122))
-out123 = shell("sh", help108 + 'echo "at $TURBO_CACHE $TURBO_API"', env=dict(s31, TURBO_API="https://cache.example", TURBO_CACHE="remote:rw"), cwd=d108)[1].splitlines()[-1:]
-check("session layout: a Turborepo that does not know TURBO_CACHE does not reach the shared cache either (BT26-H4)", out123 == ["at local:rw http://127.0.0.1:1"], str(out123))
+out123 = shell("sh", help108 + 'echo "at ${TURBO_CACHE-unset} $TURBO_API"', env=dict(s31, TURBO_API="https://cache.example", TURBO_CACHE="remote:rw"), cwd=d108)[1].splitlines()[-1:]
+check("session layout: a Turborepo that does not know TURBO_CACHE does not reach the shared cache either (BT26-H4)", out123 == ["at unset http://127.0.0.1:1"], str(out123))
 check("text: a step that uses Docker is run only with the user's yes, told what of theirs it can reach (BT25-H1, H5, BT26-H2, H3, H5, H7)", "The box does not hold Docker." in rec99 and "So, unless the machine is disposable, a step that uses Docker (Compose, a tool that starts containers) is run only with the user's yes, asked before the first run, as where there is no box." in rec99
       and "each port, and each name of a container, a volume, a network or an image; - each name of a Compose project that wins over the run's: `-p`, a `COMPOSE_PROJECT_NAME` that a script or a Makefile sets, and, where a tool empties the environment of the tests (tox), the file's `name`, or if it has none, the name of the directory that the compose file is in:" in rec99
       and "each directory outside the clone that a container mounts: it is written to, and made in their real home if it is missing. Without the yes these steps are not run, and the report says so." in rec99
@@ -2406,7 +2408,7 @@ for sh126 in ("bash", os.environ.get("BT_ZSH") or "bash"):
     out126.append(shell(sh126, "[ -z \"${BASH_VERSION-}\" ] || shopt -s expand_aliases\nalias g=git co='git checkout'\n" + help108 + '\ng() { echo "g $1"; }\nco() { echo "co $1"; }\ng 1; co 2; git --version | cut -c1-11', env=s31, cwd=d108)[1].splitlines()[-3:])
 check("session layout: an alias of the user's does not change what a function of these recipes is called, in bash and zsh (BT27-H8)", out126 == [["g 1", "co 2", "git version"]] * 2, str(out126))
 check("text: the scratch directory that the pinning recipe makes is short wherever TMPDIR is, and what a compose project named after the clone's directory leaves is removed (BT27-H3, H5)", "S=$(mktemp -d /var/tmp/bt.XXXXXX) || exit 2" in text["references/probe-recipes.md"] and "${TMPDIR:-/tmp}/break-test" not in text["references/probe-recipes.md"]
-      and "a project of another name) is removed by its id, once the user has seen it: the next clone would run its images." in rec99, "not in the text")
+      and "that an older builder made) is removed by its id, once the user has seen it: the next clone would run its images." in rec99, "not in the text")
 out127 = shell("sh", help108 + 'cd "$S/fix/clone" && echo "*.html" > "$(git rev-parse --git-path info/exclude)"; echo h > "$S/kit/clone/docs/research/p/a.html"\n' + "".join((corp124[0].replace("<project>", "p") if len(corp124) == 1 else "false\n") + 'echo "rc $?"\n' + 'cd "$S/fix/clone" && git reset -q --hard HEAD~1 && rm -rf docs\n' * (i == 0) for i in range(3)),
                env=dict(s31, BT_BOX="agreed", S=os.path.join(d108, "s124")), cwd=d108)[1].splitlines()
 got127 = [l for l in out127 if re.match("rc |!! |NOT COMMITTED", l)]
@@ -2430,6 +2432,68 @@ shell("sh", "mkdir -p m/a/b m/c && echo x > m/a/b/f && chmod 444 m/a/b/f && chmo
 rc130 = shell("sh", open130[1] if open130 else "false", env=dict(s31, S=d130), cwd=d108)[0]
 got130 = [oct(os.stat(os.path.join(d130, "m", p)).st_mode & 0o777) for p in ("a", "a/b", "c", "a/b/f")]
 check("SKILL.md: the command given before the last clean-up opens every directory under the scratch one and changes no file (BT29-H3)", rc130 == 0 and got130 == ["0o755", "0o755", "0o700", "0o444"], f"rc {rc130} {got130}")
+py158 = {k: next((b for b in re.findall(r"(?ms)^```python\n(.*?)^```", text["references/probe-recipes.md"]) if k in b), "") for k in ("class SeenLock", "_fd = os.open(LOG")}
+d158 = os.path.join(d108, "f158")
+os.makedirs(d158)
+write_text(os.path.join(d158, "t.py"), py158["class SeenLock"])
+HEAD158 = "import os, threading\n_lock = threading.Lock(); pins = set()\ndef _read(k): return open(k).read()\ndef lookup(k):\n    try: return _read(k)\n    except FileNotFoundError: return 'missing'\ndef entry_unused(k): return k not in pins\ndef pin(k):\n    with _lock: pins.add(k)\ndef evict(k):\n"
+got158 = []
+for body in ("    with _lock:\n        if entry_unused(k): os.remove(k)\n", "    with _lock: u = entry_unused(k)\n    if u: os.remove(k)\n", "    if entry_unused(k):\n        with _lock: os.remove(k)\n",
+             "    if entry_unused(k): os.remove(k)\n", "    if entry_unused(k):\n        with _lock:\n            if entry_unused(k): os.remove(k)\n"):
+    write_text(os.path.join(d158, "cache.py"), HEAD158 + body)
+    end158 = shell("sh", "python3 -B -m unittest t", env=s31, cwd=d158)
+    got158.append((end158[0] == 0, sorted(set(re.findall("paused_at='([a-z]+)", end158[1])))))
+check("interleaving test: it fails code that holds its lock for the check alone, or for the act alone, and passes code that holds it over both or checks again (follow-up 1)", got158 == [(True, []), (False, ["removal"]), (False, ["check"]), (False, ["check", "removal"]), (True, [])], str(got158))
+write_text(os.path.join(d158, "_bt_shim.py"), py158["_fd = os.open(LOG"])
+write_text(os.path.join(d158, "closes.py"), """import sys; sys.path.insert(0, ".")
+import _bt_shim, os, signal, subprocess
+v = subprocess.Popen(["sleep", "30"])
+if os.fork() == 0:
+    os.closerange(3, 256)
+    f = os.open("child.out", os.O_WRONLY | os.O_CREAT | os.O_APPEND)
+    os.kill(v.pid, signal.SIGTERM); os.write(f, b"its own"); os._exit(0)
+os.wait(); subprocess.Popen.kill(v) if False else None
+os.system("kill %d" % v.pid); v.wait()
+""")
+shell("sh", "python3 -B closes.py", env=dict(s31, SIGNAL_LOG=os.path.join(d158, "signals")), cwd=d158)
+rows158 = read_text(os.path.join(d158, "signals")).splitlines() if os.path.exists(os.path.join(d158, "signals")) else []
+check("recorder: a process that closed every descriptor and opened a file of its own has its line in the log (follow-up 2)", len([l for l in rows158 if '"kill"' in l or "SIGTERM" in l or '"sig' in l]) >= 1 and read_text(os.path.join(d158, "child.out")) == "its own", str(rows158)[-400:])
+ran159 = os.path.join(d108, "ran159"); got159 = []
+for arg in ("", " b"):
+    write_text(ran159, "")
+    shell("sh", help108 + 'OWN119=$COMPOSE_PROJECT_NAME; export OWN119; undock' + arg, env=dict(s31, PATH=os.path.join(d108, "dk119") + ":" + os.environ.get("PATH", os.defpath), RAN119=ran159), cwd=d108)
+    got159.append(sorted(re.sub("bt[0-9]+", "OWN", l) for l in read_text(ran159).splitlines() if l.startswith("image")))
+check("session layout: undock removes Compose 1's images too, and those of a second project by its suffix (follow-ups 3 and 17)", "image OWN_web:latest" in got159[0] and "image OWNb-web:latest" not in got159[0] and got159[1] == ["image OWNb-web:latest"], str(got159))
+d160 = os.path.join(d108, "f160")
+os.makedirs(os.path.join(d160, "node_modules")); os.makedirs(os.path.join(d160, "open")); os.chmod(os.path.join(d160, "open"), 0o755)
+got160 = []
+for x in ("open", "open", "new"):
+    end160 = shell("sh", help108, env=dict(s31, S=os.path.join(d160, x), BT_OPEN_S="1"), cwd=d108)[1]
+    got160.append(("OPEN: other accounts can go into" in end160, f"ABOVE THE CLONES: {os.path.realpath(d160)}/node_modules: " in end160))
+check("session layout: a scratch directory that others can enter, and what lies above it that a clone's tools read, are named once (follow-ups 9 and 10)", got160 == [(True, True), (False, False), (False, True)] and os.stat(os.path.join(d160, "new")).st_mode & 0o77 == 0, str(got160))
+got161 = in82("pipe161", """mkfifo p q && mount --bind p q && boxed echo ran; echo "rc $?"; umount q""") if BOXES and os.geteuid() == 0 else None
+check("the box: a named pipe as a mount point does not stop it (follow-ups 11 and 16)", None if got161 is None else got161[-2:] == ["ran", "rc 0"] and '*" - autofs "*) continue' in text["references/probe-recipes.md"], none82 if got161 is None else str(got161))
+check("session layout: no Turborepo setting that its own flags refuse (follow-up 13)", "TURBO_CACHE=" not in re.sub("#.*", "", lay[0]) and "unset TURBO_CACHE" in lay[0], "not in the text")
+out162 = shell("sh", help108 + 'mkclone probe/clone; echo "rc $?"', env=dict(s31, S=os.path.join(d129, "s-whole"), CHECKOUT=os.path.join(d129, "src"), FROM=os.path.join(d129, "src"), HEAD_SHA=shell("sh", "git rev-parse HEAD", cwd=os.path.join(d129, "src"))[1].strip()), cwd=d129)[1]
+part162 = shell("sh", help108 + 'mkclone two/clone', env=dict(s31, S=os.path.join(d129, "s-part"), CHECKOUT=os.path.join(d129, "part"), FROM=os.path.join(d129, "part"), HEAD_SHA=shell("sh", "git rev-parse HEAD", cwd=os.path.join(d129, "part"))[1].strip()), cwd=d129)[1]
+check("mkclone: a clone of a partial checkout is named as one that lacks older files (follow-up 14)", None if not lacks129 else "PARTIAL: " in part162 and "PARTIAL: " not in out162 and "rc 0" in out162, "no partial clone could be made here" if not lacks129 else f"{part162[-300:]} {out162[-200:]}")
+free163 = re.search(r"(?ms)^free\(\) \{.*?\}\n(?!  )", gate122[0]) if len(gate122) == 1 else None
+os.makedirs(os.path.join(d158, "nobash"))
+out163 = shell("sh", (free163[0] if free163 else "false\n") + 'PATH=$PWD/nobash; free 5432; echo "rc $?"', env=s31, cwd=d158)[1].splitlines()
+check("gate script: free says that there is no bash, not that the port is taken (follow-up 15)", sorted(out163) == ["no bash here: nobody has looked at port 5432", "rc 1"], str(out163))
+d164 = os.path.join(d108, "f164")
+os.makedirs(os.path.join(d164, "bin")); os.makedirs(os.path.join(d164, "co", "sub"))
+write_text(os.path.join(d164, "bin", "readlink"), "#!/bin/sh\ncase $1 in -m) exit 1 ;; -f) for l; do :; done; [ -e \"$l\" ] || exit 1 ;; esac; exec " + (shutil_which("readlink") or "false") + ' "$@"\n')
+os.chmod(os.path.join(d164, "bin", "readlink"), 0o755)
+for l, to in (("current", "build/out"), ("sub/up", "../build/x"), ("away", "/nowhere/at/all"), ("back", "../beside/x"), ("sub/odd", "none/../../../beside")):
+    os.symlink(to, os.path.join(d164, "co", l))
+out164 = shell("sh", help108 + 'leadsout "$D164"; echo "rc $?"', env=dict(s31, D164=os.path.join(d164, "co"), PATH=os.path.join(d164, "bin") + ":" + os.environ.get("PATH", os.defpath)), cwd=d108)[1]
+check("clones: a link to what is not there yet is followed without readlink -m, and one that leads out is still named (follow-up 18)", sorted(re.findall("LEADS OUT: (\\S+)", out164)) == ["./away", "./back", "./sub/odd"] and "rc 1" in out164, out164[-500:])
+sk165, pr165 = text["SKILL.md"], text["references/probe-recipes.md"]
+want165 = {"4": "A check that a fix lets the gate reach for the first time has no baseline yet: run it three times on the untouched code in that way" in sk165, "5": "failing now and then before is no excuse for failing most of the time after" in sk165,
+           "6": "`v8.getHeapStatistics().heap_size_limit`" in sk165, "7": 'grep -nIF -- "$CHECKOUT/"` finds it.' in pr165, "8": 'export GEM_HOME="$HOME/.gem" GEM_PATH="$HOME/.gem"' in pr165, "19": "echo '*' > .venv/.gitignore" in pr165,
+           "20": pr165.count("-c commit.gpgsign=false -c user.name=probe") == 2, "21": "the report goes to $TMPDIR/offline.json" in pr165 and "or the diff is empty" in pr165, "22": '`df -h "$S"`' in sk165, "23": "From 3.13 on it has" in pr165, "24": "in the directory where the gate runs cargo" in pr165}
+check("text: the follow-ups that are a sentence or a word (4 to 8, 19 to 24)", all(want165.values()), str([k for k, v in want165.items() if not v]))
 os.makedirs(os.path.join(d108, "none80"))
 write_text(os.path.join(d108, "none80", "unshare"), "#!/bin/sh\necho not permitted >&2\nexit 1\n")
 os.chmod(os.path.join(d108, "none80", "unshare"), 0o755)
