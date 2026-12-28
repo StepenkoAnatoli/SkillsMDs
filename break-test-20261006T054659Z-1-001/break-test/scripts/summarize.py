@@ -12,6 +12,9 @@ esc = lambda name: name.replace("\\", "\\\\").replace("\n", "\\n")
 failed, ran, counts = [], [], [0, 0, 0]
 
 
+if len(sys.argv) not in (2, 3, 4): sys.exit("REPORT [FAILED.txt [RAN.txt]]: put a pattern that names several reports in quotes")
+
+
 def read(path):  # adds what one report says; its three numbers
     data = open(path, "rb").read()
     if data.lstrip(b"\xef\xbb\xbf \t\r\n")[:1] == b"<":

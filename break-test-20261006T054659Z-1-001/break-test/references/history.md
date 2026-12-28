@@ -83,7 +83,7 @@ Each rule added to SKILL.md on 2026-12-07 and on 2026-12-20, and the observation
 2026-12-03 to -07: the first found a defect in the production change, and the other ten found 39 in the pull
 request's own tests. The rules of 2026-12-20 come from three more, on 77f09aa, f92b645 and 5b74ae4 (2026-12-16 to
 -19), which found four, three and one in the pull request's own tests.
-Rules added in the review of the skill itself have no row here: SKILL.md's *Provenance* lists them.
+Rules added in the review of the skill itself have no row here: the revisions listed at the start of this file name them.
 
 | Rule | Observation (Holdshort #179) |
 |------|-------------------------------------|

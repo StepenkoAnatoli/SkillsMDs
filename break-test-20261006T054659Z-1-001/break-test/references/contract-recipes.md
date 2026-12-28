@@ -22,7 +22,7 @@ git -C "$C" cat-file -e "$BASE_SHA^{commit}" && git -c core.hooksPath=/dev/null 
   env -u TAR_OPTIONS tar -xf "$S/review.tar" -C "$S/review" &&
   from=$(git -C "$C" merge-base "$BASE_SHA" "$HEAD_SHA") &&  # not the base itself: what it gained since is not the change's
   git -C "$C" diff --no-ext-diff --no-textconv --no-color "$from" "$HEAD_SHA" -- "$@" > "$S/review.diff" && [ -s "$S/review.diff" ] ||  # empty: the base is the head, or the change is left out
-  { echo "NO HAND-OFF: the snapshot or the diff is incomplete, or the diff is empty, or $C has no base '$BASE_SHA'. Remove $S/review.git and $S/review before another try" >&2; false; }
+  { echo "NO HAND-OFF: the snapshot or the diff is incomplete, or the diff is empty, or $C has no base '$BASE_SHA' (or is a shallow clone, whose history ends before it). Remove $S/review.git and $S/review before another try" >&2; false; }
 ```
 
 A tree that keeps the earlier runs' counterexamples names every earlier defect in their inventory, and a reviewer who
@@ -259,7 +259,8 @@ These are NOT PROBED, never a pass:
   lead, since the run mounts over it; as are an empty path and a setup that failed (the directory not made, or not given
   to that uid, or `SNAP` not unpacked), no free uid, or a mount that
   can still be written;
-- rc 126, `Permission denied`: an interpreter that uid cannot reach;
+- rc 126, `Permission denied`: an interpreter that uid cannot reach, as one in a clone's own environment under `$S` is;
+- `No module named ...`: that interpreter does not have what the test needs;
 - `Operation not permitted`: the run was started by an ordinary user. It needs root where it starts (creating the PID,
   IPC and mount namespaces, and the bind mount, take `CAP_SYS_ADMIN`). `unshare` says so, or `chown` before it.
 
