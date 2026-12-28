@@ -17,7 +17,7 @@ Material that informs a change to a skill. These files are inputs, not skill tex
 
   Set `BT_SCRATCH` to the run's scratch directory before running `gate.sh` or `probes2.sh`.
 
-Adopted on 2026-12-03, condensed, in `break-test/SKILL.md` (principle 9, two definitions, section 3A, the report's contract-probe rows) and `references/probe-recipes.md` ("Contract probes", "What #175's reviews taught"):
+Adopted on 2026-12-03, condensed, in `break-test/SKILL.md` (principle 9, two definitions, section 3A, the report's contract-probe rows) and `references/probe-recipes.md`, since split (`references/contract-probes.md`, `references/history.md`: "Contract probes", "What #175's reviews taught"):
 - the six reasoning failures and the fresh-reader hand-off, with examples from other domains than #175's, so the skill teaches the method and does not carry #175's answers (GPT's section E7);
 - GPT's recipe for Python started with `-E`, `-s` or `-I` replaced by a venv whose site-packages holds the shim behind a `.pth` file: it reaches `-I`, `-E -s` and cleaned-environment starts, and is not shadowed by a standard-library `sitecustomize`, which shadowed the venv `sitecustomize` of #175's run on this session's Python 3.13;
 - the recorder's `LOGPATH` fallback and `child_state`, from the #175 pack;

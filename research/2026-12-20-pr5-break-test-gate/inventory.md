@@ -372,7 +372,7 @@ Each row is one check in `gate-skill.py`, named by the identifier of the finding
 | run-contained.sh: where the cgroup cannot count processes it is 9, and nothing that it made stays (BT31-H9) | break test 31, H9, on 64f5242: by reading, for a host with version 2 alone |
 | run-contained.sh: a LOG it cannot write is 9, said as such, and CMD never runs (BT31-H9) | break test 31, H9, on 64f5242: README's command where its LOG directory was missing, reported as a cgroup that could not be joined |
 | recorder: a stand-in for the clock or the process id changes nothing in what os.kill does, and the line is written (BT33-H6) | break test 33, H6, on a7f077b: made to happen: os.kill raised, and no line was reported lost; on main too |
-| gate: the frontmatter's name and length are judged where the base is not there (BT34-H3) | break test 34, H3, on e2faeea: a shallow clone's wrong name was NOT PROBED |
+| gate: another name, a long description and none are a FAIL (BT34-H3) | break test 34, H3, on e2faeea: a shallow clone's wrong name was NOT PROBED |
 | attributes: a tree that another account owns is looked at all the same (BT34-H7) | break test 34, H7, on e2faeea: git's refusal of such a tree was a FAIL |
 | gate: ended from outside, it ends its command and gives the summary, and the wrapper still reports (BT34-H1) | break test 34, H1, on e2faeea: the command ran on, no summary, no report |
 | gate: a row of a skipped block whose check is gone from the source is a FAIL, not NOT PROBED (BT34-H5) | break test 34, H5, on e2faeea: made to happen as root without CAP_SYS_ADMIN |
