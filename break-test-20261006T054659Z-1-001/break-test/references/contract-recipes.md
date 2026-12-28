@@ -22,7 +22,7 @@ git -C "$C" cat-file -e "$BASE_SHA^{commit}" && git -c core.hooksPath=/dev/null 
   env -u TAR_OPTIONS tar -xf "$S/review.tar" -C "$S/review" &&
   from=$(git -C "$C" merge-base "$BASE_SHA" "$HEAD_SHA") &&  # not the base itself: what it gained since is not the change's
   git -C "$C" diff --no-ext-diff --no-textconv --no-color "$from" "$HEAD_SHA" -- "$@" > "$S/review.diff" && [ -s "$S/review.diff" ] ||  # empty: the base is the head, or the change is left out
-  { echo "NO HAND-OFF: the snapshot or the diff is incomplete, or the diff is empty, or $C has no base '$BASE_SHA' (or is a shallow clone, whose history ends before it). Remove $S/review.git and $S/review before another try" >&2; false; }
+  { echo "NO HAND-OFF: the snapshot or the diff is incomplete, or the diff is empty, or $C has no base '$BASE_SHA' (or is a shallow clone, whose history ends before it: take a full one). Remove $S/review.git and $S/review before another try" >&2; false; }
 ```
 
 A tree that keeps the earlier runs' counterexamples names every earlier defect in their inventory, and a reviewer who

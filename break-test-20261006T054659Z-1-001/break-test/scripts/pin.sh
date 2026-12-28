@@ -4,7 +4,7 @@
 #   commit that CHECKOUT has checked out. In place of OWNER/REPO, branch takes an address (https://, HOST:PATH) or a full path.
 #   BT_DIR: where the scratch directory goes (/var/tmp); BT_BRANCH: the branch the fixes go on (break-test/DATE)
 #   BT_HOST: what stands before OWNER/REPO (https://github.com); ssh://git@github.com where only ssh reaches the repository
-#   What it prints of the checkout (NOT TESTED, BEHIND) is for the user
+#   What it prints of the checkout (NOT TESTED, APART, BEHIND) is for the user
 # pin.sh end: the copy in the scratch directory reads the source again, and records HEAD UNCHANGED, HEAD MOVED or HEAD NOT READ:
 #   whether the result still belongs to that commit, nothing about the build
 # Exit: 0; 1 the head moved; 3 it could not be read; 2 it could not be set up or recorded: provenance.txt, if there, says so
@@ -81,14 +81,22 @@ start)
     die "layout.sh could not be filled in; the scratch directory is $S"
   : > "$S/fixes.txt" && : > "$S/limits.md" || exit 2
   [ -z "$(git --no-optional-locks -C "$CHECKOUT" status --porcelain 2> /dev/null | head -n 1)" ] || echo "NOT TESTED: the checkout has uncommitted changes, and no clone gets them"
-  known=; ! has "$CHECKOUT" "$HEAD_SHA" || known=$HEAD_SHA
-  mine=refs/heads/$on; [ "$KIND" != here ] && git -C "$CHECKOUT" rev-parse -q --verify "$mine" > /dev/null || mine=HEAD  # the checkout's own
-  # branch of that name, whether its commits are on top of this head or not (amended, rebased); else what is checked out, where they are
-  [ "$mine" != HEAD ] || git -C "$CHECKOUT" merge-base --is-ancestor "$HEAD_SHA" HEAD 2> /dev/null || mine=
-  more=0; [ -z "$mine" ] || more=$(git -C "$CHECKOUT" rev-list --count "$mine" --not --remotes $known)  # not on a branch of a host's either
-  [ "$more" = 0 ] || echo "NOT TESTED: the checkout has $more commits of its own that this head lacks. Ask which is meant; for the checkout's: rm -rf $(q "$S") and: pin.sh start CHECKOUT"
-  ! git -C "$CHECKOUT" rev-parse -q --verify "refs/heads/$B" > /dev/null || git -C "$CHECKOUT" merge-base --is-ancestor "$HEAD_SHA" "refs/heads/$B" 2> /dev/null ||
-    echo "BEHIND: the checkout's branch $B does not have this head: no fix can be put on it. The user brings it up to date, or: pin.sh start CHECKOUT"
+  out=$(git -C "$CHECKOUT" symbolic-ref -q HEAD || echo HEAD) known=; ! has "$CHECKOUT" "$HEAD_SHA" || known=$HEAD_SHA
+  again="rm -rf $(q "$S"); ${BT_BRANCH:+BT_BRANCH=$(q "$B") }sh $(q "$here/pin.sh") start $(q "$CHECKOUT")"
+  for tip in "$out" "refs/heads/$on"; do  # what is checked out, and the checkout's own branch of the name that the head has on the host
+    [ "$KIND" != here ] && git -C "$CHECKOUT" rev-parse -q --verify "$tip^{commit}" > /dev/null || continue
+    at=$(git -C "$CHECKOUT" rev-parse "$tip") && more=$(git -C "$CHECKOUT" rev-list --count "$at" --not --remotes $known) || continue
+    [ "$more" != 0 ] || continue  # it is at this head or behind it, or all of it is on some branch of the host
+    [ "$tip" = "$out" ] || again="$again branch $(q "$CHECKOUT") $(q "$on")"
+    if [ "$known" ] && git -C "$CHECKOUT" merge-base --is-ancestor "$HEAD_SHA" "$at"; then
+      echo "NOT TESTED: the checkout has $more commits of its own on top of this head, on ${tip#refs/heads/}. Ask which is meant; for the checkout's: $again"
+    elif [ "$tip" = "refs/heads/$on" ] && ! git -C "$FROM" merge-base --is-ancestor "$at" "$HEAD_SHA" 2> /dev/null; then  # asked where the head is
+      echo "APART: the checkout's branch $on has commits that this head lacks, and lacks some of its: amended or rebased, here or on the host. Ask which is meant; for the checkout's: $again"
+    fi
+    [ "$out" != "refs/heads/$on" ] || break
+  done
+  [ "$out" != "refs/heads/$B" ] || git -C "$CHECKOUT" merge-base --is-ancestor "$HEAD_SHA" "$out" 2> /dev/null ||
+    echo "BEHIND: the checkout's branch $B does not have this head: no fix is put on it until it has. Ask the user to bring it up to date"
   echo "Begin every shell of the run with:   . $(q "$S/layout.sh")"
   ;;
 end)
