@@ -6,7 +6,7 @@
 # cgroup: a second, while the first holds the lock (flock, BT8-H7), is not run. CMD gets BT_IN_CGROUP, the cgroup it runs
 # in (BT8-H1). A count with no process listed in it or below it is a task that exited and was not reaped (a PID 1 that
 # never waits) or one this shell cannot see: still 9, said as such, not as a process running (BT8-H8).
-C=/sys/fs/cgroup/pids; [ -d "$C" ] || C=/sys/fs/cgroup  # version 1 has a directory for each controller, version 2 one for all
+C=/sys/fs/cgroup/pids; [ ! -e /sys/fs/cgroup/cgroup.controllers ] || C=/sys/fs/cgroup  # version 1 has a directory for each controller, version 2 one for all
 C=${BT_CGROUP:-$C/btgate}; log=$1; shift
 notrun() { echo "NOT RUN CONTAINED: $1"; exit 9; }
 command -v flock > /dev/null || notrun "no flock, to keep a second run out of $C"
@@ -30,6 +30,7 @@ settle || notrun "cannot read $C/pids.current or $C/cgroup.procs"
 echo 2000 > "$C/pids.max" || notrun "cannot set $C/pids.max"
 ( : > "$log" ) 2> /dev/null || notrun "cannot write $log"  # its own shell: a failed redirection ends dash
 flag=$(mktemp) || notrun "cannot make a flag file"
+trap 'echo "ENDED FROM OUTSIDE: CMD has ended too"' TERM HUP INT  # run once CMD, which a signal to the group reaches too, has ended (BT34-H1)
 # The flag goes only once CMD's shell is in the cgroup, so a failed join is told from any status CMD gives.
 BT_IN_CGROUP=$C sh -c 'echo $$ > "$0/cgroup.procs" && rm -f "$1" && shift && exec "$@"' "$C" "$flag" "$@" > "$log" 2>&1 8>&-
 rc=$?
