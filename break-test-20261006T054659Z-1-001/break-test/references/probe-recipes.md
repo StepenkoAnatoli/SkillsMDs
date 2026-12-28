@@ -78,7 +78,8 @@ cn=$(printf %s "$S" | cksum); export COMPOSE_PROJECT_NAME="bt${cn%% *}"  # the r
 # gives, a clone's `docker compose` would replace the containers that you have running
 export TURBO_API=http://127.0.0.1:1 TURBO_TOKEN=none; unset TURBO_CACHE  # nothing answers there: Turborepo stores what a probe
 # built in the cache that your team shares, with --force too; and where a script names the server itself (--api), that token is
-# refused. TURBO_CACHE=local:rw would do it from 2.3 on, but not beside --no-cache
+# refused. One that gives a token too (--token) still writes there: ask before it runs. TURBO_CACHE=local:rw would do it all
+# from 2.3 on, but not beside --no-cache
 boxed() {  # boxed RUN, or boxed with a script on its input, for bash (for sh, where there is no bash), which has this file
   # read first. RUN can write in $S, /tmp, /var/tmp, /dev and /run, as root also the kernel's settings (/proc/sys, /sys),
   # and nowhere else: not in the checkout, not on your disks under /run/media, not in your tools, whatever they are set to. It has your home, but what it writes
@@ -370,8 +371,9 @@ is the answer of a bare `pip` where the clone's environment has none, as uv's ha
 A step that names your place by its path
 (`/target/debug/app`) runs what is in yours, and passes on it: search the gate's commands and scripts for each path that
 `UNSET` or `cargo metadata` named, and report such a step as not run. So too one that names the checkout by its own full path,
-as projects that live in a container do (`/app/...`): `git -C "$S/probe/clone" grep --no-index -nIwF -e "$CHECKOUT"` finds
-it, in a copied `.env` and in submodules too.
+as projects that live in a container do (`/app/...`): before anything is installed there,
+`git -C "$S/probe/clone" grep --no-index -nIwF -e "$CHECKOUT" -e "-I$CHECKOUT" -e "-L$CHECKOUT" -e "-C$CHECKOUT"` finds
+it, in a copied `.env` and in submodules too, but not one spelled `~/...` or through a link; `./app/...` is listed as well.
 
 `layout.sh` looks at variables and PATH, not at what your tools' own configuration says (`uv.toml`, `pip.conf`,
 `.yarnrc`). In the box, an install that would go to yours stops, or, where that is in your home, goes to `$S/home-layer`. Without it, ask each installer that the gate calls where
@@ -1010,7 +1012,8 @@ of its own: it is covered when its parent's start is listed.
 # $S/recorder.py: installed into a venv as _bt_shim.py (shim_venv); records, never sends a nonzero signal
 import errno, json, operator, os, signal, sys, time
 LOG = os.environ.get("SIGNAL_LOG") or open(os.path.join(sys.prefix, "LOGPATH")).read().strip()
-_fstat = os.fstat                      # a test can put a stand-in in its place while the code signals
+_fstat, _open, _write, _close, _getpid, _time = os.fstat, os.open, os.write, os.close, os.getpid, time.time  # kept: a test
+# can put a stand-in in the place of any of them while the code signals
 try:
     _fd = os.open(LOG, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)    # one write per line
     _id = _fstat(_fd)[1:3]
@@ -1023,9 +1026,9 @@ def _logfd():                          # code that closes every descriptor can h
             return _fd
     except (OSError, TypeError):
         pass
-    fd = os.open(LOG, os.O_WRONLY | os.O_APPEND)
+    fd = _open(LOG, os.O_WRONLY | os.O_APPEND)
     if _fstat(fd)[1:3] != _id:
-        os.close(fd)
+        _close(fd)
         raise OSError("the log is another file now")
     _fd = fd
     return fd
@@ -1038,19 +1041,19 @@ def _negative_killpg():                # what this libc does with killpg(-id): f
         return "invalid" if e.errno == errno.EINVAL else "unresolved"
 NEGATIVE_KILLPG = _negative_killpg()
 def _log(row):                         # never raises and holds no lock: a lost line is reported, not passed on
-    line = (json.dumps({"pid": os.getpid(), **row}) + "\n").encode()
     try:
-        if os.write(_logfd(), line) == len(line):
+        line = (json.dumps({"pid": _getpid(), **row}) + "\n").encode()
+        if _write(_logfd(), line) == len(line):
             return
         problem = "a short write"
     except Exception as e:
         problem = repr(e)
     try:
-        os.close(os.open(LOG + ".incomplete", os.O_WRONLY | os.O_CREAT, 0o644))
+        _close(_open(LOG + ".incomplete", os.O_WRONLY | os.O_CREAT, 0o644))
     except Exception:
         pass
     try:
-        os.write(2, f"signal recorder: a line was lost ({problem})\n".encode())
+        _write(2, f"signal recorder: a line was lost ({problem})\n".encode())
     except Exception:
         pass
 def _child_state(pid):                 # one pid, as the sender's child, without reaping; None where waitid is missing
@@ -1095,7 +1098,7 @@ def _group_members(pgid):              # processes this /proc shows in group pgi
     return rows
 def _wrap(real, mechanism):
     def call(target, sig, *rest, **kw):
-        row = {"t": time.time(), "mechanism": mechanism, "target": None, "signal": None, "outcome": "not sent"}
+        row = {"t": _time(), "mechanism": mechanism, "target": None, "signal": None, "outcome": "not sent"}
         f, where = sys._getframe(1), []
         while f is not None and len(where) < 4:
             where.append(f"{os.path.basename(f.f_code.co_filename)}:{f.f_lineno}"); f = f.f_back
@@ -1220,7 +1223,7 @@ import cache                                          # the module under test
 def pin_during_eviction(conn, at):
     """Runs in a child process. The eviction is paused after its check, or at its removal (a lock given back between the two
     lets a pin in there alone); a pin is made, then the eviction is released. The child sends what happened and ends itself inside the patches, so no thread of it ever runs unpatched."""
-    checked, go, settled = threading.Event(), threading.Event(), threading.Event()
+    checked, go, settled, pinned = (threading.Event() for _ in range(4))
     events, errors, setup = [], [], None
     real_check, real_pin = cache.entry_unused, cache.pin
     real_lock = getattr(cache, "_lock", None)    # the lock the code may hold across check and act, if any
@@ -1234,6 +1237,8 @@ def pin_during_eviction(conn, at):
         def __exit__(self, *exc):
             if real_lock is not None:
                 real_lock.release()
+            if "pin blocked" in events and threading.current_thread().name != "pin":
+                pinned.wait(2)                    # the pin that waits for it comes next, not this thread again
     def pause(here):
         if here == at:
             checked.set()
@@ -1245,7 +1250,7 @@ def pin_during_eviction(conn, at):
     def remove(path):
         pause("removal"); events.append("removed")
     def pin(key):
-        real_pin(key); events.append("pinned"); settled.set()
+        real_pin(key); events.append("pinned"); settled.set(); pinned.set()
     def run(fn, *args):                           # a thread's exception is kept for the test, not only printed
         try:
             fn(*args)
