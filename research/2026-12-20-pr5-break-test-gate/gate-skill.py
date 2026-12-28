@@ -2292,7 +2292,7 @@ check("session layout: docker compose has a project name of the run's own, whate
 var116 = "KUBECONFIG DOCKER_CONFIG CLOUDSDK_CONFIG AZURE_CONFIG_DIR GH_CONFIG_DIR AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE".split()
 out116 = shell("sh", help108 + "(newhome && env) | grep -c '=/mine/'; env | grep -c '=/mine/'", env=dict(s31, **{v: "/mine/" + v for v in var116}), cwd=d108)[1].splitlines()[-2:]
 check("session layout: an empty home does not leave the user's logins in reach by a variable (BT23-H4)", out116 == ["0", str(len(var116))], str(out116))
-check("text: the run's own containers alone are removed, a name past the variable is looked for, no shared cache is written, every git command in a set-up clone goes in the box (BT23-H1, H2, H5, H10)", '(`docker compose -p "$COMPOSE_PROJECT_NAME" down -v`), never by a name or a list that can hold the user\'s.' in rec99
+check("text: the run's own containers alone are removed, a name past the variable is looked for, no shared cache is written, every git command in a set-up clone goes in the box (BT23-H1, H2, H5, H10)", '(`docker compose -p "${COMPOSE_PROJECT_NAME:?}" down -v`), never by a name or a list that can hold the user\'s.' in rec99
       and "where one of that name is there, no step that uses it is run without the user's yes." in rec99
       and "switch a cache that others read (a remote one) off altogether, by its own option, or a probe's build is replayed for them; where that cannot be done, ask the user." in flat98
       and "which `add`, `status`, `diff` and `reset` run. `recheck` is a function: `echo 'recheck \"$S/fix/clone\"' | boxed`." in rec99, "not in the text")
@@ -2301,6 +2301,18 @@ ex117 = [b for _, b in blocks if b.startswith("mkclone probe/clone &&")]
 out117 = shell("sh", help108 + 'HEAD_SHA=$(git -C "$CHECKOUT" rev-parse HEAD)\n' + (ex117[0] if len(ex117) == 1 else "false") + '\nfor c in probe node22 autocrlf; do (cd "$S/$c/clone" && [ ! -e ../left ] && echo x > ../left && echo "$c alone"); done', env=dict(s31, S=os.path.join(d108, "s117")), cwd=d108)[1].splitlines()[-3:]
 again117 = shell("sh", help108 + 'HEAD_SHA=1111111111111111111111111111111111111111; mkclone one/clone; echo "rc $?"; HEAD_SHA=$(git -C "$CHECKOUT" rev-parse HEAD); mkclone one/clone; echo "rc $?"; ls "$S" | grep -c "^one.rejected"', env=dict(s31, S=os.path.join(d108, "t117")), cwd=d108)[1].splitlines()
 check("session layout: each clone that the text has made is alone in its directory, so that none passes on what another wrote beside it (Codex on 76ae666)", len(made117) >= 5 and all(m.count("/") == 1 and m.endswith("/clone") for m in made117) and out117 == ["probe alone", "node22 alone", "autocrlf alone"] and [l for l in again117 if re.fullmatch("rc [01]|[0-9]+", l)] == ["rc 1", "rc 0", "1"], f"{made117} {out117} {again117}")
+down118 = re.search(r'`(docker compose -p [^`]* down -v)`', rec99)
+os.makedirs(os.path.join(d108, "dk118"))
+write_text(os.path.join(d108, "dk118", "docker"), '#!/bin/sh\necho "$3 $4" >> "$RAN118"\n')
+os.chmod(os.path.join(d108, "dk118", "docker"), 0o755)
+env118 = dict({k: v for k, v in s31.items() if k != "COMPOSE_PROJECT_NAME"}, PATH=os.path.join(d108, "dk118") + ":" + os.environ.get("PATH", os.defpath), RAN118=os.path.join(d108, "ran118"))
+out118 = [shell("sh", pre + (down118[1] if down118 else "false"), env=env118, cwd=d108)[0] for pre in ("", "COMPOSE_PROJECT_NAME=; export COMPOSE_PROJECT_NAME; ", "COMPOSE_PROJECT_NAME=bt1; ")]
+ran118 = read_text(os.path.join(d108, "ran118")).splitlines() if os.path.exists(os.path.join(d108, "ran118")) else []
+bare118 = [l for _, b in blocks for l in b.splitlines() if " env -i " in l and "vitest" in l]
+kept118 = shell("sh", "COMPOSE_PROJECT_NAME=bt1; S=/x; " + bare118[0].replace("fresh && ", "").replace("npx vitest run", "env"), env=env118, cwd=d108)[1].splitlines() if len(bare118) == 1 else []
+check("text: a service of the user's own at a port that the tests use is looked for before the first run; the command that removes containers stops where the run's name is not set, and the emptied environment keeps that name (BT24-H1, H2, H3)", out118[0] != 0 and out118[1] != 0 and out118[2] == 0 and ran118 == ["bt1 down"] and "COMPOSE_PROJECT_NAME=bt1" in kept118
+      and "Where something does, the run gets a service of its own at another port, or that step is run only with the user's yes." in rec99
+      and "whether one of the user's own already listens where the tests look for it: they would write to it, so the run gets one of its own, or the user is asked first" in flat98, f"{out118} {ran118} {kept118}")
 os.makedirs(os.path.join(d108, "none80"))
 write_text(os.path.join(d108, "none80", "unshare"), "#!/bin/sh\necho not permitted >&2\nexit 1\n")
 os.chmod(os.path.join(d108, "none80", "unshare"), 0o755)
