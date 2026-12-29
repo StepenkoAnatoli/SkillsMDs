@@ -4,17 +4,22 @@
 
 ## Files
 
-- `gate-skill.py TREE WORK`: the gate. `TREE` is a checkout of this repository, `WORK` an empty scratch directory. Each check prints `CHECK <name>: PASS|FAIL|NOT PROBED <detail>`, and the last line is `GATE: <passed> PASS, <failed> FAIL, <n> NOT PROBED, <run> run`; it exits 1 on any FAIL.
+- `gate-skill.py TREE WORK`: the gate. `TREE` is a checkout of this repository with the skill in `break-test-20261006T054659Z-1-001/break-test`, `WORK` an empty scratch directory. Each check prints `CHECK <name>: PASS|FAIL|NOT PROBED <detail>`, and the last line is `GATE: <passed> PASS, <failed> FAIL, <n> NOT PROBED, <run> run`; it exits 1 on any FAIL.
 - `run-contained.sh LOG CMD...`: runs CMD in the pids cgroup `/sys/fs/cgroup/pids/btgate` (`/sys/fs/cgroup/btgate` on a host with version 2, by reading alone: not tried on one, and CMD leaves the caller's memory and CPU limits there; made if missing), writes its output to LOG, and prints `rc=<status> left=<processes left> peak=<pids.peak>`. It exits with CMD's status, or 9 when it could not run CMD contained (no cgroup, a process in it or in a cgroup below it already, CMD could not join it), when it could not read the cgroup's process list or its `pids.current`, or when CMD left a process behind, in it or below it (it prints the ones in the cgroup itself). It counts by `pids.current`, which counts the cgroups below too, and drops a moment after a process is reaped: where the cgroup lists no process of its own and the count is still above 0, it waits up to 5 seconds for 0, before the run and after it, and a count still above 0 then is a process in use or left. `BT_CGROUP` names another cgroup; the gate's own self-test makes one of its own, under a name no other run has, and cleans up only that one. One run at a time per cgroup: a second run on a cgroup whose lock another run holds (`flock` on a file in `/tmp` named after the cgroup) is not run, exit 9. CMD gets `BT_IN_CGROUP`, the cgroup it runs in, which is how the gate finds its own, whatever the cgroup's name or hierarchy. A count above 0 with no process listed in the cgroup or below it after the 5 seconds is a task that exited and was not reaped (a PID 1 that never waits for orphans) or one this shell cannot see: still 9, printed as `COUNTED, NOT LISTED`, not as a process running.
 - `inventory.md`: one row per kept counterexample.
 
 ## Running it
 
+The skill is kept in [Break-Test-Skill](https://github.com/StepenkoAnatoli/Break-Test-Skill) now, and is not in this repository any more. These lines, run in this directory, fetch it and check it:
+
 ```sh
 (
 S=$(mktemp -d)  # the run's scratch directory
+T="$S/tree" K="$S/tree/break-test-20261006T054659Z-1-001/break-test"  # a clone of this repository, with the current skill put in it
+git clone -q "$PWD/../.." "$T" && git clone -q https://github.com/StepenkoAnatoli/Break-Test-Skill "$S/skill" &&
+  mkdir -p "$K" && cp -R "$S/skill/SKILL.md" "$S/skill/references" "$S/skill/scripts" "$K/" || exit
 BT_VALIDATE=/path/to/skill-creator/scripts/quick_validate.py sh run-contained.sh "$S/gate.log" \
-  /usr/bin/python3 -I gate-skill.py "$PWD/../.." "$S/work" < /dev/null
+  /usr/bin/python3 -I gate-skill.py "$T" "$S/work" < /dev/null
 status=$?  # the gate's own: 1 on any FAIL; 9 when it could not run contained or left a process
 tail -1 "$S/gate.log"
 exit "$status"
@@ -28,7 +33,7 @@ exit "$status"
 - `BT_ZSH`, optional: a zsh that is not on PATH, for the check that reads `layout.sh` with zsh; without any zsh it is NOT PROBED.
 - The recipes run under the first `python3` on PATH: put another version first to run them under it.
 - One check (BT2-H8, the interpreter under test) uses `/usr/bin/python3.11` and `/usr/bin/python3.12` as a version manager's two choices; it was written on a host that has both.
-- Where no such cgroup can be made (an unprivileged container, another user), run the gate without the wrapper: `/usr/bin/python3 -I gate-skill.py "$PWD/../.." "$S/work" < /dev/null > "$S/gate.log"`, with `BT_VALIDATE` as above. What a timed-out command leaves outside its session is not looked for then.
+- Where no such cgroup can be made (an unprivileged container, another user), run the gate without the wrapper: `/usr/bin/python3 -I gate-skill.py "$T" "$S/work" < /dev/null > "$S/gate.log"`, with `BT_VALIDATE` as above. What a timed-out command leaves outside its session is not looked for then.
 - A run takes about three minutes. Ended from outside (SIGTERM, SIGHUP, Ctrl-C), it ends the command that runs, removes what it made and prints the summary as a FAIL. A cgroup or a process that one of its own tests had just made can stay then: the cgroup's name begins with `selftest-`.
 - `/bin/sh` is dash, as on Debian and Ubuntu: where it is bash, some checks (nine, when it was tried) compare with dash's wording or behaviour and FAIL.
 - The gate uses nothing of the caller's git settings or the machine's, and a home of its own under `WORK`.

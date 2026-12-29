@@ -1,5 +1,5 @@
 # The break-test skill has moved
 
-The current version is in its own repository: **[Break-Test-Skill](https://github.com/StepenkoAnatoli/Break-Test-Skill)**. Install it from there; its README says how.
+It is in its own repository now: **[Break-Test-Skill](https://github.com/StepenkoAnatoli/Break-Test-Skill)**. Install it from there; its README says how.
 
-The copy in [`break-test/`](break-test) is an older version (from 2026-12-28), and gets no more updates. It stays here because the [checking tool](../research/2026-12-20-pr5-break-test-gate) in this repository reads the skill from this folder. To check the current version, use a throwaway clone of this repository, and put the `SKILL.md`, `references/` and `scripts/` of Break-Test-Skill in place of what is in `break-test/`.
+The copy that was here is deleted, so that nobody installs an old version. It is still in this repository's history, up to commit `6ad3e5a52258b4a90ee32649b9a5aab731a0dfb5`. The [checking tool](../research/2026-12-20-pr5-break-test-gate) reads the skill from this folder: its README says how to put the current one here for a run.
